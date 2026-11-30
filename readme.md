@@ -1,7 +1,11 @@
-# thepuk
+<p align="center">
+  <img src="doc/media/logo.svg" alt="the puk" width="256">
+</p>
 
-[![EULA](https://img.shields.io/badge/EULA-OSMF-blue?labelColor=black&color=C9FF30)](osmfeula.txt)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](license.txt)
+<p align="center">
+  <a href="osmfeula.txt"><img src="https://img.shields.io/badge/EULA-OSMF-blue?labelColor=black&color=C9FF30" alt="EULA"></a>
+  <a href="license.txt"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+</p>
 
 **Open-source ESP32-S3 voice puck firmware.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
 
