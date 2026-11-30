@@ -127,11 +127,12 @@ void set_call_open(bool open);  // Jarvis HUD idle label: ONLINE while a voice c
 
 // The call's buttons, while a conversation is on: one pill at the bottom of every home screen, Mute on its left half
 // (Action::Mute; white while the microphone is off) and Hang up on its right (Action::HangUp, red). Only it (and the
-// top button) ends a call: a tap anywhere else never does. While it shows, the screen above CALL_TOP is the scene's
-// and no hint shows under a provider's own screen (its place is theirs). pill false (the setting call_buttons off):
-// no pill, only the top button; while muted, a small mic-off badge at the bottom (a tap on it unmutes), and the
-// screen above it stays the scene's. Held to hang up, the top button shows a red circle with the handset meanwhile, a
-// ring filling round it (set_call_hold), beside the mic-off one if muted.
+// top button) ends a call: a tap anywhere else never does. While it shows, the screen above CALL_TOP is the scene's,
+// and under it a tap is the pill's (its left half Mute, its right half Hang up: the pill alone is too small a
+// target), and no hint shows under a provider's own screen (its place is theirs). pill false (the setting
+// call_buttons off): no pill, only the top button; while muted, a small mic-off badge at the bottom (a tap on it
+// unmutes), and the screen above it stays the scene's. Held to hang up, the top button shows a red circle with the
+// handset meanwhile, a ring filling round it (set_call_hold), beside the mic-off one if muted.
 constexpr int CALL_TOP = 348;
 void set_call_buttons(bool on, bool muted, bool pill = true);
 void set_call_hold(float p);  // the top button held to hang up: the red half fills, p 0..1; < 0: not held

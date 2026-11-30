@@ -1213,11 +1213,15 @@ void hud_tick() {
 
 // ------------------------------------------------------------ call buttons ---
 // While a conversation is on (ui::set_call_buttons): one pill at the bottom, Mute on its left half and Hang up on its
-// right. Each half is 108 x 76 px (about 8 x 6 mm), and 10 px more round the pill still counts: each half's object
-// takes that margin on its outer sides, so the two never overlap at the seam. They take their own taps, so one on
-// them never reaches the home screen under them. The top (BOOT) button does the same in a call (app.cpp boot_press):
-// a press mutes, a hold hangs up, filling the red half as it goes (set_call_hold).
+// right. Each half is drawn 108 x 76 px (about 8 x 6 mm), too small for a fingertip low on a round screen, so a tap
+// counts on all of the screen under CALL_TOP (10 px above the pill): its left half is Mute, its right half Hang up,
+// meeting at the seam. That place is the call's while it is on (ui.h CALL_TOP). They take their own taps, so one on
+// them never reaches the home screen under them; a finger that slides away (a swipe) presses neither. The top (BOOT)
+// button does the same in a call (app.cpp boot_press): a press mutes, a hold hangs up, filling the red half as it
+// goes (set_call_hold).
 constexpr int CALL_W = 216, CALL_H = 76, CALL_Y = 396, CALL_EXT = 10;
+constexpr int CALL_SLIDE = 24;  // a finger moved further than this from where it pressed is a swipe, not a tap
+lv_point_t s_call_pressed_at{};
 static_assert(CALL_Y - CALL_H / 2 - CALL_EXT == ui::CALL_TOP, "ui.h CALL_TOP is the pill's top");
 constexpr uint32_t HANG_RED = 0xE5484D, HANG_RED_DOWN = 0xB8343A, MUTE_BG = 0x2A2A2E, MUTE_BG_DOWN = 0x4A4A50;
 lv_obj_t* s_call_btn[2] = {};  // Mute, Hang up
@@ -1239,9 +1243,9 @@ void place_call() {
         if (badge[i]) {
             lv_obj_set_size(b, BADGE_D + 2 * CALL_EXT, BADGE_D + 2 * CALL_EXT);
             lv_obj_set_pos(b, (int)badge_x(i == 1) - BADGE_D / 2 - CALL_EXT, BADGE_Y - BADGE_D / 2 - CALL_EXT);
-        } else {
-            lv_obj_set_size(b, CALL_W / 2 + CALL_EXT, CALL_H + 2 * CALL_EXT);
-            lv_obj_set_pos(b, i ? W / 2 : W / 2 - CALL_W / 2 - CALL_EXT, CALL_Y - CALL_H / 2 - CALL_EXT);
+        } else {  // half the screen under CALL_TOP
+            lv_obj_set_size(b, W / 2, H - ui::CALL_TOP);
+            lv_obj_set_pos(b, i ? W / 2 : 0, ui::CALL_TOP);
         }
     }
 }
@@ -1293,13 +1297,21 @@ void call_event_cb(lv_event_t* e) {
     lv_obj_t* o = lv_event_get_target_obj(e);
     switch (lv_event_get_code(e)) {
         case LV_EVENT_PRESSED:
-        case LV_EVENT_RELEASED:
-        case LV_EVENT_PRESS_LOST:
+            lv_indev_get_point(lv_indev_active(), &s_call_pressed_at);
             lv_obj_invalidate(o);  // the pressed colour
             break;
-        case LV_EVENT_CLICKED:  // a held press counts too: these are meant
+        case LV_EVENT_RELEASED:
+        case LV_EVENT_PRESS_LOST:
+            lv_obj_invalidate(o);
+            break;
+        case LV_EVENT_CLICKED: {  // a held press counts too: these are meant
+            lv_point_t p{};
+            lv_indev_get_point(lv_indev_active(), &p);
+            const int dx = p.x - s_call_pressed_at.x, dy = p.y - s_call_pressed_at.y;
+            if (dx * dx + dy * dy > CALL_SLIDE * CALL_SLIDE) break;  // a swipe across them
             if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::CallMute);
             break;
+        }
         default: break;
     }
 }
@@ -1966,6 +1978,9 @@ void nudge_pages(float px) {
 
 void init(const Callbacks& cb) {
     s_cb = cb;
+    // Press and hold (the settings): LVGL's 400 ms is short enough that a slow tap counts, all the more when a busy
+    // frame delays reading the touch. Every touch input (the puck's; the simulator's mouse and script).
+    for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i)) lv_indev_set_long_press_time(i, 700);
     lv_obj_t* scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
@@ -2040,9 +2055,9 @@ void init(const Callbacks& cb) {
         style_plain(b);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-        // Half the pill, and the margin that still counts on its three outer sides (none at the seam).
-        lv_obj_set_size(b, CALL_W / 2 + CALL_EXT, CALL_H + 2 * CALL_EXT);
-        lv_obj_set_pos(b, i ? W / 2 : W / 2 - CALL_W / 2 - CALL_EXT, CALL_Y - CALL_H / 2 - CALL_EXT);
+        // Half the screen under CALL_TOP (place_call), its half of the pill drawn in it.
+        lv_obj_set_size(b, W / 2, H - ui::CALL_TOP);
+        lv_obj_set_pos(b, i ? W / 2 : 0, ui::CALL_TOP);
         lv_obj_add_event_cb(b, call_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
         for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED})
             lv_obj_add_event_cb(b, call_event_cb, c, nullptr);

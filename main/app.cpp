@@ -119,9 +119,9 @@ bool s_boot_in_call = false, s_boot_hung = false;
 // pocket can't wake it or start a conversation (set_standby). Dimming after a while untouched is not standby: a tap
 // still wakes it from that.
 bool s_standby = false;
-// The microphone off (the quick panel's Mute, the call's Mute button): a tap shows a hint instead of listening, and in
-// a conversation nothing goes up, but the call stays on, waiting as long as an open conversation does
-// (CONVO_QUIET_MS), until the Hang up button or Mute again. Not kept across restarts.
+// The microphone off (the quick panel's Mute, the call's Mute button): a tap still starts a conversation, the call's
+// Mute lit (a tap on it to talk); in a conversation nothing goes up, but the call stays on, waiting as long as an open
+// conversation does (CONVO_QUIET_MS), until the Hang up button or Mute again. Not kept across restarts.
 // s_call_muted: it was turned off by the call's own Mute (Action::CallMute), so it comes back on when that conversation
 // ends, however it ends; the quick panel's stays off until it's turned back on.
 bool s_muted = false, s_call_muted = false;
@@ -1095,10 +1095,8 @@ void on_tap() {
     }
     switch (s_phase) {
         case Phase::Idle:
-            if (s_muted) {
-                set_status("Microphone off", 3000);
-                break;
-            }
+            // Muted (the quick panel's Mute) the conversation starts all the same, with nothing going up: the call's
+            // Mute shows lit, a tap on it to talk. Without the pill (call_buttons off), the badge does that.
             if (preflight()) start_listen(true);
             break;
         // In a conversation a tap never ends it: a hand holding the puck touches the screen too easily. The call's
