@@ -352,16 +352,25 @@ void Painter::cross(float cx, float cy, float size, float w, uint32_t c, int opa
     line(cx - s, cy + s, cx + s, cy - s, w, c, opa);
 }
 
-// The handset of a phone lying on its back, as on a phone's red end-call button: an arch across the top, its ear and
-// mouth pieces bending down at either end. size: its width.
-void Painter::hangup(float cx, float cy, float size, uint32_t c, int opa) {
-    const float s = size, r = s * 0.6f, w = s * 0.22f, oy = cy + s * 0.5f;  // the arch's circle, below the middle
-    arc(cx, oy, r, w, 220, 320, c, opa);
-    for (int side = -1; side <= 1; side += 2) {
-        const float a = (side < 0 ? 220 : 320) * PI / 180;
-        const float x = cx + std::cos(a) * r, y = oy + std::sin(a) * r;
-        line(x, y, x + side * s * 0.02f, y + s * 0.14f, s * 0.3f, c, opa);
-    }
+// A phone's handset in outline, earpiece at the top left and mouthpiece at the bottom right, struck through from the
+// bottom left: end the call. Drawn on a 24-unit grid (the common outline-icon one), size: its side; bg: what is behind
+// it, the gap either side of the stroke through it.
+void Painter::hangup(float cx, float cy, float size, uint32_t c, int opa, uint32_t bg) {
+    const float k = size / 24, x0 = cx - 12 * k, y0 = cy - 12 * k, w = std::max(2.0f, 2 * k);
+    auto L = [&](float ax, float ay, float bx, float by) { line(x0 + ax * k, y0 + ay * k, x0 + bx * k, y0 + by * k, w, c, opa); };
+    auto A = [&](float ax, float ay, float r, float a0, float a1) { arc(x0 + ax * k, y0 + ay * k, r * k, w, a0, a1, c, opa); };
+    L(5, 4, 9, 4);  // the earpiece
+    L(9, 4, 11, 9);
+    L(11, 9, 8.5f, 10.5f);
+    A(18.37f, 5.63f, 11, 116.3f, 153.7f);  // the inner curve
+    L(13.5f, 15.5f, 15, 13);  // the mouthpiece
+    L(15, 13, 20, 15);
+    L(20, 15, 20, 19);
+    A(18, 19, 2, 0, 90);
+    A(18.97f, 5.03f, 16, 93.5f, 176.5f);  // the back
+    A(5, 6, 2, 180, 270);
+    line(x0 + 3 * k, y0 + 21 * k, x0 + 21 * k, y0 + 3 * k, w * 1.8f, bg, opa);  // the stroke through it, in a narrow gap
+    line(x0 + 3 * k, y0 + 21 * k, x0 + 21 * k, y0 + 3 * k, w, c, opa);
 }
 
 void Painter::power(float cx, float cy, float size, uint32_t c, int opa) {

@@ -38,7 +38,7 @@ Swipe down from the top (or tap at the top) on any home screen, even mid-convers
 
 - **Left bezel arc:** Volume.
 - **Right bezel arc:** Brightness.
-- **Mute:** Mutes/unmutes the microphone.
+- **Mute:** Mutes/unmutes the microphone until you turn it back on (the call's own Mute lasts only that call).
 - **Sleep:** Enters standby (same as short-pressing BOOT).
 - **Assistant:** Switches assistants when more than one provider is built into the firmware.
 - **Setup:** Shows the setup page QR (or starts hotspot setup mode when offline).
@@ -61,10 +61,10 @@ Close settings by tapping **X**, holding still on the screen, tapping **Done**, 
 | **Tap** (idle) | Start listening |
 | **Tap** (listening) | Send immediately |
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |
-| **Mute / Hang up** | Bottom buttons during a call: mute mic or end call |
+| **Mute / Hang up** | The pill at the bottom during a call: mute the mic (for that call only) or end the call. BOOT does both too: a press mutes, a 1 s hold hangs up (the red half fills as you hold; let go early and nothing happens). With **Call buttons on screen** off (setup page, **Device**) only BOOT does: a small mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while BOOT is held |
 | **Press and hold** | Open on-device Settings |
 | **Tap** (on a notice) | Dismiss notice (cancels sign-in on a sign-in QR) |
-| **BOOT short press** | Close Settings / skip Tutorial, or enter/exit pocket standby (screen off, call ended, light sleep; only BOOT wakes it) |
+| **BOOT short press** | Close Settings / skip Tutorial; in a conversation, mute; otherwise enter/exit pocket standby (screen off, call ended, light sleep; only BOOT wakes it) |
 | **BOOT hold 5 s** | Show setup page QR (online) or enter hotspot setup mode (offline) |
 | **BOOT held at power-on** | Boot directly into hotspot setup mode |
 
@@ -92,5 +92,5 @@ On first setup, after your bots sync, an interactive tutorial walks through each
 Open `http://thepuk.local` (or scan the Setup QR) from any device on the same Wi-Fi network, or `http://192.168.4.1` on the `thepuk-XXXX` hotspot:
 
 - **Network:** manage up to 5 saved 2.4 GHz networks, scan, test passwords before saving, and mark phone hotspots.
-- **Device:** volume, mic sensitivity, brightness, speech speed, interrupt by voice, light/deep sleep timers, firmware version, and restart.
+- **Device:** volume, mic sensitivity, brightness, speech speed, interrupt by voice, call buttons on screen, light/deep sleep timers, firmware version, and restart.
 - **Assistant:** configure Grok Bot (sign in, sync bots, drag to reorder, hide/show bots, Jarvis mode, chief bot, Show words, optional xAI API key).

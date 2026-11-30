@@ -83,10 +83,10 @@ You also need a **2.4 GHz Wi-Fi network** (or a phone hotspot) and a **Grok Bot 
 |---|---|
 | Swipe left/right | Change bot |
 | Tap | Idle: start listening. Listening: send now. Thinking/speaking: stop the bot and listen (or talk over it). A tap never ends a call. |
-| Mute / Hang up | During a conversation, the two buttons at the bottom of the screen |
+| Mute / Hang up | During a conversation, the pill at the bottom of the screen; also BOOT: press to mute, hold 1 s to hang up |
 | Swipe down (from the top), or tap at the top | Quick panel: volume and brightness on the bezel, Mute, Sleep, Assistant, Setup QR, and Settings |
 | Press and hold | On-device Settings |
-| BOOT short press | Standby (screen off, call hung up, light sleep; touches ignored until pressed again) |
+| BOOT short press | In a conversation: mute. Otherwise standby (screen off, call hung up, light sleep; touches ignored until pressed again) |
 | BOOT hold 5 s | QR to the setup page (on Wi-Fi), or setup mode with the hotspot (offline) |
 
 ## Repository layout

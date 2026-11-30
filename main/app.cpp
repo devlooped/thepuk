@@ -107,6 +107,11 @@ bool s_dozing = false;
 uint32_t s_doze_retry_at = 0, s_ignore_tap_until = 0;
 uint32_t s_boot_down_at = 0;
 bool s_boot_long = false;
+// The top button pressed in a conversation: held BOOT_HANG_MS it hangs up (s_boot_hung), the hang-up filling from
+// BOOT_HOLD_SHOWN_MS (the pill's red half, or the red circle without the pill); let go once that shows, nothing
+// happens (a hold given up); a shorter press mutes (boot_press).
+constexpr uint32_t BOOT_HOLD_SHOWN_MS = 300, BOOT_HANG_MS = 1000;
+bool s_boot_in_call = false, s_boot_hung = false;
 // Standby: the top (BOOT) button put it to sleep. Touches do nothing until the button wakes it again, so a hand in a
 // pocket can't wake it or start a conversation (set_standby). Dimming after a while untouched is not standby: a tap
 // still wakes it from that.
@@ -114,7 +119,9 @@ bool s_standby = false;
 // The microphone off (the quick panel's Mute, the call's Mute button): a tap shows a hint instead of listening, and in
 // a conversation nothing goes up, but the call stays on, waiting as long as an open conversation does
 // (CONVO_QUIET_MS), until the Hang up button or Mute again. Not kept across restarts.
-bool s_muted = false;
+// s_call_muted: it was turned off by the call's own Mute (Action::CallMute), so it comes back on when that conversation
+// ends, however it ends; the quick panel's stays off until it's turned back on.
+bool s_muted = false, s_call_muted = false;
 Notice s_notice = Notice::None;
 
 uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -782,9 +789,11 @@ bool wake_screen() {
 // Top (BOOT) button, short press: standby. Screen off, the conversation stops and the voice call hangs up, so nothing
 // listens. Only another press wakes it: touches are ignored until then (a pocket), and so is a bot speaking up.
 void go_to_sleep();
+void on_action(ui::Action a);
 
 // The top button's short press: wakes the screen; skips the tutorial, or leaves the settings, while they show (and
-// does nothing else); otherwise standby.
+// does nothing else); in a conversation, the microphone off or back on (as the pill's Mute: a hold hangs up, app
+// tick); otherwise standby.
 void boot_press() {
     if (wake_screen()) return;
     bool past = false, left = false;
@@ -794,7 +803,10 @@ void boot_press() {
     });
     if (past) ESP_LOGI(TAG, "BOOT: past the tutorial");
     else if (left) ESP_LOGI(TAG, "BOOT: out of the settings");
-    else go_to_sleep();
+    else if (s_phase != Phase::Idle) {
+        ESP_LOGI(TAG, "BOOT: mute");
+        on_action(ui::Action::CallMute);
+    } else go_to_sleep();
 }
 
 void go_to_sleep() {
@@ -921,7 +933,9 @@ void on_action(ui::Action a) {
     s_last_touch = now_ms();
     switch (a) {
         case ui::Action::Mute:
+        case ui::Action::CallMute:
             s_muted = !s_muted;
+            s_call_muted = s_muted && a == ui::Action::CallMute && s_phase != Phase::Idle;
             ESP_LOGI(TAG, "microphone %s", s_muted ? "off" : "on");
             if (s_muted && s_phase == Phase::Listen && !open_convo() && s_heard && s_turn) {  // what you said goes
                 botlink::commit();
@@ -1395,11 +1409,19 @@ void tick() {
     }
 
     // The call's buttons while a conversation is on (told to the UI on change only).
-    static bool buttons_shown = false, muted_shown = false;
-    if ((s_phase != Phase::Idle) != buttons_shown || s_muted != muted_shown) {
+    // Without the pill (the setting call_buttons off: only the top button), a small mic-off badge while muted.
+    static bool buttons_shown = false, muted_shown = false, pill_shown = true;
+    const bool pill = settings::get().call_buttons;
+    if (buttons_shown && s_phase == Phase::Idle && s_call_muted) {  // the conversation is over: its Mute too
+        ESP_LOGI(TAG, "microphone on (muted in the call that ended)");
+        s_muted = s_call_muted = false;
+        update_quick();
+    }
+    if ((s_phase != Phase::Idle) != buttons_shown || s_muted != muted_shown || pill != pill_shown) {
         buttons_shown = s_phase != Phase::Idle;
         muted_shown = s_muted;
-        with_ui([] { ui::set_call_buttons(buttons_shown, muted_shown); });
+        pill_shown = pill;
+        with_ui([] { ui::set_call_buttons(buttons_shown, muted_shown, pill_shown); });
     }
 
     // Turn completion: the bot is done and the speaker has drained.
@@ -1487,9 +1509,25 @@ void tick() {
     }
 
     // BOOT button, held 5 s: the way to the setup page. On Wi-Fi, its QR (as the quick panel's Setup); offline, setup
-    // mode with the hotspot QR. A short press sleeps or wakes the puck.
+    // mode with the hotspot QR. A short press sleeps or wakes the puck. In a conversation, a short press mutes and a
+    // 1 s hold hangs up (the pill's red half, or the red circle without the pill, fills as it's held).
     if (board::boot_button_down()) {
-        if (!s_boot_down_at) s_boot_down_at = now;
+        if (!s_boot_down_at) {
+            s_boot_down_at = now;
+            s_boot_in_call = s_phase != Phase::Idle;
+        }
+        if (s_boot_in_call && !s_boot_hung) {
+            const uint32_t held = now - s_boot_down_at;
+            if (held >= BOOT_HANG_MS) {
+                s_boot_hung = true;
+                with_ui([] { ui::set_call_hold(-1); });
+                ESP_LOGI(TAG, "BOOT held: hang up");
+                if (s_phase != Phase::Idle) on_action(ui::Action::HangUp);
+            } else if (held >= BOOT_HOLD_SHOWN_MS) {
+                const float p = (float)(held - BOOT_HOLD_SHOWN_MS) / (BOOT_HANG_MS - BOOT_HOLD_SHOWN_MS);
+                with_ui([p] { ui::set_call_hold(p); });
+            }
+        }
         if (!s_boot_long && now - s_boot_down_at > 5000) {
             s_boot_long = true;
             wake_screen();
@@ -1497,9 +1535,12 @@ void tick() {
             show_setup_page_qr();
         }
     } else if (s_boot_down_at) {
-        if (!s_boot_long && now - s_boot_down_at > 30) boot_press();  // short press
+        if (s_boot_in_call) with_ui([] { ui::set_call_hold(-1); });
+        const bool gave_up = s_boot_in_call && now - s_boot_down_at >= BOOT_HOLD_SHOWN_MS;  // a hold to hang up, let go
+        if (gave_up && !s_boot_hung) ESP_LOGI(TAG, "BOOT: let go before hanging up");
+        if (!s_boot_long && !s_boot_hung && !gave_up && now - s_boot_down_at > 30) boot_press();  // short press
         s_boot_down_at = 0;
-        s_boot_long = false;
+        s_boot_long = s_boot_in_call = s_boot_hung = false;
     }
 }
 

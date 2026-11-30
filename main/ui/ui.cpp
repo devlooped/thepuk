@@ -690,6 +690,9 @@ struct HudState {
 bool s_jarvis = false;
 bool s_call_open = false;  // a voice call is open (the idle label says ONLINE, else STANDBY)
 bool s_call_on = false, s_call_muted = false;  // the call's buttons show, and Mute is on (ui::set_call_buttons)
+bool s_call_badge = false;  // no pill (the setting): the mic-off badge shows instead, in a call while muted
+// ui::set_call_buttons as told: a conversation is on, and the setting wants the pill.
+bool s_call_live = false, s_call_pill = true;
 lv_obj_t* s_hud = nullptr;
 HudState s_h;
 
@@ -1209,32 +1212,81 @@ void hud_tick() {
 }
 
 // ------------------------------------------------------------ call buttons ---
-// While a conversation is on (ui::set_call_buttons): Mute and Hang up at the bottom. Big
-// enough for a thumb: 92 px (about 7 mm) and 10 px more round each that still counts. They take their own taps, so
-// one on them never reaches the home screen under them.
-constexpr int CALL_D = 92, CALL_Y = 392, CALL_DX = 62, CALL_EXT = 10;
-static_assert(CALL_Y - CALL_D / 2 - CALL_EXT == ui::CALL_TOP, "ui.h CALL_TOP is the buttons' top");
+// While a conversation is on (ui::set_call_buttons): one pill at the bottom, Mute on its left half and Hang up on its
+// right. Each half is 108 x 76 px (about 8 x 6 mm), and 10 px more round the pill still counts: each half's object
+// takes that margin on its outer sides, so the two never overlap at the seam. They take their own taps, so one on
+// them never reaches the home screen under them. The top (BOOT) button does the same in a call (app.cpp boot_press):
+// a press mutes, a hold hangs up, filling the red half as it goes (set_call_hold).
+constexpr int CALL_W = 216, CALL_H = 76, CALL_Y = 396, CALL_EXT = 10;
+static_assert(CALL_Y - CALL_H / 2 - CALL_EXT == ui::CALL_TOP, "ui.h CALL_TOP is the pill's top");
 constexpr uint32_t HANG_RED = 0xE5484D, HANG_RED_DOWN = 0xB8343A, MUTE_BG = 0x2A2A2E, MUTE_BG_DOWN = 0x4A4A50;
 lv_obj_t* s_call_btn[2] = {};  // Mute, Hang up
+float s_call_hold = -1;        // the top button held to hang up, 0..1; < 0: not held
+// Without the pill, small circles low in the middle instead (10 px more round each counts): the mic-off one while
+// muted (s_call_badge), and a red one with the handset while the top button is held to hang up (s_call_hang_badge),
+// a ring filling round it. Both at once: side by side.
+constexpr int BADGE_D = 60, BADGE_Y = 408, BADGE_DX = 38;
+bool s_call_hang_badge = false;
+float badge_x(bool hang) {
+    return W / 2.0f + (s_call_badge && s_call_hang_badge ? (hang ? BADGE_DX : -BADGE_DX) : 0);
+}
+
+// Each object as half the pill, or as its circle.
+void place_call() {
+    const bool badge[2] = {s_call_badge, s_call_hang_badge};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t* b = s_call_btn[i];
+        if (badge[i]) {
+            lv_obj_set_size(b, BADGE_D + 2 * CALL_EXT, BADGE_D + 2 * CALL_EXT);
+            lv_obj_set_pos(b, (int)badge_x(i == 1) - BADGE_D / 2 - CALL_EXT, BADGE_Y - BADGE_D / 2 - CALL_EXT);
+        } else {
+            lv_obj_set_size(b, CALL_W / 2 + CALL_EXT, CALL_H + 2 * CALL_EXT);
+            lv_obj_set_pos(b, i ? W / 2 : W / 2 - CALL_W / 2 - CALL_EXT, CALL_Y - CALL_H / 2 - CALL_EXT);
+        }
+    }
+}
 
 void call_draw_cb(lv_event_t* e) {
     lv_obj_t* o = lv_event_get_target_obj(e);
-    lv_area_t c;
-    lv_obj_get_coords(o, &c);
     paint::Painter p{lv_event_get_layer(e)};
-    const float cx = (c.x1 + c.x2) / 2.0f, cy = (c.y1 + c.y2) / 2.0f, r = CALL_D / 2.0f;
-    const bool down = lv_obj_has_state(o, LV_STATE_PRESSED);
-    if (o == s_call_btn[1]) {
-        p.disc(cx, cy, r, down ? HANG_RED_DOWN : HANG_RED);
-        p.hangup(cx, cy, 48, paint::WHITE);
+    const bool hang = o == s_call_btn[1], down = lv_obj_has_state(o, LV_STATE_PRESSED);
+    const float br = BADGE_D / 2.0f;
+    if (!hang && s_call_badge) {  // white (the HUD's cyan) with the struck-through mic, as Mute while muted
+        const float bx = badge_x(false);
+        p.disc(bx, BADGE_Y, br, s_jarvis ? paint::HUD_CYAN : (down ? paint::G1 : paint::WHITE));
+        p.mic(bx, BADGE_Y, 30, s_jarvis ? paint::HUD_SHEET : paint::BLACK, 255, true);
+        return;
+    }
+    if (hang && s_call_hang_badge) {  // red with the handset, and the hold as a white ring filling clockwise from the top
+        const float bx = badge_x(true), hold = std::clamp(s_call_hold, 0.0f, 1.0f);
+        p.disc(bx, BADGE_Y, br, HANG_RED);
+        p.ring(bx, BADGE_Y, br - 3, 4, paint::WHITE, 60);
+        if (hold > 0) p.arc(bx, BADGE_Y, br - 3, 4, 270, 270 + 360 * hold, paint::WHITE);
+        p.hangup(bx, BADGE_Y, 34, paint::WHITE, 255, HANG_RED);
+        return;
+    }
+    const float px = W / 2.0f - CALL_W / 2.0f, py = CALL_Y - CALL_H / 2.0f, r = CALL_H / 2.0f;
+    const float x0 = hang ? W / 2.0f : px, x1 = hang ? px + CALL_W : W / 2.0f;  // this half
+    const float cx = (x0 + x1) / 2 + (hang ? -4 : 4), cy = CALL_Y;  // the icons a little toward the seam
+    const lv_area_t old = p.clip(x0, py, x1, py + CALL_H);
+    if (hang) {
+        const uint32_t bg = down ? HANG_RED_DOWN : HANG_RED;
+        p.rect(px, py, CALL_W, CALL_H, r, bg);
+        if (s_call_hold >= 0) {  // the top button's hold, filling from the seam
+            const lv_area_t o2 = p.clip(x0, py, x0 + (x1 - x0) * std::min(s_call_hold, 1.0f), py + CALL_H);
+            p.rect(px, py, CALL_W, CALL_H, r, paint::WHITE, 70);
+            p.unclip(o2);
+        }
+        p.hangup(cx, cy, 50, paint::WHITE, 255, bg);
     } else if (s_jarvis) {  // in the HUD's colours: its cyan outline, filled while muted
-        p.disc(cx, cy, r, s_call_muted ? paint::HUD_CYAN : paint::HUD_SHEET, down ? 200 : 255);
-        p.ring(cx, cy, r - 1.5f, 3, paint::HUD_CYAN);
+        p.rect(px, py, CALL_W, CALL_H, r, s_call_muted ? paint::HUD_CYAN : paint::HUD_SHEET, down ? 200 : 255);
+        p.frame(px, py, CALL_W, CALL_H, r, 3, paint::HUD_CYAN);
         p.mic(cx, cy, 40, s_call_muted ? paint::HUD_SHEET : paint::HUD_CYAN, 255, s_call_muted);
     } else {  // white while the microphone is off
-        p.disc(cx, cy, r, s_call_muted ? (down ? paint::G1 : paint::WHITE) : (down ? MUTE_BG_DOWN : MUTE_BG));
+        p.rect(px, py, CALL_W, CALL_H, r, s_call_muted ? (down ? paint::G1 : paint::WHITE) : (down ? MUTE_BG_DOWN : MUTE_BG));
         p.mic(cx, cy, 40, s_call_muted ? paint::BLACK : paint::WHITE, 255, s_call_muted);
     }
+    p.unclip(old);
 }
 
 void call_event_cb(lv_event_t* e) {
@@ -1246,7 +1298,7 @@ void call_event_cb(lv_event_t* e) {
             lv_obj_invalidate(o);  // the pressed colour
             break;
         case LV_EVENT_CLICKED:  // a held press counts too: these are meant
-            if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::Mute);
+            if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::CallMute);
             break;
         default: break;
     }
@@ -1265,7 +1317,8 @@ void apply_visibility() {
     // too: the words, the wave and the call's buttons give way while they show. (The sheet and, elsewhere, the
     // settings are drawn over them.)
     const bool over = (shade::dial() && shade::shown()) || (s_custom && s_custom->disc_r && wizard::shown());
-    for (lv_obj_t* b : s_call_btn) vis(b, s_call_on && !s_scrolling && !over);
+    vis(s_call_btn[0], (s_call_on || s_call_badge) && !s_scrolling && !over);
+    vis(s_call_btn[1], (s_call_on || s_call_hang_badge) && !s_scrolling && !over);
     if (s_custom) {
         // Only the provider's screen (no swiping): it shows the state itself. Hints and errors and the word pill
         // (captions) on top of it. Idle: no words. A hint or error goes where the scene says (the scene adjusts
@@ -1982,9 +2035,9 @@ void init(const Callbacks& cb) {
         style_plain(b);
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_size(b, CALL_D, CALL_D);
-        lv_obj_set_pos(b, W / 2 + (i ? CALL_DX : -CALL_DX) - CALL_D / 2, CALL_Y - CALL_D / 2);
-        lv_obj_set_ext_click_area(b, CALL_EXT);
+        // Half the pill, and the margin that still counts on its three outer sides (none at the seam).
+        lv_obj_set_size(b, CALL_W / 2 + CALL_EXT, CALL_H + 2 * CALL_EXT);
+        lv_obj_set_pos(b, i ? W / 2 : W / 2 - CALL_W / 2 - CALL_EXT, CALL_Y - CALL_H / 2 - CALL_EXT);
         lv_obj_add_event_cb(b, call_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
         for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED})
             lv_obj_add_event_cb(b, call_event_cb, c, nullptr);
@@ -2121,13 +2174,35 @@ void set_call_open(bool open) {
     if (s_hud && s_jarvis) lv_obj_invalidate(s_hud);
 }
 
-void set_call_buttons(bool on, bool muted) {
-    if (on == s_call_on && muted == s_call_muted) return;
-    const bool shown = on != s_call_on;
+// What shows of the call's controls, from what the app said (set_call_buttons, set_call_hold). The scene and the hints
+// make way only for the pill the setting wants (s_call_on), not for one the top button's hold brings up for a moment.
+void refresh_call() {
+    const bool on = s_call_live && s_call_pill;
+    const bool badge = s_call_live && s_call_muted && !s_call_pill, hang = s_call_live && !s_call_pill && s_call_hold >= 0;
+    const bool changed = on != s_call_on || badge != s_call_badge || hang != s_call_hang_badge;
     s_call_on = on;
-    s_call_muted = muted;
+    s_call_badge = badge;
+    s_call_hang_badge = hang;
+    if (changed) place_call();
     lv_obj_invalidate(s_call_btn[0]);
-    if (shown) show_status();  // the buttons, and a provider's screen's hint giving them its place
+    lv_obj_invalidate(s_call_btn[1]);
+    if (changed) show_status();  // the buttons, and a provider's screen's hint giving them its place
+}
+
+void set_call_buttons(bool on, bool muted, bool pill) {
+    s_call_live = on;
+    s_call_muted = muted;
+    s_call_pill = pill;
+    if (!on) s_call_hold = -1;
+    refresh_call();
+}
+
+void set_call_hold(float p) {
+    if (p == s_call_hold) return;
+    const bool held = s_call_hold >= 0;
+    s_call_hold = p;
+    if ((p >= 0) != held) refresh_call();  // without the pill, it shows while held
+    else lv_obj_invalidate(s_call_btn[1]);
 }
 
 void set_layout(Layout l) {

@@ -20,6 +20,7 @@ struct Settings {
     float speed = 1.0f;         // speech speed 0.7..1.5 for bots without their own voice speed
     bool show_words = false;    // normal mode: the bot's words flash in a pill while it speaks
     bool talk_over = true;      // talking over the bot interrupts it, where the mic has an echo canceller (audio.h)
+    bool call_buttons = true;   // the call's Mute | Hang up pill on screen; off: only the top button (press mutes, hold hangs up)
     // Minutes without a touch or a conversation (0 = never): light sleep (screen off, still on Wi-Fi, a tap
     // wakes it at once), then deep sleep (off but for the wake-up; a tap or BOOT restarts it in a few seconds).
     int light_sleep_min = 10;

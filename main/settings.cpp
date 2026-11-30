@@ -300,6 +300,7 @@ void init() {
         s.speed = get_int(h, "speed", (int)(s.speed * 100)) / 100.0f;
         s.show_words = get_int(h, "words", s.show_words ? 1 : 0) != 0;
         s.talk_over = get_int(h, "talkover", s.talk_over ? 1 : 0) != 0;
+        s.call_buttons = get_int(h, "callbtns", s.call_buttons ? 1 : 0) != 0;
         s.light_sleep_min = get_int(h, "lsleep", s.light_sleep_min);
         s.deep_sleep_min = get_int(h, "dsleep", s.deep_sleep_min);
         s.provider = get_str(h, "provider", "");
@@ -358,6 +359,7 @@ void save() {
     nvs_set_i32(h, "speed", (int32_t)(s.speed * 100 + 0.5f));
     nvs_set_i32(h, "words", s.show_words ? 1 : 0);
     nvs_set_i32(h, "talkover", s.talk_over ? 1 : 0);
+    nvs_set_i32(h, "callbtns", s.call_buttons ? 1 : 0);
     nvs_set_i32(h, "lsleep", s.light_sleep_min);
     nvs_set_i32(h, "dsleep", s.deep_sleep_min);
     nvs_set_str(h, "provider", s.provider.c_str());
@@ -392,6 +394,7 @@ std::string to_json(bool include_secrets) {
     cJSON_AddNumberToObject(o, "speed", s.speed);
     cJSON_AddBoolToObject(o, "show_words", s.show_words);
     cJSON_AddBoolToObject(o, "talk_over", s.talk_over);
+    cJSON_AddBoolToObject(o, "call_buttons", s.call_buttons);
     cJSON_AddNumberToObject(o, "light_sleep_min", s.light_sleep_min);
     cJSON_AddNumberToObject(o, "deep_sleep_min", s.deep_sleep_min);
     cJSON_AddStringToObject(o, "provider", provider::active().id());
@@ -491,6 +494,8 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
         s.show_words = cJSON_IsTrue(b);
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "talk_over"); cJSON_IsBool(b))
         s.talk_over = cJSON_IsTrue(b);
+    if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "call_buttons"); cJSON_IsBool(b))
+        s.call_buttons = cJSON_IsTrue(b);
     if (jnum(o, "light_sleep_min", &d)) s.light_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if (jnum(o, "deep_sleep_min", &d)) s.deep_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if ((v = jstr(o, "provider"))) {  // a provider in this build

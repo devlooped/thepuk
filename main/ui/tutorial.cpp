@@ -3,9 +3,9 @@
 // line says hello), then the lessons. Each waits for its gesture on the real screen, which does the tutorial's thing,
 // not the app's: a tap starts no conversation (rings spread from the face), a swipe sideways turns the bot page (which
 // stays), the swipe down brings the quick panel down with the finger and lets it go back, the hold opens the settings.
-// The last lesson is over them (over_settings): the side button, Back/Sleep, leaves them (and ends a call in a
-// conversation); it is done when they are left. A done lesson's dot turns mint and the next one starts; 8 s without
-// the gesture, a ghost hand shows it (none for the button) and the lesson goes on waiting. Skip, whose touch area
+// The last lesson is over them (over_settings): the side button, Back/Sleep, leaves them (and in a conversation,
+// mutes; held, hangs up); it is done when they are left. A done lesson's dot turns mint and the next one starts;
+// 8 s without the gesture, a ghost hand shows it (none for the button) and the lesson goes on waiting. Skip, whose touch area
 // reaches the lower edge and where no gesture counts, or BOOT's short press ends them; the end says where the card is.
 // A lesson's caption is the mode's own status line (ui.cpp show_status). The object is over the home screens and the
 // status, under the quick panel, and takes every touch while it shows.
@@ -608,7 +608,7 @@ const char* caption() {
 void card() { show(Stage::Card); }
 
 // The last lesson, over the settings the hold opened (once their own ghost finger is done): the side button, which the
-// puck calls Back/Sleep, leaves them, and in a conversation it ends the call.
+// puck calls Back/Sleep, leaves them; in a conversation a press mutes and a hold hangs up.
 void over_settings(Painter& p) {
     if (s_stage != Stage::Lesson || lesson() != Lesson::Back || s_done_at) return;
     const bool h = hud();
@@ -616,7 +616,7 @@ void over_settings(Painter& p) {
     p.text(CX, CY - 72, "Press the side button", h ? HUD_CYAN : G1);
     p.text(CX, CY - 24, "Back/Sleep", h ? HUD_ORANGE : WHITE, &font_rsvp_38);
     p.text(CX, CY + 24, "to close the settings", h ? HUD_CYAN : G1);
-    p.text(CX, CY + 84, "In a conversation,\nit ends the call", G2);
+    p.text(CX, CY + 96, "In a conversation:\npress to mute,\nhold to hang up", G2);
 }
 
 }  // namespace tutorial

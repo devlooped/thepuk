@@ -72,7 +72,8 @@ struct Painter {
     void sparkle(float cx, float cy, float size, uint32_t c, int opa = 255);  // the assistant
     void check(float cx, float cy, float size, float w, uint32_t c, int opa = 255);
     void cross(float cx, float cy, float size, float w, uint32_t c, int opa = 255);  // an X: close
-    void hangup(float cx, float cy, float size, uint32_t c, int opa = 255);  // a handset lying down: end the call
+    // A handset struck through: end the call. size: its side; bg: behind it (the gap round the stroke).
+    void hangup(float cx, float cy, float size, uint32_t c, int opa = 255, uint32_t bg = BLACK);
     void power(float cx, float cy, float size, uint32_t c, int opa = 255);
     void bot(float cx, float cy, float size, uint32_t c = BOT, int opa = 255);  // a round bot's resting face
     // A finger on the glass: a soft disc with a ring; press 0 (hovering) .. 1 (down).

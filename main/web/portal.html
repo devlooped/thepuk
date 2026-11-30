@@ -279,6 +279,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <div class="item slider"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
     <div class="item slider"><div class="lab"><label for="speed">Speech speed</label><span class="val" id="speedV"></span></div><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></div>
     <div class="item hsrow"><span class="who"><span class="name" id="toLabel">Interrupt by voice</span><span class="role" id="toHint">Talk over the bot to interrupt it, or tap</span></span><button type="button" class="switch" role="switch" id="talk_over" aria-checked="true" aria-labelledby="toLabel"></button></div>
+    <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
     <div class="item"><label class="f" for="light_sleep_min">Light sleep after</label><select id="light_sleep_min"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="0">Never</option></select></div>
     <div class="item"><label class="f" for="deep_sleep_min">Deep sleep after</label><select id="deep_sleep_min"><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="0">Never</option></select></div>
    </div>
@@ -424,6 +425,7 @@ function fillSettings(){
  $("show_words").setAttribute("aria-checked",S.show_words===true);
  renderFields();
  $("talk_over").setAttribute("aria-checked",S.talk_over!==false);toHint(S.talk_over!==false);
+ $("call_buttons").setAttribute("aria-checked",S.call_buttons!==false);cbHint(S.call_buttons!==false);
  for(const k of SLEEPS){const el=$(k);if(S[k]===undefined||document.activeElement===el)continue;const v=String(S[k]);
   if(![...el.options].some(o=>o.value===v))el.add(new Option(v+" min",v),el.options.length-1);el.value=v}
  renderSaved();formState();
@@ -557,6 +559,9 @@ $("show_words").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked"
 for(const k of SLEEPS)$(k).onchange=e=>saveSetting({[k]:+e.target.value});
 function toHint(on){$("toHint").textContent=on?"Talk over the bot to interrupt it, or tap":"Tap to interrupt the bot and say something else"}
 $("talk_over").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);toHint(on);saveSetting({talk_over:on})};
+// The call's Mute | Hang up pill; off, only the top button does both.
+function cbHint(on){$("cbHint").textContent=on?"Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up":"Hidden: in a conversation, press the top button to mute, hold it to hang up"}
+$("call_buttons").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);cbHint(on);saveSetting({call_buttons:on})};
 $("rebootBtn").onclick=async()=>{if(!confirm("Restart the puck?"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
 
 /* ---------- assistants (providers): each describes its own settings and account (/api/state providers[]) ---------- */

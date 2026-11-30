@@ -36,7 +36,7 @@ Two kits exist:
 | Button | Where | Does |
 |---|---|---|
 | **PWR** | nearer the USB-C port | Short press: on (does nothing while on). Hold ~5 s: off (hardware power controller). Plugging in USB-C also turns it on. |
-| **BOOT** | farther from the USB-C port | Hold 5 s: setup-page QR (on Wi-Fi) or setup mode (offline). Held while powering on: start in setup mode. Short press: standby (screen off, call hung up, light sleep; touches ignored until pressed again) or wake. |
+| **BOOT** | farther from the USB-C port | Hold 5 s: setup-page QR (on Wi-Fi) or setup mode (offline). Held while powering on: start in setup mode. In a conversation: short press mutes, hold 1 s hangs up. Otherwise short press: standby (screen off, call hung up, light sleep; touches ignored until pressed again) or wake. |
 
 **Flashing doesn't connect?** Hold **BOOT**, press **PWR**, release BOOT, and flash again.
 
