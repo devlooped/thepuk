@@ -10,7 +10,6 @@
 **Open-source ESP32-S3 voice puck firmware, which we affectionately call the puk.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
 
 <p align="center">
-  <img src="doc/media/setup.png" width="220" alt="First boot: the setup QR code">
   <img src="doc/media/jarvis.png" width="220" alt="Jarvis mode: one chief bot behind a HUD ring">
   <img src="doc/media/bot.png" width="220" alt="A bot with its own avatar shape and colour">
 </p>
