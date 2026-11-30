@@ -105,12 +105,11 @@ struct CustomScene {
     int hint_y;  // where hints and errors go: the top of their label, and how wide it is
     int hint_w;
     // A screen drawn round a disc in the middle gives its radius with a hint under it, and the core's overlays work
-    // round the disc: the quick panel is a dial round it with the volume and brightness arcs; the lessons ring it;
-    // the levels show for a moment on a line under it (at levels_y) instead of on the pull tab. ink: the colour of
-    // the overlays' marks over it (rings). disc_r 0: the overlays go over the screen as over the bot pages (the pull
-    // tab, the sheet). The settings are the drum over every screen.
+    // round the disc: the quick panel is a dial round it with the volume and brightness arcs; the lessons ring it.
+    // The levels are on the pull tab at the top, as on every screen but the HUD. ink: the colour of the overlays'
+    // marks over it (rings). disc_r 0: the quick panel is the sheet over the screen. The settings are the drum over
+    // every screen.
     int disc_r = 0;
-    int levels_y = 0;
     uint32_t ink = 0xFFFFFF;
 };
 // For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
@@ -218,7 +217,7 @@ bool skip_tutorial();
 
 // The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it
 // changes. Normal mode: a pull tab at the top edge; Jarvis: the HUD's words, segments and orange arc; a provider's
-// own screen: the pull tab, or a line under its disc, and SceneView::levels for its own way.
+// own screen: the pull tab, and SceneView::levels for its own way.
 enum class Wifi { None, Weak, Fair, Good, Connecting, Lost };  // None: no Wi-Fi to show (setup mode)
 struct Levels {
     Wifi wifi = Wifi::None;

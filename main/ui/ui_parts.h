@@ -13,10 +13,10 @@
 namespace ui {
 Face face();       // the face as last set (ui.h set_face)
 const CustomScene* custom_scene();  // the provider's scene showing (nullptr: the bot pages or the HUD)
-// The custom scene showing, when it is drawn round a disc (CustomScene::disc_r): the overlays' dial, sizes, rings and
-// line under it. nullptr otherwise: the bot pages, the HUD, or a custom scene the overlays treat as the bot pages.
+// The custom scene showing, when it is drawn round a disc (CustomScene::disc_r): the overlays' dial, sizes and
+// rings. nullptr otherwise: the bot pages, the HUD, or a custom scene the overlays treat as the bot pages.
 const CustomScene* disc_scene();
-bool tab_home();  // the home screen has the pull tab: the bot pages, or a custom scene without a disc
+bool tab_home();  // the home screen has the pull tab: every one but the Jarvis HUD
 bool hint_shown(); // a hint or error is up (ui.h set_status)
 const Callbacks& callbacks();
 void panel_changed();  // the quick panel showed or went: what shares the screen with it follows
@@ -40,14 +40,14 @@ float pull_follow(int dy);
 
 namespace status {
 
-void init(lv_obj_t* screen);  // the tab and the line under a disc scene's disc, over the home screens (after them)
+void init(lv_obj_t* screen);  // the tab, over the home screens (after them)
 void tick();                  // every home tick (33 ms), whatever the scene
 void refresh();               // the scene, the layout, the face or a hint changed
 void woke();                  // ui::woke(): the glance
 
 const ui::Levels& levels();
-// For 2 s after ui::woke() while no conversation is on: the levels show big (normal mode: the glance over the tab;
-// Jarvis: PWR and the percent under the state word; a disc scene: the line under the disc).
+// For 2 s after ui::woke() while no conversation is on: the levels show big (the glance over the tab; Jarvis: PWR
+// and the percent under the state word).
 bool glance();
 bool battery_low();  // levels().battery_low()
 // The Wi-Fi icon for a level; connecting, its fan lights one more arc every 300 ms: which (-1: not connecting), and

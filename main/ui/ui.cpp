@@ -1890,7 +1890,7 @@ namespace ui {
 Face face() { return s_face; }
 const CustomScene* custom_scene() { return s_custom; }
 const CustomScene* disc_scene() { return s_custom && s_custom->disc_r ? s_custom : nullptr; }
-bool tab_home() { return !s_jarvis && !disc_scene(); }
+bool tab_home() { return !s_jarvis; }
 bool hint_shown() { return s_want_status; }
 const Callbacks& callbacks() { return s_cb; }
 void panel_changed() {

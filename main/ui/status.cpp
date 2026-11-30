@@ -1,9 +1,9 @@
 // The puck's levels on the home screens (ui.h set_levels). Normal mode: a pull tab at the top edge, Wi-Fi and
 // battery in a capsule, bright for 6 s after a touch or a wake and then dim in the same place (nothing new
 // stays lit at full brightness), with a glance at the levels, big, when the screen wakes; a provider's own screen
-// gets the same tab, unless it is drawn round a disc (ui.h CustomScene::disc_r): then a line under
-// the disc. The Jarvis HUD (ui.cpp) and a provider's screen (SceneView::levels) may also show them in their own way.
-// Each part is an object of its own, the size of what it draws: a change repaints that area alone.
+// gets the same tab at the top, round a disc or not, so every assistant shows them in one place. The Jarvis HUD
+// (ui.cpp) shows them its own way, and a provider's screen (SceneView::levels) may also show them in its own way.
+// The tab is an object of its own, the size of what it draws: a change repaints that area alone.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,13 +17,10 @@ namespace {
 ui::Levels s_lv;
 bool s_set = false;  // set_levels has been called: until then there is nothing to show
 
-lv_obj_t* s_tab = nullptr;    // normal mode: the tab, the glance and the low percent
-lv_obj_t* s_under = nullptr;  // a disc scene: the line under the disc
+lv_obj_t* s_tab = nullptr;  // the tab, the glance and the low percent
 
 // The tab's object: the glance is the widest thing in it, the low percent the lowest.
 constexpr int TAB_BOX_W = 260, TAB_BOX_H = 110;
-constexpr int UNDER_H = 56;  // the line under the disc: its height, and its middle (CustomScene::levels_y)
-int s_under_y = 0;
 
 constexpr uint32_t GLANCE_MS = 2090;  // the glance, then the tab fading in over its end
 constexpr uint32_t BRIGHT_MS = 6000;  // the tab stays bright this long after a touch or a wake
@@ -44,12 +41,6 @@ struct TabKey {
     bool operator==(const TabKey&) const = default;
 };
 TabKey s_tab_drawn{};
-struct UnderKey {
-    ui::Levels lv;
-    int what;
-    bool operator==(const UnderKey&) const = default;
-};
-UnderKey s_under_drawn{};
 
 uint32_t since_wake() { return lv_tick_elaps(s_woke_at); }
 bool conversation() { return ui::face() != ui::Face::Idle || ui::layout() == ui::Layout::Convo; }
@@ -71,16 +62,21 @@ constexpr float TAB_TOP = 18;
 
 void draw_tab(Painter& p, bool bright) {
     const bool wifi = has_wifi(), batt = has_battery(), chg = charging();
-    const float w = (wifi && batt ? 124 : 84) + (chg ? 26 : 0), h = 44 + s_pull, top = TAB_TOP, cy = top + 22;
+    // The low percent goes under the tab, but round a disc that's on the disc itself: there it goes in the tab, after
+    // the battery.
+    const bool low = bright && status::battery_low(), pct_in = low && ui::disc_scene();
+    const float pct_w = pct_in ? 8 + (float)p.text_w(pct_text()) : 0;
+    const float w = (wifi && batt ? 124 : 84) + (chg ? 26 : 0) + pct_w, h = 44 + s_pull, top = TAB_TOP, cy = top + 22;
     p.rect(CX - w / 2, top, w, h, 22, 0x0B0B0D);
     p.frame(CX - w / 2, top, w, h, 22, 2, bright ? G3 : G4);
     const uint32_t c = bright ? WHITE : G2;
-    const float x = CX - (chg ? 13 : 0);
+    const float x = CX - (chg ? 13 : 0) - pct_w / 2;
     const float wx = batt ? x - 28 : x, bx = wifi ? x + 24 : x;
     if (wifi) p.wifi(wx, cy - 1, 30, status::fan(s_lv.wifi), c, 255, status::fan_t());
     if (batt) p.battery(bx, cy, 36, s_lv.battery, chg, c);
     if (chg) p.bolt(bx + 34, cy, 22, GREEN);
-    if (bright && status::battery_low()) p.text(CX, top + h + 20, pct_text(), RED);
+    if (pct_in) p.text(bx + 18 + 8, cy, pct_text(), RED, &font_ui_24, 255, -1);
+    else if (low) p.text(CX, top + h + 20, pct_text(), RED);
 }
 
 // The glance: Wi-Fi, battery and percent, big, for 2 s after a wake. ms: since the wake.
@@ -134,40 +130,6 @@ void tab_draw_cb(lv_event_t* e) {
     }
 }
 
-// What goes under the disc: 0 nothing, 1 the struck Wi-Fi, 2 the low percent, 3 the levels.
-int under_what() {
-    // A hint's place; the disc grows in a talk; the dial's arcs and names, or the settings' value, are there.
-    if (!s_set || !ui::disc_scene() || ui::hint_shown() || conversation() || shade::shown() || wizard::shown()) return 0;
-    if (s_lv.wifi == ui::Wifi::Lost) return 1;
-    if (status::battery_low()) return 2;
-    return s_glancing && (has_wifi() || has_battery()) ? 3 : 0;
-}
-
-void under_draw_cb(lv_event_t* e) {
-    const int what = under_what();
-    if (!what) return;
-    Painter p{lv_event_get_layer(e)};
-    if (what == 1) {
-        p.wifi(CX, s_under_y, 40, paint::Wifi::Lost, WHITE);
-    } else if (what == 2) {
-        p.text(CX, s_under_y, pct_text(), RED, &font_rsvp_38);
-    } else {
-        // Wi-Fi, then the battery with its number, so the percent can't be read as the signal's.
-        const bool wifi = has_wifi(), batt = has_battery();
-        const float tw = batt ? (float)p.text_w(pct_text(), &font_rsvp_38) : 0;
-        const float total = (wifi ? 32 : 0) + (wifi && batt ? 30 : 0) + (batt ? 44 + 14 + tw : 0);
-        float x = CX - total / 2 - (wifi && batt ? 13 : 0);  // as drawn: the row sits a little left of the middle
-        if (wifi) {
-            p.wifi(x + 16, s_under_y - 1, 32, status::fan(s_lv.wifi), WHITE, 255, status::fan_t());
-            x += 32 + 30;
-        }
-        if (batt) {
-            p.battery(x + 22, s_under_y, 44, s_lv.battery, charging(), WHITE);
-            p.text(x + 44 + 14, s_under_y, pct_text(), pct_color(WHITE), &font_rsvp_38, 255, -1);
-        }
-    }
-}
-
 lv_obj_t* make_part(lv_obj_t* parent, int x, int y, int w, int h, lv_event_cb_t cb) {
     lv_obj_t* o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
@@ -191,7 +153,6 @@ namespace status {
 
 void init(lv_obj_t* screen) {
     s_tab = make_part(screen, CX - TAB_BOX_W / 2, 0, TAB_BOX_W, TAB_BOX_H, tab_draw_cb);
-    s_under = make_part(screen, 0, 0, W, UNDER_H, under_draw_cb);
     refresh();
 }
 
@@ -199,12 +160,6 @@ void refresh() {
     if (!s_tab) return;
     if (s_glancing && conversation()) s_glancing = false;  // never over a conversation
     show(s_tab, tab_shown());
-    const ui::CustomScene* disc = ui::disc_scene();
-    if (disc && disc->levels_y != s_under_y) {
-        s_under_y = disc->levels_y;
-        lv_obj_set_y(s_under, s_under_y - UNDER_H / 2);
-    }
-    show(s_under, disc != nullptr);
     tick();
 }
 
@@ -223,12 +178,6 @@ void tick() {
     if (!(tk == s_tab_drawn)) {
         s_tab_drawn = tk;
         lv_obj_invalidate(s_tab);
-    }
-    const int what = under_what();
-    const UnderKey uk{s_lv, what == 3 ? what * 16 + status::fan_step() + 1 : what};
-    if (!(uk == s_under_drawn)) {
-        s_under_drawn = uk;
-        lv_obj_invalidate(s_under);
     }
 }
 
@@ -252,7 +201,7 @@ float fan_t() { return (float)(lv_tick_get() % (4 * FAN_MS)) / (4 * FAN_MS); }
 int news_y() {
     if (!tab_shown()) return 38;  // no tab: at the top, above the raised face
     const bool bright = s_bright >= 0.5f && ui::layout() != ui::Layout::Convo;
-    return (int)TAB_TOP + 44 + 22 + (bright && battery_low() ? 30 : 0);
+    return (int)TAB_TOP + 44 + 22 + (bright && battery_low() && !ui::disc_scene() ? 30 : 0);  // the percent under it
 }
 
 bool news_shown() { return !s_glancing && !conversation(); }
