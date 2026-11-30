@@ -42,7 +42,7 @@ You also need a **2.4 GHz Wi-Fi network** (or a phone hotspot) and a **Grok Bot 
 
 ## Quick start
 
-1. **Clone, build, and flash** (Windows with git and PowerShell 7):
+1. **Clone, build, and flash** (Windows with Git, PowerShell 7, and Python 3.9–3.13 on PATH):
 
    ```powershell
    git clone --recursive https://github.com/devlooped/thepuk

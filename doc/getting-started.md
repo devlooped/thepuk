@@ -12,7 +12,7 @@ This guide takes you from a new board to your first voice conversation with one 
 
 ## 1. Build and flash the firmware
 
-On Windows (git + PowerShell 7):
+On Windows (Git, PowerShell 7, and Python 3.9–3.13 on PATH):
 
 ```powershell
 git clone --recursive https://github.com/devlooped/thepuk
