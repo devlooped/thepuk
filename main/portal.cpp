@@ -17,6 +17,7 @@
 #include "provider.h"
 #include "screenlock.h"
 #include "settings.h"
+#include "settingslock.h"
 #include "shapes.h"
 #include "src/libs/qrcode/qrcodegen.h"  // LVGL's QR encoder (the sign-in QR on the screen uses it too)
 
@@ -38,8 +39,43 @@ esp_err_t h_index(httpd_req_t* req) {
 }
 
 std::string lock_json();  // the screen lock's state (below)
+std::string settings_lock_json();
+std::string query_value(httpd_req_t* req, const char* key);
+
+// /api/state for a request without the settings lock's session (doc/settings-lock.md): whether the page can ask for
+// the PIN here (trusted: an encrypted relay or the setup hotspot), the wait after wrong PINs, and, when guests can
+// change the Wi-Fi, what the Wi-Fi part of the page needs (the saved networks' names, never their passwords).
+std::string locked_state(httpd_req_t* req) {
+    const bool trusted = ext::portal_trusted(req);
+    const bool wifi = trusted && settingslock::guest_wifi();
+    cJSON* o = cJSON_CreateObject();
+    cJSON* lk = cJSON_AddObjectToObject(o, "locked");
+    cJSON_AddBoolToObject(lk, "trusted", trusted);
+    cJSON_AddNumberToObject(lk, "wait", (settingslock::page_wait_ms() + 999) / 1000);
+    cJSON_AddBoolToObject(lk, "wifi", wifi);
+    cJSON* n = cJSON_AddObjectToObject(o, "net");
+    cJSON_AddStringToObject(n, "device", ext::portal_device_noun());
+    cJSON_AddNumberToObject(n, "battery", board::battery_percent());
+    cJSON_AddBoolToObject(n, "charging", board::charging());
+    if (wifi) {
+        s_cb.run_on_app([&] {
+            cJSON_AddBoolToObject(n, "connected", net::connected());
+            cJSON_AddStringToObject(n, "ssid", net::ssid().c_str());
+            cJSON_AddBoolToObject(n, "setup", net::setup_mode());
+            cJSON_AddRawToObject(n, "wifi_test", net::wifi_test_json().c_str());
+            cJSON* ws = cJSON_AddArrayToObject(o, "wifis");
+            for (const auto& w : settings::get().wifis) cJSON_AddItemToArray(ws, cJSON_CreateString(w.ssid.c_str()));
+        });
+    }
+    char* txt = cJSON_PrintUnformatted(o);
+    const std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(o);
+    return out;
+}
 
 esp_err_t h_state(httpd_req_t* req) {
+    if (!portal::owner(req)) return portal::send_json(req, locked_state(req));
     std::string out;
     s_cb.run_on_app([&] {
         cJSON* n = cJSON_CreateObject();
@@ -59,6 +95,7 @@ esp_err_t h_state(httpd_req_t* req) {
         // the page's PIN is taken again after too many wrong ones (the keypad's count is its own). pending: a PIN set
         // here while it was off, the seconds left to type it on the puck, which turns the lock on.
         cJSON_AddRawToObject(n, "lock", lock_json().c_str());
+        cJSON_AddRawToObject(n, "settings_lock", settings_lock_json().c_str());
         char* netjs = cJSON_PrintUnformatted(n);
         cJSON_Delete(n);
         std::string net_str = netjs ? netjs : "{}";
@@ -100,9 +137,34 @@ esp_err_t h_photo(httpd_req_t* req) {
     return httpd_resp_send(req, img.data(), (ssize_t)img.size());
 }
 
+// What a guest may send to /api/settings while the settings lock is on and guests can change the Wi-Fi: a network
+// to add (wifi_ssid, wifi_pass) that isn't saved yet, and nothing else: not a saved network's password, not forget.
+bool guest_wifi_body(const std::string& body, std::string* err) {
+    cJSON* o = cJSON_Parse(body.c_str());
+    bool ok = cJSON_IsObject(o);
+    std::string ssid;
+    for (cJSON* c = o ? o->child : nullptr; ok && c; c = c->next) {
+        if (!strcmp(c->string, "wifi_ssid") && cJSON_IsString(c)) ssid = c->valuestring;
+        else if (strcmp(c->string, "wifi_pass") || !cJSON_IsString(c)) ok = false;
+    }
+    cJSON_Delete(o);
+    if (!ok || ssid.empty()) {
+        *err = "Only a Wi-Fi network can be added here.";
+        return false;
+    }
+    bool saved = false;
+    s_cb.run_on_app([&] {
+        for (const auto& w : settings::get().wifis) saved |= w.ssid == ssid;
+    });
+    if (saved) *err = "This network is saved already.";
+    return !saved;
+}
+
 esp_err_t h_settings(httpd_req_t* req) {
     std::string body;
     if (!portal::read_body(req, body)) return portal::send_error(req, "400 Bad Request", "body");
+    if (std::string why; !portal::owner(req) && !guest_wifi_body(body, &why))
+        return portal::send_error(req, "403 Forbidden", why.c_str());
     bool ok = false, added = false, wifi = false, key = false;
     std::string err;
     s_cb.run_on_app([&] {
@@ -132,6 +194,100 @@ std::string lock_json() {
     return out;
 }
 
+// The settings lock's state as /api/state's net.settings_lock has it (doc/settings-lock.md), never the PIN.
+std::string settings_lock_json() {
+    cJSON* lk = cJSON_CreateObject();
+    cJSON_AddBoolToObject(lk, "on", settingslock::on());
+    cJSON_AddNumberToObject(lk, "max_volume", settingslock::max_volume());
+    cJSON_AddBoolToObject(lk, "guest_wifi", settingslock::guest_wifi());
+    cJSON_AddNumberToObject(lk, "pending", (settingslock::pending_ms() + 999) / 1000);
+    char* txt = cJSON_PrintUnformatted(lk);
+    const std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(lk);
+    return out;
+}
+
+esp_err_t send_status(httpd_req_t* req, const char* status, cJSON* r) {
+    httpd_resp_set_status(req, status);
+    char* txt = cJSON_PrintUnformatted(r);
+    const std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(r);
+    return portal::send_json(req, out);
+}
+
+// A value of the request's query (?a=1&s=...), as it is (the page sends only hex and plain words in it).
+std::string query_value(httpd_req_t* req, const char* key) {
+    const char* q = strchr(req->uri, '?');
+    if (!q) return {};
+    const size_t klen = strlen(key);
+    for (const char* p = q + 1; *p;) {
+        const char* end = strchr(p, '&');
+        if (!end) end = p + strlen(p);
+        if ((size_t)(end - p) > klen && !strncmp(p, key, klen) && p[klen] == '=') return std::string(p + klen + 1, end);
+        p = *end ? end + 1 : end;
+    }
+    return {};
+}
+
+// POST /api/unlock {pin}: the settings lock's PIN, for a session (the page sends it as `s` with every request after).
+// {end: true}: this session ends (Lock the page). A wrong PIN counts as the page's wrong try (403), and while the
+// page's tries wait it's 429 with wait (seconds). Only over an encrypted relay or the setup hotspot (portal_trusted).
+esp_err_t h_unlock(httpd_req_t* req) {
+    std::string body;
+    if (!portal::read_body(req, body, 256)) return portal::send_error(req, "400 Bad Request", "body");
+    cJSON* o = cJSON_Parse(body.c_str());
+    const char* pv = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "pin"));
+    const std::string pin = pv ? pv : "";
+    const bool end = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "end"));
+    cJSON_Delete(o);
+    if (end) {
+        settingslock::end_session(query_value(req, "s"));
+        return portal::send_json(req, "{\"ok\":true}");
+    }
+    if (!settingslock::on()) return portal::send_json(req, "{\"ok\":true,\"session\":\"\"}");
+    if (!ext::portal_trusted(req)) return portal::refuse(req);
+    std::string session;
+    const settingslock::Check c = settingslock::unlock(pin, &session);
+    cJSON* r = cJSON_CreateObject();
+    if (c == settingslock::Check::Ok) {
+        cJSON_AddBoolToObject(r, "ok", true);
+        cJSON_AddStringToObject(r, "session", session.c_str());
+        return send_status(req, "200 OK", r);
+    }
+    cJSON_AddBoolToObject(r, "ok", false);
+    cJSON_AddStringToObject(r, "error", c == settingslock::Check::Wait ? "Too many wrong PINs. Try again in a while."
+                                                                         : "That isn't the settings PIN.");
+    cJSON_AddNumberToObject(r, "wait", (settingslock::page_wait_ms() + 999) / 1000);
+    return send_status(req, c == settingslock::Check::Wait ? "429 Too Many Requests" : "403 Forbidden", r);
+}
+
+// POST /api/settingslock {pin?, max_volume?, guest_wifi?, off?}: the settings lock (doc/settings-lock.md). Off, it
+// turns on with an 8-digit pin once that PIN is typed on the puck (the answer says confirm); on (with the session, as
+// every route then), it changes the PIN or the options, or turns off (off: true).
+esp_err_t h_settingslock(httpd_req_t* req) {
+    std::string body;
+    if (!portal::read_body(req, body, 512)) return portal::send_error(req, "400 Bad Request", "body");
+    cJSON* o = cJSON_Parse(body.c_str());
+    if (!o) return portal::send_error(req, "400 Bad Request", "invalid JSON");
+    const char* pv = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "pin"));
+    const std::string pin = pv ? pv : "";
+    const bool off = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "off"));
+    const cJSON* mv = cJSON_GetObjectItemCaseSensitive(o, "max_volume");
+    const cJSON* gw = cJSON_GetObjectItemCaseSensitive(o, "guest_wifi");
+    const int max_volume = cJSON_IsNumber(mv) ? (int)mv->valuedouble : settingslock::max_volume();
+    const bool guest_wifi = cJSON_IsBool(gw) ? cJSON_IsTrue(gw) != 0 : settingslock::guest_wifi();
+    cJSON_Delete(o);
+    if (off) {
+        settingslock::clear();
+        return portal::send_json(req, "{\"ok\":true}");
+    }
+    std::string err;
+    if (!settingslock::set(pin, max_volume, guest_wifi, &err)) return portal::send_error(req, "400 Bad Request", err.c_str());
+    return portal::send_json(req, settingslock::pending_ms() ? "{\"ok\":true,\"confirm\":true}" : "{\"ok\":true}");
+}
+
 // GET /api/lock: only the lock's state, for the page to follow it. A few bytes, and screenlock is safe from any task,
 // so it doesn't wait for the app task or sit behind a whole /api/state on a slow link.
 esp_err_t h_lock_state(httpd_req_t* req) { return portal::send_json(req, lock_json()); }
@@ -157,7 +313,11 @@ esp_err_t h_lock(httpd_req_t* req) {
     int status = 400;
     uint32_t wait = 0;
     std::string err;
-    const bool ok = off ? screenlock::clear(old, &status, &err, &wait) : screenlock::set(old, pin, after, &status, &err, &wait);
+    // With the settings lock on, this request got here with its session (Need::Owner): the owner needs no screen
+    // lock PIN (doc/settings-lock.md "Both locks").
+    const bool owner = settingslock::on();
+    const bool ok = off ? screenlock::clear(old, &status, &err, &wait, owner)
+                        : screenlock::set(old, pin, after, &status, &err, &wait, owner);
     if (ok) return portal::send_json(req, screenlock::pending_ms() ? "{\"ok\":true,\"confirm\":true}" : "{\"ok\":true}");
     httpd_resp_set_status(req, status == 429 ? "429 Too Many Requests" : status == 403 ? "403 Forbidden" : "400 Bad Request");
     cJSON* r = cJSON_CreateObject();
@@ -335,6 +495,27 @@ esp_err_t h_account_action(httpd_req_t* req) {
 esp_err_t h_old_state(httpd_req_t* req) { return link_state(req, (const char*)req->user_ctx); }
 esp_err_t h_old_action(httpd_req_t* req) { return link_action(req, (const char*)req->user_ctx); }
 
+// A route and what the settings lock asks of it, and the handler every route goes through.
+struct Route {
+    const char* uri;
+    httpd_method_t method;
+    esp_err_t (*fn)(httpd_req_t*);
+    portal::Need need;
+};
+
+esp_err_t gated(httpd_req_t* req) {
+    const Route* r = (const Route*)req->user_ctx;
+    if (!portal::allowed(req, r->need)) return portal::refuse(req);
+    return r->fn(req);
+}
+
+esp_err_t h_old_state_gated(httpd_req_t* req) {
+    return portal::allowed(req, portal::Need::Owner) ? h_old_state(req) : portal::refuse(req);
+}
+esp_err_t h_old_action_gated(httpd_req_t* req) {
+    return portal::allowed(req, portal::Need::Owner) ? h_old_action(req) : portal::refuse(req);
+}
+
 esp_err_t h_catchall(httpd_req_t* req) {
     // Captive-portal probes (generate_204, hotspot-detect.html, ...) land here.
     ESP_LOGI(TAG, "redirect %s for %s", req->uri, portal::peer_address(req).c_str());
@@ -346,6 +527,22 @@ esp_err_t h_catchall(httpd_req_t* req) {
 }  // namespace
 
 namespace portal {
+
+bool owner(httpd_req_t* req) {
+    if (!settingslock::on()) return true;
+    return ext::portal_trusted(req) && settingslock::session_ok(query_value(req, "s"));
+}
+
+bool allowed(httpd_req_t* req, Need need) {
+    if (need == Need::Open || owner(req)) return true;
+    return need == Need::Wifi && settingslock::guest_wifi() && ext::portal_trusted(req);
+}
+
+esp_err_t refuse(httpd_req_t* req) {
+    ESP_LOGI(TAG, "settings lock: %s refused", req->uri);
+    httpd_resp_set_status(req, "403 Forbidden");
+    return send_json(req, "{\"ok\":false,\"locked\":true,\"error\":\"This puck is locked by its owner.\"}");
+}
 
 esp_err_t send_json(httpd_req_t* req, const std::string& body) {
     net::keep_radio_awake(30);  // the setup page is in use: full speed while it polls
@@ -398,7 +595,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = port;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = (uint16_t)(20 + ext::portal_extra_route_count() + 2 * provider::all().size());
+    cfg.max_uri_handlers = (uint16_t)(22 + ext::portal_extra_route_count() + 2 * provider::all().size());
     cfg.stack_size = 8192;
     cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.lru_purge_enable = true;
@@ -407,34 +604,33 @@ void start(const net::Callbacks& cb, uint16_t port) {
         ESP_LOGE(TAG, "httpd start failed (port %u)", (unsigned)port);
         return;
     }
-    struct Route {
-        const char* uri;
-        httpd_method_t method;
-        esp_err_t (*fn)(httpd_req_t*);
-    };
-    const Route routes[] = {
-        {"/", HTTP_GET, h_index},
-        {"/api/state", HTTP_GET, h_state},
-        {"/api/settings", HTTP_POST, h_settings},
-        {"/api/lock", HTTP_POST, h_lock},
-        {"/api/lock", HTTP_GET, h_lock_state},
-        {"/api/bots", HTTP_POST, h_bots},
-        {"/api/bots/*", HTTP_GET, h_roster_get},
-        {"/api/bots/*", HTTP_POST, h_roster_post},
-        {"/api/scan", HTTP_GET, h_scan},
-        {"/api/wifi/test", HTTP_POST, h_wifi_test},
-        {"/api/avatars", HTTP_GET, h_avatars},
-        {"/api/photo/*", HTTP_GET, h_photo},
-        {"/api/reboot", HTTP_POST, h_reboot},
-        {"/api/account/*", HTTP_GET, h_account_state},
-        {"/api/account/*", HTTP_POST, h_account_action},
-        {"/api/qr/*", HTTP_GET, h_qr},
+    // Each route with what the settings lock asks of it (portal::Need); the older per-provider paths below are Owner's.
+    static const Route routes[] = {
+        {"/", HTTP_GET, h_index, portal::Need::Open},
+        {"/api/state", HTTP_GET, h_state, portal::Need::Open},  // a short one without the session (locked_state)
+        {"/api/unlock", HTTP_POST, h_unlock, portal::Need::Open},
+        {"/api/settingslock", HTTP_POST, h_settingslock, portal::Need::Owner},
+        {"/api/settings", HTTP_POST, h_settings, portal::Need::Wifi},  // a guest only adds a network (guest_wifi_body)
+        {"/api/lock", HTTP_POST, h_lock, portal::Need::Owner},
+        {"/api/lock", HTTP_GET, h_lock_state, portal::Need::Owner},
+        {"/api/bots", HTTP_POST, h_bots, portal::Need::Owner},
+        {"/api/bots/*", HTTP_GET, h_roster_get, portal::Need::Owner},
+        {"/api/bots/*", HTTP_POST, h_roster_post, portal::Need::Owner},
+        {"/api/scan", HTTP_GET, h_scan, portal::Need::Wifi},
+        {"/api/wifi/test", HTTP_POST, h_wifi_test, portal::Need::Wifi},
+        {"/api/avatars", HTTP_GET, h_avatars, portal::Need::Open},  // the shapes' geometry, the same on every puck
+        {"/api/photo/*", HTTP_GET, h_photo, portal::Need::Owner},
+        {"/api/reboot", HTTP_POST, h_reboot, portal::Need::Owner},
+        {"/api/account/*", HTTP_GET, h_account_state, portal::Need::Owner},
+        {"/api/account/*", HTTP_POST, h_account_action, portal::Need::Owner},
+        {"/api/qr/*", HTTP_GET, h_qr, portal::Need::Owner},
     };
     for (const Route& r : routes) {
         httpd_uri_t u{};
         u.uri = r.uri;
         u.method = r.method;
-        u.handler = r.fn;
+        u.handler = gated;
+        u.user_ctx = (void*)&r;
         httpd_register_uri_handler(s_http, &u);
     }
     ext::portal_register_routes(s_http, s_cb);
@@ -447,7 +643,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
             httpd_uri_t u{};
             u.uri = s_old_uris[i].c_str();
             u.method = m;
-            u.handler = m == HTTP_GET ? h_old_state : h_old_action;
+            u.handler = m == HTTP_GET ? h_old_state_gated : h_old_action_gated;
             u.user_ctx = (void*)provider::all()[i]->id();
             httpd_register_uri_handler(s_http, &u);
         }

@@ -28,6 +28,7 @@
 #include "provider.h"
 #include "screenlock.h"
 #include "settings.h"
+#include "settingslock.h"
 #include "ui.h"
 
 static const char* TAG = "app";
@@ -133,7 +134,17 @@ uint32_t s_off_at = 0;
 // A PIN chosen on the setup page while the lock was off waits to be typed on the puck (screenlock::pending_ms): the
 // keypad shows for it, and only the PIN typed there turns the lock on. The top button cancels it.
 bool s_confirming = false;
-bool keypad_up() { return s_locked || s_confirming; }  // only the keypad and the top button do anything
+// The settings lock (doc/settings-lock.md; settingslock.h holds the PIN): the puck keeps talking, and only the owner
+// changes it. The settings PIN typed on the keypad (s_sl_keypad: opened by holding the screen or the top button 5 s)
+// opens the puck as if unlocked (s_owner_open) until the screen dims, then it's locked for guests again by itself;
+// s_sl_then: what opens after the PIN. A PIN set on the setup page waits to be typed on the puck (s_sl_confirming).
+enum class AfterPin { Settings, SetupQr };
+bool s_sl_keypad = false, s_sl_confirming = false, s_owner_open = false;
+AfterPin s_sl_then = AfterPin::Settings;
+bool s_wifi_only = false;  // the settings opened as the guests' Wi-Fi page alone (Action::Wifi)
+bool keypad_up() { return s_locked || s_confirming || s_sl_keypad || s_sl_confirming; }  // only the keypad and the top button
+// The settings lock is on and its PIN wasn't typed: what a guest gets.
+bool guest() { return ext::has_device_controls() && settingslock::on() && !s_owner_open; }
 
 uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -412,6 +423,7 @@ void update_settings_view() {
         v.pages.push_back(S::Tutorial);  // its card, again
         v.pages.push_back(S::Restart);
     }
+    if (s_wifi_only) v.pages = {S::Wifi};  // a guest's Wi-Fi page (settings lock, guests can change the Wi-Fi)
     with_ui([&] { ui::set_settings(v); });  // a no-op unless something changed
 }
 
@@ -431,6 +443,12 @@ bool update_quick() {
         q.brightness = settings::get().brightness;
     } else {
         q.setup = false;
+    }
+    if (guest()) {  // Mute, the levels and the arcs; Wi-Fi when guests can change it (doc/settings-lock.md)
+        q.locked = true;
+        q.setup = false;
+        q.switchable = false;
+        q.wifi = settingslock::guest_wifi();
     }
     if (told && q == shown) return false;
     told = true;
@@ -557,6 +575,10 @@ bool preflight() {
     }
     if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
     provider::Provider& p = provider::active();
+    if (guest() && (!allowed(p) || !p.linked())) {  // a sign-in is the owner's (doc/settings-lock.md)
+        set_status("This agent isn't available. Ask the puck's owner", 5000);
+        return false;
+    }
     if (!allowed(p)) {
         ext::gate_show_locked(p);
         return false;
@@ -665,6 +687,11 @@ void refresh_notice() {
     {
         // Setup needs a phone camera: step 1 joins the hotspot (the password is only in the QR), step 2 opens the
         // setup page. One short line under the QR, as big as the title.
+        if (guest() && !settingslock::guest_wifi()) {  // the hotspot's password only after the settings PIN
+            with_ui([&] { show_notice("No Wi-Fi", "Ask the puck's owner", "", ""); });
+            apply_brightness();
+            return;
+        }
         const std::string ap = net::ap_ssid(), pw = net::ap_password();
         std::string body = "1/2  Scan to connect", reveal;
         std::string qr = "WIFI:T:" + std::string(pw.empty() ? "nopass" : "WPA") + ";S:" + ap + ";P:" + pw + ";;";
@@ -797,7 +824,8 @@ void lock_now(const char* why) {
     s_locked = true;
     ESP_LOGI(TAG, "screen locked (%s)", why);
     const uint32_t wait = screenlock::wait_ms();
-    with_ui([wait] { ui::show_lock(wait); });
+    const bool owner_key = settingslock::on();  // both locks: the settings PIN unlocks both (doc/settings-lock.md)
+    with_ui([wait, owner_key] { ui::show_lock(wait, "", screenlock::PIN_LEN, owner_key); });
 }
 
 // The screen has been off for the lock's "Lock after" (0: as soon as it went off).
@@ -841,7 +869,123 @@ void end_confirm(bool on) {
     set_status(on ? "Screen lock on" : "Screen lock not turned on", 3000);
 }
 
+// ---- the settings lock (doc/settings-lock.md) ----
+
+void open_settings();
+void show_setup_page_qr(bool first_join);
+bool update_quick();
+void refresh_notice();
+
+// The settings PIN typed: open as if unlocked until the screen dims (relock_owner).
+void open_owner(const char* why) {
+    s_owner_open = true;
+    ESP_LOGI(TAG, "settings lock: open for the owner (%s)", why);
+    update_quick();
+    refresh_notice();  // the setup hotspot's QR, if it's up
+}
+
+void relock_owner(const char* why) {
+    if (!s_owner_open) return;
+    s_owner_open = false;
+    s_wifi_only = false;
+    ESP_LOGI(TAG, "settings lock: locked for guests again (%s)", why);
+    with_ui([] {
+        ui::close_settings();
+        ui::hide_assistants();
+    });
+    update_quick();
+    refresh_notice();
+}
+
+void open_sl_keypad(AfterPin then) {
+    if (keypad_up()) return;
+    s_sl_keypad = true;
+    s_sl_then = then;
+    ESP_LOGI(TAG, "settings lock: the keypad, for the settings PIN");
+    const uint32_t wait = settingslock::wait_ms();
+    with_ui([wait] { ui::show_lock(wait, "Settings PIN\nTop button cancels", settingslock::PIN_LEN); });
+}
+
+void close_sl_keypad() {
+    if (!s_sl_keypad) return;
+    s_sl_keypad = false;
+    s_last_touch = now_ms();
+    with_ui([] {
+        ui::hide_lock();
+        ui::woke();
+    });
+}
+
+void after_owner_pin() {
+    if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr(false);
+    else open_settings();
+}
+
+// The keypad for a settings PIN set on the setup page: typed here, it turns the lock on.
+void start_sl_confirm() {
+    if (s_sl_confirming || keypad_up()) return;
+    s_sl_confirming = true;
+    ESP_LOGI(TAG, "settings lock: the new PIN, to type on the puck");
+    if (s_phase != Phase::Idle) {
+        go_idle();
+        audio::flush();
+    }
+    wake_screen();
+    with_ui([] { ui::show_lock(0, "Type the new settings PIN\nTop button cancels", settingslock::PIN_LEN); });
+}
+
+void end_sl_confirm(bool on) {
+    if (!s_sl_confirming) return;
+    s_sl_confirming = false;
+    s_last_touch = now_ms();
+    with_ui([] {
+        ui::hide_lock();
+        ui::woke();
+        ui::close_settings();
+        ui::hide_assistants();
+    });
+    if (on) {  // a volume over the top volume comes down to it
+        Settings& st = settings::get();
+        if (st.volume > settingslock::max_volume()) {
+            st.volume = settingslock::max_volume();
+            audio::set_volume(st.volume);
+            settings::save();
+        }
+        s_owner_open = false;
+    }
+    update_quick();
+    refresh_notice();
+    set_status(on ? "Settings lock on" : "Settings lock not turned on", 3000);
+}
+
 void on_pin(const std::string& pin) {
+    if (s_sl_confirming) {
+        if (settingslock::confirm(pin) == settingslock::Check::Ok) end_sl_confirm(true);
+        else with_ui([] { ui::lock_wrong(0); });  // not the PIN chosen on the page: not a wrong try, again
+        return;
+    }
+    if (s_sl_keypad) {
+        if (settingslock::check(pin) == settingslock::Check::Ok) {
+            close_sl_keypad();
+            open_owner("the settings PIN");
+            after_owner_pin();
+        } else {
+            const uint32_t wait = settingslock::wait_ms();
+            with_ui([wait] { ui::lock_wrong(wait); });
+        }
+        return;
+    }
+    // Both locks on: the screen lock's keypad takes the settings PIN too (its Owner key), which unlocks both.
+    if (s_locked && settingslock::on() && pin.size() == (size_t)settingslock::PIN_LEN) {
+        if (settingslock::check(pin) == settingslock::Check::Ok) {
+            unlock("the settings PIN");
+            open_owner("the settings PIN, at the screen lock");
+        } else {
+            const uint32_t wait = settingslock::wait_ms();
+            with_ui([wait] { ui::lock_wrong(wait); });
+        }
+        return;
+    }
     if (s_confirming) {
         if (screenlock::confirm(pin) == screenlock::Check::Ok) end_confirm(true);
         else with_ui([] { ui::lock_wrong(0); });  // not the PIN chosen on the page: not a wrong try, again
@@ -885,6 +1029,15 @@ void boot_press() {
     if (s_confirming) {  // the PIN set on the setup page isn't wanted
         screenlock::cancel_pending();
         end_confirm(false);
+        return;
+    }
+    if (s_sl_confirming) {  // the settings PIN set on the setup page isn't wanted
+        settingslock::cancel_pending();
+        end_sl_confirm(false);
+        return;
+    }
+    if (s_sl_keypad) {  // the settings PIN's keypad, given up
+        close_sl_keypad();
         return;
     }
     bool past = false, left = false;
@@ -971,6 +1124,10 @@ void open_settings();
 void on_long_press() {
     if (keypad_up()) return;
     if (wake_screen()) return;
+    if (guest()) {  // the settings PIN first (doc/settings-lock.md)
+        open_sl_keypad(AfterPin::Settings);
+        return;
+    }
     if (ext::on_long_press()) return;
     open_settings();  // as the quick panel's Settings
 }
@@ -978,6 +1135,8 @@ void on_long_press() {
 // The settings' pages (the quick panel's Settings, press and hold). The first time ever, a ghost finger shows their
 // two swipes.
 void open_settings() {
+    if (guest()) return;  // the settings PIN first (on_long_press opens its keypad)
+    s_wifi_only = false;
     Settings& st = settings::get();
     const bool first = !(st.seen & settings::SEEN_SETTINGS_HINT);
     if (first) {
@@ -993,6 +1152,7 @@ void open_settings() {
 // screen; offline, setup mode, with the hotspot's QR.
 // The first join can replace the hotspot notice with the setup page's QR.
 void show_setup_page_qr(bool first_join = false) {
+    if (guest() && !settingslock::guest_wifi()) return;  // the setup page is the owner's (doc/settings-lock.md)
     const std::string ip = net::ip();
     if (ip.empty()) {
         if (first_join) return;
@@ -1009,7 +1169,7 @@ void show_setup_page_qr(bool first_join = false) {
 }
 
 bool first_wifi_setup() {
-    if (!ext::has_device_controls()) return false;
+    if (!ext::has_device_controls() || guest()) return false;
     Settings& st = settings::get();
     if ((st.seen & settings::SEEN_FIRST_WIFI) || st.wifis.empty() || !net::connected() ||
         s_phase != Phase::Idle || (s_notice != Notice::None && s_notice != Notice::Setup)) return false;
@@ -1085,6 +1245,14 @@ void on_action(ui::Action a) {
             break;
         case ui::Action::Settings:
             open_settings();
+            break;
+        case ui::Action::Wifi:  // a guest's Wi-Fi page alone (settings lock, guests can change the Wi-Fi)
+            if (!guest() || !settingslock::guest_wifi()) break;
+            with_ui([] { ui::close_panel(); });
+            s_wifi_only = true;
+            update_settings_view();
+            net::look_for_networks();
+            with_ui([] { ui::show_settings(false); });
             break;
         case ui::Action::Restart:
             ESP_LOGI(TAG, "restart (the settings' Restart page)");
@@ -1316,16 +1484,32 @@ void on_link(botlink::Event* ev) {
 
 // A fresh roster from provider p (app task). One that isn't in use (synced from its page in the setup portal, or
 // switched away from during the sync) goes to its own saved roster, for when it's in use again.
+// Settings-locked (doc/settings-lock.md): an agent new to the roster (one the owner just made on the service, say)
+// arrives hidden, so guests only see what the owner chose to show.
+void hide_new(const std::vector<Bot>& before, std::vector<Bot>& merged) {
+    if (!settingslock::on()) return;
+    for (Bot& b : merged) {
+        const bool known = std::any_of(before.begin(), before.end(), [&](const Bot& o) { return o.id == b.id; });
+        if (!known && !b.hidden) {
+            b.hidden = true;
+            ESP_LOGI(TAG, "settings lock: %s is new, hidden until the owner shows it", b.name.c_str());
+        }
+    }
+}
+
 void apply_roster(provider::Provider* p, std::vector<Bot>* remote_bots) {
     if (p != &provider::active()) {
         bool custom = false;
-        std::vector<Bot> merged = p->merge_roster(bots::load_for(p->roster_key(), &custom), *remote_bots);
+        const std::vector<Bot> before = bots::load_for(p->roster_key(), &custom);
+        std::vector<Bot> merged = p->merge_roster(before, *remote_bots);
+        hide_new(before, merged);
         delete remote_bots;
         if (!custom) bots::sort_by_name(merged);
         bots::replace_for(p->roster_key(), std::move(merged));
         return;
     }
     std::vector<Bot> merged = p->merge_roster(bots::all(), *remote_bots);
+    hide_new(bots::all(), merged);
     delete remote_bots;
     if (!bots::custom_order()) bots::sort_by_name(merged);
     if (bots::to_json(merged) == bots::to_json()) return;
@@ -1388,6 +1572,24 @@ void handle(Ev* e) {
         ESP_LOGI(TAG, "locked: a gesture or control ignored");
         delete e;
         return;
+    }
+    // Settings-locked for guests (doc/settings-lock.md): talking, mute, the levels and swiping stay; the rest is the
+    // owner's. The guests' Wi-Fi page and its "Add with phone", when guests can change the Wi-Fi.
+    if (guest()) {
+        bool drop = false;
+        const bool gw = settingslock::guest_wifi();
+        if (e->kind == Ev::Assistant) drop = true;
+        else if (e->kind == Ev::Setting) drop = !(gw && s_wifi_only && e->setting == ui::Setting::Wifi);
+        else if (e->kind == Ev::Action) {
+            const ui::Action a = (ui::Action)e->i;
+            drop = !(a == ui::Action::Mute || a == ui::Action::CallMute || a == ui::Action::HangUp ||
+                     (gw && (a == ui::Action::Wifi || (a == ui::Action::Setup && s_wifi_only))));
+        } else if (e->kind == Ev::Volume) e->i = std::min(e->i, settingslock::max_volume());
+        if (drop) {
+            ESP_LOGI(TAG, "settings lock: a control ignored");
+            delete e;
+            return;
+        }
     }
     switch (e->kind) {
         case Ev::Link:
@@ -1466,7 +1668,7 @@ void first_minutes() {
     if (!ext::has_device_controls()) return;
     Settings& st = settings::get();
     if (first_wifi_setup()) return;
-    if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim) return;
+    if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim || guest()) return;
     if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active())) {
         // Who says hello: the bot on the first page, or the assistant behind the HUD or custom scene.
         const std::string name = jarvis() ? std::string("Jarvis") : open_convo() ? provider::active().name() : s_bot.name;
@@ -1605,7 +1807,25 @@ void tick() {
     if (s_dim == 2) lock_if_due();
     if (s_locked && !screenlock::on()) unlock("the lock was turned off");  // from the setup page, with the PIN
     if (screenlock::pending_ms()) start_confirm();                         // a PIN set on the setup page
-    else if (s_confirming) end_confirm(false);                             // its minute is up    
+    else if (s_confirming) end_confirm(false);                             // its minute is up
+    if (settingslock::pending_ms()) start_sl_confirm();                    // a settings PIN set on the setup page
+    else if (s_sl_confirming) end_sl_confirm(false);
+    if (s_owner_open && s_dim) relock_owner("the screen dimmed");
+    // Locked for guests: 2 minutes with nobody talking ends an open call, so the next guest starts a new conversation
+    // (doc/settings-lock.md). Standby and sleep hang up already.
+    if (guest() && s_phase == Phase::Idle && s_call_open && now - s_last_touch > CONVO_QUIET_MS) {
+        ESP_LOGI(TAG, "settings lock: 2 minutes idle, the call ends for the next guest");
+        botlink::hang_up();
+        reset_view();
+    }
+    if (s_owner_open && !settingslock::on()) s_owner_open = false;      // turned off on the setup page
+    {
+        static bool was_guest = false;  // turned on or off on the setup page: the quick panel follows
+        if (guest() != was_guest) {
+            was_guest = guest();
+            update_quick();
+        }
+    }
     if (ext::has_sleep()) {
         if (s_dozing) {
             // Something to show or say (the bot speaks up on its own, a task answer), or a touch: wake up.
@@ -1648,6 +1868,9 @@ void tick() {
             wake_screen();
             if (keypad_up()) {
                 ESP_LOGI(TAG, "BOOT held 5 s: locked, no setup page");
+            } else if (guest() && !settingslock::guest_wifi()) {
+                ESP_LOGI(TAG, "BOOT held 5 s: the settings PIN, then the setup page");
+                open_sl_keypad(AfterPin::SetupQr);
             } else {
                 ESP_LOGI(TAG, "BOOT held 5 s: setup page");
                 show_setup_page_qr();
@@ -2094,6 +2317,7 @@ void start(bool setup_mode) {
     reset_view();
     update_levels();  // and what the quick panel shows
     screenlock::init();
+    settingslock::init();
     if (lock_enabled()) lock_now("at start");
 
     botlink::init(bl_handler);
@@ -2236,6 +2460,14 @@ void trigger_pin(const std::string& pin) {
 const char* lock_state() {
     const char* out = "no";
     ::run_on_app([&] { out = s_confirming ? "confirm" : s_locked ? "yes" : "no"; });
+    return out;
+}
+
+const char* settings_lock_state() {
+    const char* out = "off";
+    ::run_on_app([&] {
+        out = s_sl_confirming ? "confirm" : s_sl_keypad ? "keypad" : !settingslock::on() ? "off" : s_owner_open ? "owner" : "guest";
+    });
     return out;
 }
 

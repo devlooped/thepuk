@@ -23,4 +23,12 @@ bool read_body(httpd_req_t* req, std::string& out, size_t max = 24 * 1024);
 esp_err_t send_json(httpd_req_t* req, const std::string& body);
 esp_err_t send_error(httpd_req_t* req, const char* status, const char* msg);
 
+// The settings lock (doc/settings-lock.md). While it's on, a request needs the PIN's session (`s` in its query) and a
+// way nobody else on the Wi-Fi can read (ext::portal_trusted), but for Open routes, and Wifi routes when guests can
+// change the Wi-Fi. Extensions' routes call allowed() first and answer refuse() when it says no.
+enum class Need { Open, Wifi, Owner };
+bool allowed(httpd_req_t* req, Need need);
+bool owner(httpd_req_t* req);  // the lock is off, or this request has the PIN's session
+esp_err_t refuse(httpd_req_t* req);
+
 }  // namespace portal

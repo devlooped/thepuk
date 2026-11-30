@@ -74,6 +74,13 @@ select{-webkit-appearance:none;appearance:none;padding-right:36px;background:var
 .btn.primary{background:var(--text);color:#0b0b0c;border-color:transparent}
 .btn.primary:hover{background:#fff}
 .btn.danger{color:var(--danger)}
+.btn.bad{background:var(--danger);color:#0b0b0c;border-color:transparent}
+dialog.ask{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:18px;padding:22px 22px 18px;width:min(420px,calc(100vw - 32px));box-shadow:0 20px 60px rgba(0,0,0,.6)}
+dialog.ask::backdrop{background:rgba(0,0,0,.62)}
+.ask h3{margin:0 0 8px;font-size:19px;font-weight:600;line-height:1.3}
+.ask p{margin:0 0 20px;color:var(--dim);font-size:15px;line-height:1.5}
+.ask .row{display:flex;gap:10px;justify-content:flex-end}
+.ask .row .btn{height:44px;min-width:96px}
 .btn.sm{height:40px;padding:0 14px;font-size:15px}
 .btn:disabled{opacity:.55;cursor:default}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -233,8 +240,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
  <h1 class="brand"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#0e0c17" stroke="#9b7cff" stroke-width="7"/><rect x="22" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/><rect x="34.1" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="46.25" y="26.5" width="7.5" height="47" rx="3.75" fill="#5cf2c6"/><rect x="58.4" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="70.5" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/></svg>the puk</h1>
  <div class="chips" id="status" aria-live="polite"><span class="chip">Connecting to the puck…</span></div>
  <div class="banner hidden" id="banner" role="status"></div>
+ <div class="banner hidden" id="slBar" role="status"><span><b>Settings locked for guests.</b> Unlocked on this page.</span> <button type="button" class="btn sm" id="slEnd">Lock this page</button></div>
 </header>
-
 <nav class="tabs" aria-label="Sections">
  <div class="in" role="tablist">
   <button class="tab" role="tab" id="t-network" aria-controls="p-network" aria-selected="false"><svg class="ic"><use href="#i-wifi"/></svg><span>Network</span><span class="dot hidden"></span></button>
@@ -244,6 +251,22 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 </nav>
 
 <main>
+ <!-- The settings lock (doc/settings-lock.md): what the page shows without its PIN -->
+ <section id="p-locked" class="hidden" aria-labelledby="slTitle">
+  <div class="group">
+   <h2 id="slTitle">This puck is locked by its owner</h2>
+   <p class="foot" id="slAway">To change it, open its setup page from the puck: hold its top button for 5 seconds, type the settings PIN, and scan the QR.</p>
+   <div class="list hidden" id="slPinForm">
+    <div class="item">
+     <label class="f" for="slPin">Settings PIN</label>
+     <div style="display:grid;gap:8px"><input id="slPin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="8 digits" aria-label="Settings PIN"></div>
+     <p class="wstat hidden" id="slPinMsg" role="status" aria-live="polite"></p>
+     <div class="actions"><button class="btn primary" id="slUnlock">Unlock</button></div>
+    </div>
+   </div>
+   <p class="foot hidden" id="slWifiNote">You can add a Wi-Fi network for the puck below. To switch between the networks it knows, use Wi-Fi in its quick panel.</p>
+  </div>
+ </section>
  <!-- Network -->
  <section id="p-network" role="tabpanel" aria-labelledby="t-network" hidden>
   <div class="group">
@@ -273,15 +296,31 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
  <!-- Device -->
  <section id="p-device" role="tabpanel" aria-labelledby="t-device" hidden>
   <div class="group">
+    <h2>Sound and screen</h2>
    <div class="list">
     <div class="item slider"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="0" max="100" step="1"></div>
     <div class="item slider"><div class="lab"><label for="mic_gain">Mic sensitivity</label><span class="val" id="mic_gainV"></span></div><input id="mic_gain" type="range" min="0" max="42" step="3"></div>
     <div class="item slider"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
     <div class="item slider"><div class="lab"><label for="speed">Speech speed</label><span class="val" id="speedV"></span></div><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></div>
+    </div>
+   </div>
+   <div class="group">
+    <h2>Conversation</h2>
+    <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="toLabel">Interrupt by voice</span><span class="role" id="toHint">Talk over the bot to interrupt it, or tap</span></span><button type="button" class="switch" role="switch" id="talk_over" aria-checked="true" aria-labelledby="toLabel"></button></div>
     <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
+    </div>
+   </div>
+   <div class="group">
+    <h2>Sleep</h2>
+    <div class="list">
     <div class="item"><label class="f" for="light_sleep_min">Light sleep after</label><select id="light_sleep_min"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="0">Never</option></select></div>
     <div class="item"><label class="f" for="deep_sleep_min">Deep sleep after</label><select id="deep_sleep_min"><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="0">Never</option></select></div>
+    </div>
+   </div>
+   <div class="group">
+    <h2>Screen lock</h2>
+    <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="lkLabel">Lock with a PIN</span><span class="role" id="lkHint">The puck asks for a 4-digit PIN after it sleeps</span></span><button type="button" class="switch" role="switch" id="lkSwitch" aria-checked="false" aria-labelledby="lkLabel"></button></div>
     <div class="item hidden" id="lkAfterRow"><label class="f" for="lkAfter">Lock after the screen goes off</label><select id="lkAfter"><option value="0">Right away</option><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div>
     <div class="item hidden" id="lkForm">
@@ -295,6 +334,25 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     </div>
     <div class="item hidden" id="lkChangeRow"><button class="btn sm" id="lkChange">Change PIN</button></div>
     <div class="item hidden" id="lkForgot"><span style="display:block;font-size:14px;color:var(--dim);line-height:1.5">Forgot the PIN? Flash the firmware again over USB with the flash erased. That erases its settings, so it starts as new.</span></div>
+    </div>
+   </div>
+   <div class="group">
+    <h2>Settings lock</h2>
+    <div class="list">
+    <div class="item hsrow"><span class="who"><span class="name" id="slLabel">Lock the settings</span><span class="role" id="slHint">Anyone can talk to it; only an 8-digit PIN changes it</span></span><button type="button" class="switch" role="switch" id="slSwitch" aria-checked="false" aria-labelledby="slLabel"></button></div>
+    <div class="item hidden" id="slVolRow"><label class="f" for="slMaxVol">Top volume for guests</label><select id="slMaxVol"><option value="100">No limit</option><option value="80">80%</option><option value="60">60%</option><option value="40">40%</option></select></div>
+    <div class="item hsrow hidden" id="slWifiRow"><span class="who"><span class="name" id="slWifiLabel">Guests can change the Wi-Fi</span><span class="role">Switch between saved networks and add one, for a puck that travels</span></span><button type="button" class="switch" role="switch" id="slWifi" aria-checked="false" aria-labelledby="slWifiLabel"></button></div>
+    <div class="item hidden" id="slForm">
+     <label class="f" id="slWhat"></label>
+     <div style="display:grid;gap:8px">
+      <input id="slNew" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="New PIN, 8 digits" aria-label="New settings PIN">
+      <input id="slNew2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="New PIN again" aria-label="New settings PIN again">
+     </div>
+     <p class="foot" id="slKeys" style="margin:8px 0 0">Guests keep talking, Mute, volume and brightness, and swiping between the agents you leave visible. On Grok Bot or ChatGPT they talk to your account, with its memory and history. The lock is soft: someone who takes the puck and installs it again over USB gets past it, so use agent keys you can cancel.</p>
+     <div class="actions"><button class="btn" id="slCancel">Cancel</button><button class="btn primary" id="slSave">Save</button></div>
+    </div>
+    <div class="item hidden" id="slChangeRow"><button class="btn sm" id="slChange">Change PIN</button></div>
+     <div class="item hidden" id="slForgot"><span style="display:block;font-size:14px;color:var(--dim);line-height:1.5">Forgot the settings PIN? Flash the firmware again over USB with the flash erased. That erases its settings, so it starts as new.</span></div>
    </div>
   </div>
   <div class="group">
@@ -349,6 +407,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    <p class="foot">Optional. If a voice call fails, the puck uses this key to keep talking (billed by xAI). Get one at <a href="https://console.x.ai" target="_blank" rel="noopener">console.x.ai</a>.</p>
   </div>
  </section>
+ <dialog class="ask" id="ask" aria-labelledby="askT" aria-describedby="askB"><h3 id="askT"></h3><p id="askB"></p><div class="row"><button type="button" class="btn" id="askNo">Cancel</button><button type="button" class="btn primary" id="askYes">OK</button></div></dialog>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -362,12 +421,24 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;"
 const webUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
 const icon=(id,st="")=>`<svg class="ic"${st?` style="${st}"`:""}><use href="#i-${id}"/></svg>`;
 function toast(t,ms=2400){const e=$("toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),ms)}
+// The page's own question, in place of the browser's confirm(): the question as the title, what follows it under it,
+// Cancel and a named button (red for one that removes or turns off). Resolves true for that button.
+function ask(text,ok="OK",danger=false){const d=$("ask"),q=text.indexOf("?"),t=q>=0?text.slice(0,q+1):text,b=q>=0?text.slice(q+1).trim():"";
+ $("askT").textContent=t;$("askB").textContent=b;$("askB").hidden=!b;
+ const y=$("askYes");y.textContent=ok;y.className="btn "+(danger?"bad":"primary");
+ return new Promise(r=>{const done=v=>{d.close();r(v)};$("askNo").onclick=()=>done(false);y.onclick=()=>done(true);
+  d.oncancel=e=>{e.preventDefault();done(false)};d.onclick=e=>{if(e.target===d)done(false)};d.showModal();y.focus()})}
 function banner(t){const b=$("banner");b.textContent=t;b.classList.remove("hidden")}
+// The settings lock's session (doc/settings-lock.md): given for its PIN, sent as s with every request, in this page only.
+let SESS="";
+const withS=path=>SESS?path+(path.includes("?")?"&":"?")+"s="+SESS:path;
+// A refusal of the settings lock (the session ended: the PIN changed, the lock went on, 30 minutes idle): the PIN again.
+function lockedOut(j){if(j&&j.locked){SESS="";setTimeout(load,0)}}
 async function api(path,body){
  const data=body===undefined||typeof body==="string"?body:JSON.stringify(body);
- const r=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:data});
+ const r=await fetch(withS(path),data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:data});
  const j=await r.json().catch(()=>({}));
- if(!r.ok)throw new Error(j.error||r.statusText);
+ if(!r.ok){lockedOut(j);throw new Error(j.error||r.statusText)}
  return j;
 }
 
@@ -403,7 +474,7 @@ function shapePath(s){switch(s){
  default:return'<circle r="92"/>'}}
 const EYES={circle:[27,12,-13,40,30],square:[25,14,-2,26,50],triangle:[23,40,0,24,42],pill:[24,0,0,26,40]};
 function botGlyph(m,sleepy){
- const k=m.remote&&PHOTOS[m.remote],src=k?`/api/photo/${encodeURIComponent(String(m.remote))}?v=${encodeURIComponent(k)}`:"";
+ const k=m.remote&&PHOTOS[m.remote],src=k?withS(`/api/photo/${encodeURIComponent(String(m.remote))}?v=${encodeURIComponent(k)}`):"";
  if(src){const id="ph"+String(m.remote||m.id||"").replace(/[^0-9a-z]/gi,""),c=esc(m.color||"#888");
   return`<clipPath id="${id}"><circle r="80"/></clipPath><circle r="89" fill="none" stroke="${c}" stroke-width="7"/><image href="${esc(src)}" x="-80" y="-80" width="160" height="160" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`}
  const app=AV&&AV.shapes[m.avatar];
@@ -447,6 +518,8 @@ function fillSettings(){
 async function load(){
  try{
   const lseq=lkSeq,st=await api("/api/state"),lkept=NET.lock;
+  if(st.locked){showLocked(st);return}
+  unlockedView();
   S=st.settings;NET=st.net;if(lseq!==lkSeq)NET.lock=lkept;SIDE=st.sidebar||null;PHOTOS=st.photos||{};PROVS=st.providers||[];
   if(!document.querySelector(".bots.sorting")){LIVE=st.bots;BOTS=shownBots()}
   renderStatus();fillSettings();renderProviders();renderBots();renderLock();attention();
@@ -498,7 +571,7 @@ $("saved").onclick=async e=>{
  const sw=e.target.closest(".switch"),x=e.target.closest(".x");if(!sw&&!x)return;
  const w=WIFIS()[+(sw||x).dataset.i];if(!w)return;
  if(x){const on=NET.connected&&NET.ssid===w.ssid;
-  if(!confirm(`Forget ${w.ssid}?`+(on?" The puck is using it now and will switch to another saved network.":"")))return;
+  if(!await ask(`Forget ${w.ssid}?`+(on?" The puck is using it now and will switch to another saved network.":""),"Forget",true))return;
   try{await api("/api/settings",{wifi_forget:w.ssid});toast(`Forgot ${w.ssid}`);load()}catch(err){toast("Couldn't forget: "+err.message)}
   return}
  w.hotspot=!w.hotspot;renderSaved();$("saved").querySelector(`.switch[data-i="${sw.dataset.i}"]`).focus();
@@ -560,7 +633,7 @@ $("joinAnyway").onclick=async()=>{if(!joinPending)return;const b=$("joinAnyway")
  try{await saveWifi(joinPending)}catch(e){joinMsg("Couldn't save: "+e.message,true)}finally{b.disabled=false}};
 $("keyBtn").onclick=async()=>{
  const k=$("api_key").value.trim();if(!k){toast("Paste your xAI key first");$("api_key").focus();return}
- if(!/^xai-/.test(k)&&!confirm("xAI keys usually start with “xai-”. Save it anyway?"))return;
+ if(!/^xai-/.test(k)&&!await ask("Save this key anyway? xAI keys usually start with “xai-”.","Save anyway"))return;
  try{await api("/api/settings",{api_key:k});$("api_key").value="";toast("Key saved");load()}catch(e){toast("Couldn't save: "+e.message)}};
 
 /* ---------- device (saves on change) ---------- */
@@ -595,7 +668,7 @@ function lockWatch(){const l=LK(),live=l.pending>0||l.wait>0;
  if(lkWas>0&&!(l.pending>0))toast(l.on?"Screen lock on":"The PIN wasn't typed on the puck, so the lock is still off",4000);
  lkWas=l.pending||0}
 function renderLock(){const l=LK(),f=LKF,wait=l.pending>0&&!l.on;
- lockWatch();
+ lockWatch();renderSL();
  $("lkSwitch").setAttribute("aria-checked",f==="on"||wait||(l.on&&f!=="off"));
  $("lkHint").textContent=wait?`Now type the PIN on the puck to turn the lock on (${l.pending} s left)`
   :l.wait>0?`Too many wrong PINs: the puck takes the next one in ${l.wait>=60?Math.ceil(l.wait/60)+" min":l.wait+" s"}`:"The puck asks for a 4-digit PIN after it sleeps";
@@ -604,7 +677,7 @@ function renderLock(){const l=LK(),f=LKF,wait=l.pending>0&&!l.on;
  $("lkChangeRow").classList.toggle("hidden",!l.on||!!f);
  $("lkForgot").classList.toggle("hidden",!l.on||!!f);
  $("lkForm").classList.toggle("hidden",!f);
- $("lkOld").classList.toggle("hidden",!l.on);
+ $("lkOld").classList.toggle("hidden",!l.on||SL().on);  // the settings PIN's session outranks it
  $("lkNew").classList.toggle("hidden",f!=="on"&&f!=="change");$("lkNew2").classList.toggle("hidden",f!=="on"&&f!=="change");
  $("lkWhat").textContent={on:"Choose a PIN for the puck",change:"Change the PIN",off:"Turn the lock off",after:"Change when it locks"}[f]||"";
  $("lkSave").textContent=f==="off"?"Turn off":"Save"}
@@ -617,7 +690,7 @@ $("lkAfter").onchange=()=>{if(LK().on&&LKF!=="change")lockForm("after")};
 $("lkCancel").onclick=()=>lockForm("");
 for(const k of["lkOld","lkNew","lkNew2"])$(k).addEventListener("keydown",e=>{if(e.key==="Enter")$("lkSave").click()});
 $("lkSave").onclick=async()=>{const f=LKF,old=$("lkOld").value.trim(),pin=$("lkNew").value.trim(),again=$("lkNew2").value.trim(),pinOk=v=>/^[0-9]{4}$/.test(v);
- if(LK().on&&!pinOk(old)){toast("Type the puck's current PIN");$("lkOld").focus();return}
+ if(LK().on&&!SL().on&&!pinOk(old)){toast("Type the puck's current PIN");$("lkOld").focus();return}
  if(f==="on"||f==="change"){
   if(!pinOk(pin)){toast("The PIN is 4 digits");$("lkNew").focus();return}
   if(pin!==again){toast("The two PINs aren't the same");$("lkNew2").focus();return}}
@@ -634,7 +707,88 @@ $("lkSave").onclick=async()=>{const f=LKF,old=$("lkOld").value.trim(),pin=$("lkN
  catch(e){lkSeq++;toast(e.message,3500);$("lkOld").value="";if(LK().on)$("lkOld").focus()}
  finally{$("lkSave").disabled=false;lockRefresh()}};
 
-$("rebootBtn").onclick=async()=>{if(!confirm("Restart the puck?"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
+/* ---------- the settings lock (doc/settings-lock.md): POST /api/settingslock, /api/unlock; the PIN never comes back ---------- */
+// SLF: the form open, "on" (a new PIN, to type on the puck) or "change" (a new PIN), or "" for none. Once it's on,
+// this page has its session (or it wouldn't see this): changes need no PIN again.
+let SLF="",slPoll=0,slWas=0;
+const SL=()=>NET.settings_lock||{on:false,max_volume:100,guest_wifi:false,pending:0};
+const PAGES=["p-network","p-device","p-bots"];
+// Without the PIN: the page only asks for it (through setup.puk.bot or on the puck's hotspot), or says how to get
+// there; with guests changing the Wi-Fi, the Network tab's Add a network too.
+function showLocked(st){const l=st.locked||{};NET=st.net||{};
+ $("p-locked").classList.remove("hidden");$("slBar").classList.add("hidden");
+ document.querySelector("nav.tabs").classList.add("hidden");
+ for(const id of PAGES)$(id).hidden=true;
+ $("slAway").classList.toggle("hidden",!!l.trusted);
+ $("slPinForm").classList.toggle("hidden",!l.trusted);
+ $("slWifiNote").classList.toggle("hidden",!l.wifi);
+ const m=$("slPinMsg");
+ if(l.wait>0){m.textContent=`Too many wrong PINs: try again in ${l.wait>=60?Math.ceil(l.wait/60)+" min":l.wait+" s"}`;m.classList.remove("hidden")}
+ if(l.wifi){S={wifis:(st.wifis||[]).map(n=>({ssid:n,hotspot:false}))};
+  $("p-network").hidden=false;document.querySelector("#p-network .group").classList.add("hidden");  // saved networks: on the puck
+  if(!scanned&&typeof scan==="function")scan()}
+ $("status").innerHTML=`<span class="chip warn">${icon("lock")}Locked</span>`;
+ booted=false}
+function unlockedView(){
+ if($("p-locked").classList.contains("hidden"))return;
+ $("p-locked").classList.add("hidden");
+ document.querySelector("nav.tabs").classList.remove("hidden");
+ document.querySelector("#p-network .group").classList.remove("hidden");
+ $("slPin").value="";$("slPinMsg").classList.add("hidden")}
+$("slUnlock").onclick=async()=>{const pin=$("slPin").value.trim(),m=$("slPinMsg");
+ if(!/^[0-9]{8}$/.test(pin)){m.textContent="The settings PIN is 8 digits";m.classList.remove("hidden");$("slPin").focus();return}
+ $("slUnlock").disabled=true;
+ try{const r=await api("/api/unlock",{pin});SESS=r.session||"";m.classList.add("hidden");await load()}
+ catch(e){m.textContent=e.message;m.classList.remove("hidden");$("slPin").value="";$("slPin").focus()}
+ finally{$("slUnlock").disabled=false}};
+$("slPin").addEventListener("keydown",e=>{if(e.key==="Enter")$("slUnlock").click()});
+$("slEnd").onclick=async()=>{await api("/api/unlock",{end:true}).catch(()=>{});SESS="";load()};
+function slWatch(){const l=SL(),live=l.pending>0&&!l.on;
+ if(live&&!slPoll)slPoll=setInterval(()=>{if(!SESS||SL().pending)load()},1500);
+ if(!live&&slPoll){clearInterval(slPoll);slPoll=0}
+ if(slWas>0&&!(l.pending>0))toast(l.on?"Settings lock on. This page needs its PIN from now on":"The PIN wasn't typed on the puck, so the settings stay open",4500);
+ slWas=l.pending||0}
+function renderSL(){const l=SL(),f=SLF,wait=l.pending>0&&!l.on;
+ slWatch();
+ $("slBar").classList.toggle("hidden",!l.on||!SESS);
+ $("slSwitch").setAttribute("aria-checked",f==="on"||wait||l.on);
+ $("slHint").textContent=wait?`Now type the PIN on the puck to lock the settings (${l.pending} s left)`:"Anyone can talk to it; only an 8-digit PIN changes it";
+ const opts=l.on||f==="on"||wait;  // while the PIN waits for the puck: what was chosen
+ $("slVolRow").classList.toggle("hidden",!opts);$("slWifiRow").classList.toggle("hidden",!opts);
+ if(document.activeElement!==$("slMaxVol")&&f!=="on")$("slMaxVol").value=String([100,80,60,40].includes(l.max_volume)?l.max_volume:100);
+ if(f!=="on")$("slWifi").setAttribute("aria-checked",!!l.guest_wifi);
+ $("slForm").classList.toggle("hidden",!f);
+ $("slKeys").classList.toggle("hidden",f!=="on");
+ $("slChangeRow").classList.toggle("hidden",!l.on||!!f);
+ $("slForgot").classList.toggle("hidden",!l.on||!!f);
+ $("slWhat").textContent={on:"Choose a settings PIN",change:"Change the settings PIN"}[f]||""}
+function slForm(f){SLF=f;$("slNew").value=$("slNew2").value="";renderSL();if(f)$("slNew").focus()}
+$("slSwitch").onclick=()=>{const l=SL();
+ if(l.pending>0&&!l.on){toast("Type the PIN on the puck, or press its top button to cancel",3500);return}
+ if(l.on){slTurnOff();return}
+ slForm(SLF?"":"on")};
+$("slChange").onclick=()=>slForm("change");
+$("slCancel").onclick=()=>slForm("");
+for(const k of["slNew","slNew2"])$(k).addEventListener("keydown",e=>{if(e.key==="Enter")$("slSave").click()});
+async function slSend(body,done){
+ try{const r=await api("/api/settingslock",body);
+  if(r.confirm){NET.settings_lock={...SL(),pending:60,max_volume:body.max_volume,guest_wifi:body.guest_wifi};slWas=0}
+  SLF="";renderSL();slWas=SL().pending||0;toast(r.confirm?"Now type the PIN on the puck":done,r.confirm?3500:2000);load()}
+ catch(e){toast(e.message,3500)}}
+$("slSave").onclick=async()=>{const f=SLF,pin=$("slNew").value.trim(),again=$("slNew2").value.trim();
+ if(!/^[0-9]{8}$/.test(pin)){toast("The settings PIN is 8 digits");$("slNew").focus();return}
+ if(pin!==again){toast("The two PINs aren't the same");$("slNew2").focus();return}
+ $("slSave").disabled=true;
+ await slSend({pin,max_volume:+$("slMaxVol").value,guest_wifi:$("slWifi").getAttribute("aria-checked")==="true"},f==="change"?"Settings PIN changed. Unlock the page again":"Saved");
+ if(f==="change"){SESS=""}
+ $("slSave").disabled=false};
+async function slTurnOff(){if(!await ask("Turn the settings lock off? Anyone near the puck can change its settings again, and its setup page opens to anyone on the Wi-Fi.","Turn off",true))return;
+ await slSend({off:true},"Settings lock off")}
+$("slMaxVol").onchange=()=>{if(SL().on)slSend({max_volume:+$("slMaxVol").value},"Saved")};
+$("slWifi").onclick=()=>{const v=$("slWifi").getAttribute("aria-checked")!=="true";$("slWifi").setAttribute("aria-checked",v);
+ if(SL().on)slSend({guest_wifi:v},"Saved")};
+
+$("rebootBtn").onclick=async()=>{if(!await ask("Restart the puck? It's back in a few seconds.","Restart"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
 
 /* ---------- assistants (providers): each describes its own settings and account (/api/state providers[]) ---------- */
 let VIEW=sessionStorage.getItem("assistant")||"";
@@ -763,7 +917,7 @@ function facts(p,A){
  const rows=(Array.isArray(A.summary)?A.summary:[]).filter(r=>Array.isArray(r)&&r[1]);
  if((p.caps||{}).many_assistants&&A.bots)rows.push(["Bots",String(A.bots)]);
  return rows.length?`<dl class="facts">${rows.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl>`:""}
-function unlinkAcct(){const p=P();if(confirm(p.unlink_confirm||`Sign out of ${p.name} on the puck?`))acct("unlink")}
+async function unlinkAcct(){const p=P();if(await ask(p.unlink_confirm||`Sign out of ${p.name} on the puck?`,"Sign out",true))acct("unlink")}
 const ACTS={view:b=>viewProv(b.dataset.id),copy:()=>copyCode(),"copy-quiet":()=>copyCode(1),acct:b=>acct(b.dataset.a),
  unlink:()=>unlinkAcct(),paste:()=>pasteSignIn(),email:()=>emailSignIn()};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(b&&ACTS[b.dataset.act])ACTS[b.dataset.act](b)});

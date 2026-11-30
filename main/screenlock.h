@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include "pincode.h"
 
 namespace screenlock {
 
@@ -22,7 +23,7 @@ int after_min();   // how long the screen is off before it locks: 0 = as soon as
 bool valid_pin(const std::string& pin);  // exactly PIN_LEN digits
 bool valid_after(int min);                // one of the setup page's choices (0, 5, 15, 60)
 
-enum class Check { Ok, Wrong, Wait };
+using Check = pincode::Check;
 // A try on the keypad. Wait: tries are on hold (wait_ms()), the PIN not even looked at. Wrong counts towards the
 // wait. With no PIN set, any PIN is Ok.
 Check check(const std::string& pin);
@@ -34,8 +35,10 @@ int fails();              // wrong tries in a row on the keypad
 // (old). Turning it on needs no old PIN, but it doesn't turn on yet: the PIN waits (pending_ms) until it's typed on
 // the puck's keypad (confirm), so someone else on the Wi-Fi can't lock the owner out. pin "" keeps the PIN (only
 // after_min changes). On failure *status is the HTTP status and *err why (and *wait_s, for 429, the seconds to wait).
-bool set(const std::string& old, const std::string& pin, int after_min, int* status, std::string* err, uint32_t* wait_s);
-bool clear(const std::string& old, int* status, std::string* err, uint32_t* wait_s);
+// owner: the setup page has the settings lock's PIN (doc/settings-lock.md "Both locks"): no old PIN needed.
+bool set(const std::string& old, const std::string& pin, int after_min, int* status, std::string* err, uint32_t* wait_s,
+         bool owner = false);
+bool clear(const std::string& old, int* status, std::string* err, uint32_t* wait_s, bool owner = false);
 
 // A PIN set on the setup page while the lock was off, waiting to be typed on the puck: how long it still waits (0:
 // none; it waits a minute, and a restart drops it). confirm: the PIN typed on the keypad; Ok turns the lock on (a

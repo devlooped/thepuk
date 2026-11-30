@@ -83,6 +83,10 @@ std::string portal_state_extra_json();
 int portal_extra_route_count();
 void portal_register_routes(httpd_handle_t server, const net::Callbacks& cb);
 const char* portal_device_noun();
+// The settings lock (doc/settings-lock.md): whether a request came a way nobody else on the Wi-Fi can read (an
+// encrypted relay, the puck's own setup hotspot). While locked, only those reach the setup page; the default (no
+// relay) takes every request, so the page works on the local network with the PIN.
+bool portal_trusted(httpd_req_t* req);
 bool is_extra_secret_blob(const char* key);
 
 // ---- Custom bot page renderer (ui::PageStyle::Custom) ----

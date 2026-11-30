@@ -72,6 +72,20 @@ Wi-Fi unencrypted, like the Wi-Fi passwords and keys typed there. Forgot it? Fla
 flash erased: that erases its settings (Wi-Fi, sign-ins and keys too) and it starts as new. The lock keeps people who
 pick up the puck out; it isn't encryption, and it doesn't close the setup page to people on your Wi-Fi.
 
+### Settings lock
+
+The puck keeps talking, and only its owner changes it (a child's puck, a shared one). Set on the setup page's
+**Device** tab (**Lock the settings**): an 8-digit settings PIN, a **Top volume for guests**, and whether **Guests can
+change the Wi-Fi**. It turns on once you type that PIN on the puck too ("New settings PIN", for a minute; the top
+button cancels).
+
+Locked, a guest keeps talking, Mute, volume up to the top volume, brightness, the levels, swiping between the visible
+bots, and the top button's standby; the quick panel has only Mute and the levels (and Wi-Fi when guests can change
+it). Holding the screen, or the top button 5 s, asks for the settings PIN, and the puck is yours until the screen dims.
+With the screen lock on too, its keypad has an **Owner** key: the settings PIN unlocks both. The setup page asks for
+the settings PIN before anything else. It's plain http, so the PIN crosses the Wi-Fi unencrypted, as the passwords
+typed there do. Forgot it? Flash the firmware again with the flash erased.
+
 ## Gestures
 
 | Gesture | What it does |

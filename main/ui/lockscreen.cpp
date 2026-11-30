@@ -1,6 +1,8 @@
-// The screen lock's keypad (ui.h show_lock; doc/screen-lock.md): the 10 digits round the edge of the round screen,
-// like a rotary phone's dial (1 at the top, clockwise, 0 last), and in the middle a padlock, the puck's levels and 4
-// dots that fill as digits are typed. The 4th digit sends the PIN (on_pin) at once, with no OK; a wrong one
+// The screen lock's keypad (ui.h show_lock; doc/screen-lock.md), also the settings lock's (doc/settings-lock.md): the
+// 10 digits round the edge of the round screen, like a rotary phone's dial (1 at the top, clockwise, 0 last), and in
+// the middle a padlock, the puck's levels and a dot for each digit of the PIN (4, or the settings lock's 8) that fills
+// as it's typed. Both locks on: an Owner key under the padlock switches the screen lock's keypad to the settings
+// PIN's 8 digits. The last digit sends the PIN (on_pin) at once, with no OK; a wrong one
 // (lock_wrong) shakes the dots red and clears them. While tries are on hold the digits grey out and the middle counts
 // down. Delete, under the dots, takes back the last digit.
 //
@@ -22,7 +24,8 @@ namespace {
 constexpr float RING_R = 180;   // the digits' centres from the screen's
 constexpr float KEY_R = 42;     // a digit's disc
 constexpr float HIT_IN = 118, HIT_OUT = 240;  // a press this far from the middle is on the ring
-constexpr float DOT_Y = 236, DOT_DX = 38, DOT_R = 10;
+constexpr float DOT_Y = 236, DOT_DX = 38, DOT_DX_8 = 28, DOT_R = 10;
+constexpr float OWN_Y = 194, OWN_W = 104, OWN_H = 34;  // the Owner key, between the padlock and the dots
 constexpr float DEL_Y = 300;    // Delete, under the dots
 constexpr float DEL_W = 120, DEL_H = 44;
 constexpr float TOP_Y = 150;    // the padlock and the levels, over the dots
@@ -34,6 +37,10 @@ constexpr uint32_t ANSWER_MS = 3000;  // the app's answer never came: the keypad
 lv_obj_t* s_obj = nullptr;
 std::string s_typed;
 std::string s_label = "Enter PIN";  // under the dots before the first digit (show_lock)
+std::string s_shown_label = s_label;  // as now: "Settings PIN" while the Owner key is on
+int s_digits = 4, s_base_digits = 4;  // the PIN's length now, and as show_lock asked
+bool s_owner_key = false;     // both locks on: the Owner key shows (show_lock)
+bool s_owner_down = false;
 int s_flash = -1;            // the digit lit (0..9), and since when
 uint32_t s_flash_at = 0;
 uint32_t s_shake_at = 0;     // a wrong PIN, since (0: none)
@@ -94,8 +101,9 @@ void draw_cb(lv_event_t* e) {
         const float t = (float)(now - s_shake_at) / SHAKE_MS;
         dx = 14 * std::sin(t * PI * 6) * (1 - t);
     }
-    for (int k = 0; k < 4; k++) {
-        const float x = CX + (k - 1.5f) * DOT_DX + dx;
+    const float step = s_digits > 4 ? DOT_DX_8 : DOT_DX;
+    for (int k = 0; k < s_digits; k++) {
+        const float x = CX + (k - (s_digits - 1) / 2.0f) * step + dx;
         if (shake) p.disc(x, DOT_Y, DOT_R, RED);
         else if (k < (int)s_typed.size()) p.disc(x, DOT_Y, DOT_R, WHITE);
         else p.ring(x, DOT_Y, DOT_R - 1, 2, G2);
@@ -105,13 +113,18 @@ void draw_cb(lv_event_t* e) {
         p.text(CX, DEL_Y, "Delete", G1, &font_ui_24);
     } else if (s_typed.empty() && !shake) {
         // The first line in the dim grey of a hint, a second (if any) dimmer still: "Top button cancels".
-        const size_t nl = s_label.find('\n');
+        const size_t nl = s_shown_label.find('\n');
         if (nl == std::string::npos) {
-            p.text(CX, DEL_Y, s_label.c_str(), G3, &font_ui_24);
+            p.text(CX, DEL_Y, s_shown_label.c_str(), G3, &font_ui_24);
         } else {
-            p.text(CX, DEL_Y - 14, s_label.substr(0, nl).c_str(), G2, &font_ui_24);
-            p.text(CX, DEL_Y + 18, s_label.substr(nl + 1).c_str(), G3, &font_ui_24);
+            p.text(CX, DEL_Y - 14, s_shown_label.substr(0, nl).c_str(), G2, &font_ui_24);
+            p.text(CX, DEL_Y + 18, s_shown_label.substr(nl + 1).c_str(), G3, &font_ui_24);
         }
+    }
+    if (s_owner_key && s_typed.empty() && !shake) {
+        const bool on = s_digits != s_base_digits;
+        p.rect(CX - OWN_W / 2, OWN_Y - OWN_H / 2, OWN_W, OWN_H, OWN_H / 2, s_owner_down ? G4 : on ? G3 : G5);
+        p.text(CX, OWN_Y, on ? "Back" : "Owner", on ? WHITE : G1, &font_ui_24);
     }
 }
 
@@ -129,15 +142,19 @@ int key_under(lv_point_t pt) {
     return std::clamp((int)std::lround(a / 36), 0, 9);
 }
 
+bool on_owner(lv_point_t pt) {
+    return s_owner_key && s_typed.empty() && std::fabs(pt.x - CX) <= OWN_W / 2 + 8 && std::fabs(pt.y - OWN_Y) <= OWN_H / 2 + 6;
+}
+
 bool on_delete(lv_point_t pt) {
     return std::fabs(pt.x - CX) <= DEL_W / 2 + 10 && std::fabs(pt.y - DEL_Y) <= DEL_H / 2 + 10;
 }
 
 void type(char c) {
-    if (s_typed.size() >= 4 || s_full_at || s_sent_at) return;
+    if ((int)s_typed.size() >= s_digits || s_full_at || s_sent_at) return;
     s_typed += c;
     s_shake_at = 0;
-    if (s_typed.size() == 4) s_full_at = lv_tick_get();
+    if ((int)s_typed.size() == s_digits) s_full_at = lv_tick_get();
     redraw();
 }
 
@@ -158,6 +175,9 @@ void touch_cb(lv_event_t* e) {
         } else if (!s_typed.empty() && on_delete(pt)) {
             s_del_down = true;
             redraw();
+        } else if (on_owner(pt)) {
+            s_owner_down = true;
+            redraw();
         }
         return;
     }
@@ -166,6 +186,15 @@ void touch_cb(lv_event_t* e) {
             s_del_down = false;
             if (code == LV_EVENT_RELEASED && on_delete(pt) && !s_typed.empty() && !s_full_at && !s_sent_at)
                 s_typed.pop_back();
+            redraw();
+        }
+        if (s_owner_down) {  // the Owner key: the settings PIN's 8 digits, or back to the screen lock's
+            s_owner_down = false;
+            if (code == LV_EVENT_RELEASED && on_owner(pt)) {
+                const bool to_owner = s_digits == s_base_digits;
+                s_digits = to_owner ? 8 : s_base_digits;
+                s_shown_label = to_owner ? std::string("Settings PIN") : s_label;
+            }
             redraw();
         }
         s_ignore = false;
@@ -238,9 +267,13 @@ void asleep(bool on) {
 
 namespace ui {
 
-void show_lock(uint32_t wait_ms, const std::string& label) {
+void show_lock(uint32_t wait_ms, const std::string& label, int digits, bool owner_key) {
     if (!s_obj) return;
     s_label = label.empty() ? "Enter PIN" : label;
+    s_shown_label = s_label;
+    s_digits = s_base_digits = digits == 8 ? 8 : 4;
+    s_owner_key = owner_key && s_digits == 4;
+    s_owner_down = false;
     s_typed.clear();
     s_full_at = s_shake_at = s_sent_at = 0;
     s_flash = -1;

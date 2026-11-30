@@ -16,7 +16,9 @@ extern "C" void app_main(void) {
 
     ESP_ERROR_CHECK(board::init());
     // GPIO0 low at reset means download mode, so "held during boot" is checked after init.
-    const bool setup = board::boot_button_down();
+    // Settings-locked (doc/settings-lock.md): it starts normally; setup mode is the owner's (the settings PIN, then
+    // the top button held 5 s).
+    const bool setup = board::boot_button_down() && settings::value("setpin").empty();
     const Settings& st = settings::get();
     board::set_brightness(st.brightness);
     if (board::init_audio(st.mic_gain) != ESP_OK || audio::start(st.volume) != ESP_OK) {

@@ -27,6 +27,7 @@ enum class Action {
     Restart,    // the settings' Restart page, tapped twice
     Chip,       // the chip under a notice (show_notice)
     Extra,      // optional extension action page (Setting::Extra)
+    Wifi,       // the settings lock's Wi-Fi button (Quick::wifi): the Wi-Fi page alone, for guests
 };
 
 // The settings' pages (ui/wizard.cpp), in the order they come; the app says which there are (SettingsView).
@@ -167,6 +168,9 @@ struct Quick {
     bool muted = false;           // the microphone is off
     int volume = -1, brightness = -1;  // 0..100; -1: unavailable, no arc for it
     bool setup = true;            // the setup page's QR can be shown (Action::Setup)
+    // The settings lock (doc/settings-lock.md), for guests: only Mute and the levels (no Sleep, Assistant, Setup or
+    // Settings), and a Wi-Fi button when guests can change the Wi-Fi (Action::Wifi).
+    bool locked = false, wifi = false;
     bool operator==(const Quick&) const = default;
 };
 void set_quick(const Quick& q);
@@ -246,11 +250,12 @@ void hide_notice();
 bool notice_visible();
 
 // The screen lock (ui/lockscreen.cpp; doc/screen-lock.md): the PIN's keypad over everything, the notices too (but
-// over_lock's). The 4th digit goes to on_pin; the app checks it, then hides it or says it was wrong. wait_ms: tries on
-// hold this long (a countdown instead of the dots). label: under the dots before the first digit ("Enter PIN" when
-// empty; a line break makes a second, dimmer line). The quick panel, the settings, the chooser and the tutorial go
-// when it shows.
-void show_lock(uint32_t wait_ms = 0, const std::string& label = "");
+// over_lock's). The last digit goes to on_pin; the app checks it, then hides it or says it was wrong. wait_ms: tries
+// on hold this long (a countdown instead of the dots). label: under the dots before the first digit ("Enter PIN" when
+// empty; a line break makes a second, dimmer line). digits: the PIN's length (the settings lock's is 8). owner_key:
+// an Owner key under the label, which switches the keypad to the settings lock's 8 digits ("Settings PIN"; both locks
+// on, doc/settings-lock.md). The quick panel, the settings, the chooser and the tutorial go when it shows.
+void show_lock(uint32_t wait_ms = 0, const std::string& label = "", int digits = 4, bool owner_key = false);
 void hide_lock();
 bool lock_shown();
 void lock_wrong(uint32_t wait_ms);  // the dots shake and clear; wait_ms > 0: and tries are on hold

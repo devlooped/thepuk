@@ -73,6 +73,9 @@ void trigger_lock();
 void trigger_unlock();
 void trigger_pin(const std::string& pin);
 const char* lock_state();
+// The settings lock (doc/settings-lock.md): "off", "guest" (locked for guests), "owner" (its PIN typed on the puck),
+// "keypad" (asking for its PIN) or "confirm" (a PIN set on the setup page, to type on the puck).
+const char* settings_lock_state();
 void trigger_button();
 void trigger_sleep();
 void trigger_action(ui::Action a);

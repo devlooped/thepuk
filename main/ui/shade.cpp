@@ -10,6 +10,7 @@
 // on the middle or on no control of the sheet, 10 s untouched, or the screen dimming.
 // While it is open or moving its object takes every touch: nothing reaches the home screen under it.
 #include <algorithm>
+#include <vector>
 #ifdef THEPUK_PROFILE
 #include "profile.h"
 #endif
@@ -53,7 +54,7 @@ int s_drawn_fan = -1;       // connecting: the fan's step drawn
 constexpr int ROW_TOP = 30, ROW_BOTTOM = 130;  // the status's band (the sheet's row at 68, the dial's lines at 58 and 98)
 
 // The panel's own touch.
-enum class Hit { None, Mute, Sleep, Assistant, Setup, Settings, Disc, Volume, Brightness };
+enum class Hit { None, Mute, Sleep, Assistant, Setup, Settings, Wifi, Disc, Volume, Brightness };
 lv_point_t s_down{};
 float s_down_open = 1;
 Hit s_down_hit = Hit::None;
@@ -168,8 +169,10 @@ struct Tile {
 int tiles(Tile* out) {
     static const float X[] = {166, 300, 166, 300}, Y[] = {148, 148, 250, 250};
     const Hit all[] = {Hit::Mute, Hit::Sleep, Hit::Assistant, Hit::Setup};
+    // Settings-locked for guests (doc/settings-lock.md): Mute, and Wi-Fi when guests can change it.
+    const Hit locked[] = {Hit::Mute, Hit::Wifi};
     int n = 0;
-    for (Hit h : all) {
+    for (Hit h : s_q.locked ? std::vector<Hit>(locked, locked + (s_q.wifi ? 2 : 1)) : std::vector<Hit>(all, all + 4)) {
         if (h == Hit::Setup && !s_q.setup) continue;
         out[n] = {X[n], Y[n], h};
         n++;
@@ -232,6 +235,10 @@ void sheet(Painter& p) {
                 ic = Icon::Qr;
                 label = "Setup";
                 break;
+            case Hit::Wifi:
+                ic = Icon::Wifi;
+                label = "Wi-Fi";
+                break;
             default:
                 break;
         }
@@ -253,9 +260,11 @@ void sheet(Painter& p) {
             p.text(x, y + 26, name.c_str(), fg);
         }
     }
-    p.rect(SET_X, SET_Y, SET_W, SET_H, 38, TILE);  // as the tiles: no accent that reads as selected
-    p.gear(CX - 72, 350, 19, WHITE, 255, TILE);
-    p.text(CX + 22, 350, "Settings", WHITE);
+    if (!s_q.locked) {
+        p.rect(SET_X, SET_Y, SET_W, SET_H, 38, TILE);  // as the tiles: no accent that reads as selected
+        p.gear(CX - 72, 350, 19, WHITE, 255, TILE);
+        p.text(CX + 22, 350, "Settings", WHITE);
+    }
     p.oy = 0;
     p.unclip(old);
     // The handle on its lower edge: what you pull, and later push back up.
@@ -267,7 +276,8 @@ Hit sheet_hit(lv_point_t pt) {
     const int n = tiles(t);
     for (int i = 0; i < n; i++)
         if (std::fabs(pt.x - t[i].x) <= 60 && std::fabs(pt.y - t[i].y) <= 48) return t[i].hit;
-    if (pt.x >= SET_X && pt.x <= SET_X + SET_W && pt.y >= SET_Y && pt.y <= SET_Y + SET_H) return Hit::Settings;
+    if (!s_q.locked && pt.x >= SET_X && pt.x <= SET_X + SET_W && pt.y >= SET_Y && pt.y <= SET_Y + SET_H)
+        return Hit::Settings;
     return Hit::None;
 }
 
@@ -293,8 +303,13 @@ struct Button {
 int buttons(Button* out) {
     const Hit all[] = {Hit::Mute, Hit::Sleep, Hit::Setup, Hit::Settings, Hit::Assistant};
     int n = 0;
-    for (Hit h : all)
-        if (h != Hit::Setup || s_q.setup) out[n++].hit = h;
+    if (s_q.locked) {  // settings-locked for guests (doc/settings-lock.md)
+        out[n++].hit = Hit::Mute;
+        if (s_q.wifi) out[n++].hit = Hit::Wifi;
+    } else {
+        for (Hit h : all)
+            if (h != Hit::Setup || s_q.setup) out[n++].hit = h;
+    }
     for (int i = 0; i < n; i++) out[i].a = 90 + ((n - 1) / 2.0f - i) * BTN_STEP;
     return n;
 }
@@ -382,6 +397,7 @@ void dial(Painter& p) {
                             : b[i].hit == Hit::Sleep     ? Icon::Moon
                             : b[i].hit == Hit::Setup     ? Icon::Qr
                             : b[i].hit == Hit::Assistant ? Icon::Bot
+                            : b[i].hit == Hit::Wifi      ? Icon::Wifi
                                                          : Icon::Gear;
             // The assistant greyed when there is no other to switch to (the sheet's tile unfilled).
             const bool idle = b[i].hit == Hit::Assistant && !s_q.switchable;
@@ -487,6 +503,7 @@ void act(Hit h) {
             break;
         case Hit::Setup: cb.on_action(ui::Action::Setup); break;
         case Hit::Settings: cb.on_action(ui::Action::Settings); break;
+        case Hit::Wifi: cb.on_action(ui::Action::Wifi); break;
         default: break;
     }
 }
