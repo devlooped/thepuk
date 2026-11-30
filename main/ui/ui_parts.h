@@ -1,0 +1,120 @@
+#pragma once
+// What the parts of the UI share. ui.cpp keeps the home screens (bot pages, Jarvis HUD, a provider's own) and owns
+// the gestures; status.cpp shows the puck's levels over them (ui.h set_levels); shade.cpp is the quick panel a swipe
+// down opens over them (ui.h set_quick); wizard.cpp is the settings' pages, over everything (ui.h show_settings);
+// tutorial.cpp is the first minutes' moments and lessons, over the home screens and under the quick panel, which a
+// lesson pulls down (ui.h start_tutorial).
+
+#include <string>
+#include "lvgl.h"
+#include "paint.h"
+#include "ui.h"
+
+namespace ui {
+Face face();       // the face as last set (ui.h set_face)
+const CustomScene* custom_scene();  // the provider's scene showing (nullptr: the bot pages or the HUD)
+// The custom scene showing, when it is drawn round a disc (CustomScene::disc_r): the overlays' dial, sizes, rings and
+// line under it. nullptr otherwise: the bot pages, the HUD, or a custom scene the overlays treat as the bot pages.
+const CustomScene* disc_scene();
+bool tab_home();  // the home screen has the pull tab: the bot pages, or a custom scene without a disc
+bool hint_shown(); // a hint or error is up (ui.h set_status)
+const Callbacks& callbacks();
+void panel_changed();  // the quick panel showed or went: what shares the screen with it follows
+std::string hud_letters(const std::string& s);  // in the HUD's letters: capitals, digits, space and '.'
+bool screen_free();    // nothing over the home screen: no panel, settings, ring, chooser, notice or tutorial
+void caption_changed();  // the tutorial's caption (tutorial::caption) came or went: the status line follows
+// Normal mode, for the tutorial: the bot page idx's face drawn at another place and size (a group's front member), the
+// colour of the page shown, where its face rests with a line under it, and the pages moved px sideways from where they
+// settled (0 puts them back), as a finger would.
+void draw_face(lv_layer_t* layer, int idx, float cx, float cy, float size, lv_opa_t opa);
+uint32_t page_color();
+float face_y();
+void nudge_pages(float px);
+// The swipe down from the top of a home screen (ui.cpp; the tutorial's lesson takes it the same way). What a finger
+// that pressed at y0 makes of a move dx, dy px from there: not yet known, a pull, or not one for the rest of the press.
+enum class PullIs { Maybe, Yes, No };
+PullIs pull_judge(int y0, int dx, int dy);
+// A pull dy px down: the tab stretches (normal mode), then the panel follows (shade::follow); how far it is open.
+float pull_follow(int dy);
+}  // namespace ui
+
+namespace status {
+
+void init(lv_obj_t* screen);  // the tab and the line under a disc scene's disc, over the home screens (after them)
+void tick();                  // every home tick (33 ms), whatever the scene
+void refresh();               // the scene, the layout, the face or a hint changed
+void woke();                  // ui::woke(): the glance
+
+const ui::Levels& levels();
+// For 2 s after ui::woke() while no conversation is on: the levels show big (normal mode: the glance over the tab;
+// Jarvis: PWR and the percent under the state word; a disc scene: the line under the disc).
+bool glance();
+bool battery_low();  // levels().battery_low()
+// The Wi-Fi icon for a level; connecting, its fan lights one more arc every 300 ms: which (-1: not connecting), and
+// the same as paint::Painter::wifi's t.
+paint::Wifi fan(ui::Wifi w);
+int fan_step();
+float fan_t();
+int news_y();        // the middle of a bot's answer dot: under the tab
+bool news_shown();   // not over the glance, nor in a conversation (where the transcript is)
+
+// Normal mode: a finger at the top edge stretches the tab by px (the start of a swipe down); 0 lets it go.
+void tab_pull(float px);
+
+}  // namespace status
+
+namespace tutorial {
+
+void init(lv_obj_t* screen);  // over the home screens and the status, under the quick panel
+void tick();                  // every home tick: the moments' and lessons' time and animation
+void dimmed();                // the screen dimmed or went off: what shows goes (the lessons as seen)
+bool shown();                 // its object takes every touch
+bool covers();                // a moment or the end: black over all of the home screen
+const char* caption();        // the lesson's words for the status line (nullptr: none)
+void card();                  // the settings' Tutorial page
+void over_settings(paint::Painter& p);  // drawn last by the settings: the Back/Sleep lesson's words, while it waits
+void end();                   // ui::make_way(): what shows goes, the lessons not as seen
+
+}  // namespace tutorial
+
+namespace shade {
+
+void init(lv_obj_t* screen);  // over the home screens, the status and the tutorial (after them)
+void tick();                  // every home tick: it settles, and closes after 10 s untouched
+// The swipe down: a finger that started on the home screen holds it open 0..1, then lets go (past 15% it opens
+// by itself, else it goes back).
+void follow(float open);
+void let_go();
+void open();  // a tap at the top: it comes down by itself, as a pull let go past a third does
+void close(bool animate);
+bool shown();   // open or moving: its object takes every touch
+bool moving();  // a finger on it, or settling
+// It is a dial round the home screen's middle (the bot pages, the HUD, a screen drawn round a disc), not the sheet
+// over a provider's screen without one.
+bool dial();
+bool covers();  // the sheet, open and still: nothing under it needs drawing
+// A dial: how far it is open, 0..1 (eased). The home screen's middle shrinks by it to the dial's (ui::DISC_DIAL): a
+// bot's face, the HUD's core, a provider's disc (SceneView::panel). 0 for the sheet.
+float disc();
+void set(const ui::Quick& q);
+const ui::Quick& quick();  // as last set
+// The tutorial's ghost hand pulls it to open (0 lets it go back), without controls; false once a finger touched it,
+// which stops the ghost.
+bool demo(float open);
+
+}  // namespace shade
+
+namespace wizard {
+
+void init(lv_obj_t* screen);  // over everything else (after the shade)
+void tick();                  // every home tick: slides, the drum settling, the finger, the minute's time-out
+void set(const ui::SettingsView& v);
+void open(bool first);
+bool close();   // false if it wasn't open
+bool shown();   // its object takes every touch
+bool covers();  // it shows: its black is over all of it, so nothing under it needs drawing
+void refresh();  // drawn again whole (what tutorial::over_settings puts over it changed)
+void open_one(const std::string& title);  // the Assistant page alone: the assistant chooser (ui.h show_assistants)
+bool close_one();  // the chooser, if it is what shows and isn't activating; false otherwise
+
+}  // namespace wizard

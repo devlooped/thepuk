@@ -1,0 +1,632 @@
+#include "board.h"
+
+#include <algorithm>
+#include <atomic>
+#include "battery.h"
+#include "ext.h"
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
+#include "driver/i2s_tdm.h"
+#include "driver/spi_master.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_check.h"
+#include "esp_codec_dev_defaults.h"
+#include "esp_heap_caps.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_sh8601.h"
+#include "esp_log.h"
+#include "esp_attr.h"
+#include "esp_pm.h"
+#include "esp_sleep.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "driver/rtc_io.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char* TAG = "board";
+
+namespace {
+
+// Pins (Waveshare ESP32-S3-Touch-AMOLED-1.43C schematic / BSP)
+constexpr gpio_num_t PIN_LCD_CS = GPIO_NUM_15;
+constexpr gpio_num_t PIN_LCD_SCK = GPIO_NUM_14;
+constexpr gpio_num_t PIN_LCD_D0 = GPIO_NUM_9;
+constexpr gpio_num_t PIN_LCD_D1 = GPIO_NUM_10;
+constexpr gpio_num_t PIN_LCD_D2 = GPIO_NUM_11;
+constexpr gpio_num_t PIN_LCD_D3 = GPIO_NUM_12;
+constexpr gpio_num_t PIN_LCD_RST = GPIO_NUM_13;
+constexpr gpio_num_t PIN_I2C_SDA = GPIO_NUM_47;
+constexpr gpio_num_t PIN_I2C_SCL = GPIO_NUM_48;
+constexpr gpio_num_t PIN_TP_RST = GPIO_NUM_16;
+constexpr gpio_num_t PIN_TP_INT = GPIO_NUM_17;  // the touch chip pulls it low on a touch (an RTC pin: wakes deep sleep)
+constexpr gpio_num_t PIN_I2S_MCLK = GPIO_NUM_38;
+constexpr gpio_num_t PIN_I2S_BCLK = GPIO_NUM_39;
+constexpr gpio_num_t PIN_I2S_WS = GPIO_NUM_40;
+constexpr gpio_num_t PIN_I2S_DOUT = GPIO_NUM_41;
+constexpr gpio_num_t PIN_I2S_DIN = GPIO_NUM_42;
+constexpr gpio_num_t PIN_PA_EN = GPIO_NUM_46;
+constexpr gpio_num_t PIN_AUDIO_LDO = GPIO_NUM_18;
+constexpr gpio_num_t PIN_BOOT = GPIO_NUM_0;
+constexpr gpio_num_t PIN_CHARGE = GPIO_NUM_7;
+constexpr adc_channel_t BAT_ADC_CH = ADC_CHANNEL_3;  // GPIO4
+
+constexpr int AUDIO_RATE = 24000;
+// Two 20-line DMA buffers (2 x 18 KB of internal RAM); 40 lines left Wi-Fi without memory on the board.
+constexpr int LV_BUF_LINES = 20;
+
+i2c_master_bus_handle_t s_i2c = nullptr;
+i2c_master_dev_handle_t s_touch = nullptr;
+esp_lcd_panel_io_handle_t s_io = nullptr;
+esp_lcd_panel_handle_t s_panel = nullptr;
+lv_display_t* s_disp = nullptr;
+int s_brightness = 50;
+
+esp_codec_dev_handle_t s_spk = nullptr;
+esp_codec_dev_handle_t s_mic = nullptr;
+esp_codec_dev_sample_info_t s_mic_fs = {}, s_spk_fs = {};  // what they were opened with (audio_power reopens them)
+bool s_audio_on = false;
+
+// Sleep (board::doze / deep_sleep).
+TaskHandle_t s_lv_task = nullptr;
+std::atomic<bool> s_lv_paused{false};  // light sleep: the lvgl task draws nothing
+std::atomic<bool> s_touch_woke{false};
+int s_sent_level = -1;                 // brightness last sent to the panel (under the LVGL lock)
+const char* s_woke_by = "";
+
+adc_oneshot_unit_handle_t s_adc = nullptr;
+adc_cali_handle_t s_cali = nullptr;
+battery::Level s_batt;  // only the battery timer touches it
+// The level across a restart: RTC memory keeps its contents through a software reset, not a power cut (then the
+// magic and check don't match and the level starts from the voltage).
+struct BattKeep {
+    uint32_t magic;
+    battery::Level::Saved saved;
+    uint32_t check;
+};
+RTC_NOINIT_ATTR BattKeep s_batt_keep;
+constexpr uint32_t BATT_KEEP_MAGIC = 0x42415431;  // "BAT1"
+uint32_t batt_keep_check(const BattKeep& k) {
+    return k.magic ^ (uint32_t)k.saved.shown * 2654435761u ^ (uint32_t)k.saved.jump_mv * 40503u ^ (k.saved.full ? 0x5A5A : 0);
+}
+std::atomic<int> s_batt_mv{0};
+std::atomic<int> s_batt_pct{-1};
+
+const sh8601_lcd_init_cmd_t kLcdInit[] = {
+    {0xFE, (uint8_t[]){0x00}, 1, 0},
+    {0xC4, (uint8_t[]){0x80}, 1, 0},
+    {0x3A, (uint8_t[]){0x55}, 1, 0},
+    {0x35, (uint8_t[]){0x00}, 1, 0},
+    {0x53, (uint8_t[]){0x20}, 1, 0},
+    {0x51, (uint8_t[]){0xFF}, 1, 0},
+    {0x36, (uint8_t[]){0xC0}, 1, 0},
+    {0x63, (uint8_t[]){0xFF}, 1, 0},
+    {0x2A, (uint8_t[]){0x00, 0x06, 0x01, 0xD7}, 4, 0},
+    {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xD1}, 4, 0},
+    {0x11, (uint8_t[]){0x00}, 0, 100},
+    {0x29, (uint8_t[]){0x00}, 0, 0},
+};
+
+uint32_t lv_tick_cb() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx) {
+    lv_display_flush_ready((lv_display_t*)ctx);
+    return false;
+}
+
+void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
+    lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
+    const esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
+    if (err != ESP_OK) {
+        // No transfer means no on_color_trans_done: without this LVGL waits for the flush forever (seen on the
+        // board: lvgl spinning in wait_for_flushing, the UI frozen, taps ignored).
+        static int logged = 0;
+        if (logged < 5) {
+            logged++;
+            ESP_LOGE(TAG, "display flush failed: %s", esp_err_to_name(err));
+        }
+        lv_display_flush_ready(disp);
+    }
+}
+
+// The CO5300 needs 2-pixel aligned windows.
+void rounder_cb(lv_event_t* e) {
+    lv_area_t* a = (lv_area_t*)lv_event_get_param(e);
+    a->x1 &= ~1;
+    a->y1 &= ~1;
+    a->x2 |= 1;
+    a->y2 |= 1;
+}
+
+void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
+    static int32_t last_x = 0, last_y = 0;
+    bool pressed = false;
+    if (ext::touch_override(&last_x, &last_y, &pressed)) {
+        data->point.x = last_x;
+        data->point.y = last_y;
+        data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    uint8_t reg = 0x02;
+    uint8_t d[5] = {};
+    data->state = LV_INDEV_STATE_RELEASED;
+    if (s_touch && i2c_master_transmit_receive(s_touch, &reg, 1, d, sizeof(d), 20) == ESP_OK) {
+        bool lifted = (d[1] >> 6) == 0x01;
+        if ((d[0] & 0x0F) && !lifted) {
+            int x = ((d[1] & 0x0F) << 8) | d[2];
+            int y = ((d[3] & 0x0F) << 8) | d[4];
+            // Panel is mounted rotated 180 degrees relative to the touch sensor.
+            last_x = std::clamp(board::LCD_W - x, 0, board::LCD_W - 1);
+            last_y = std::clamp(board::LCD_H - y, 0, board::LCD_H - 1);
+            data->state = LV_INDEV_STATE_PRESSED;
+        }
+    }
+    data->point.x = last_x;
+    data->point.y = last_y;
+}
+
+void lvgl_task(void*) {
+    while (true) {
+        if (s_lv_paused.load()) {  // light sleep: woken by doze(false)
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+            continue;
+        }
+        lv_lock();
+        uint32_t wait = lv_timer_handler();
+        lv_unlock();
+        wait = std::clamp<uint32_t>(wait, 4, 30);
+        vTaskDelay(pdMS_TO_TICKS(wait));
+    }
+}
+
+esp_err_t init_i2c() {
+    i2c_master_bus_config_t cfg = {};
+    cfg.i2c_port = I2C_NUM_0;
+    cfg.sda_io_num = PIN_I2C_SDA;
+    cfg.scl_io_num = PIN_I2C_SCL;
+    cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+    cfg.glitch_ignore_cnt = 7;
+    cfg.flags.enable_internal_pullup = true;
+    return i2c_new_master_bus(&cfg, &s_i2c);
+}
+
+void touch_isr(void*) {
+    gpio_intr_disable(PIN_TP_INT);
+    s_touch_woke = true;
+}
+
+esp_err_t init_touch() {
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << PIN_TP_RST;
+    io.mode = GPIO_MODE_OUTPUT;
+    io.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&io);
+    gpio_set_level(PIN_TP_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    gpio_set_level(PIN_TP_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    gpio_set_level(PIN_TP_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(200));
+
+    // The interrupt line only wakes the puck from sleep (touches are read by polling while awake). Level-triggered,
+    // the only kind that wakes light sleep: the handler turns itself off at the first one.
+    gpio_config_t in = {};
+    in.pin_bit_mask = 1ULL << PIN_TP_INT;
+    in.mode = GPIO_MODE_INPUT;
+    in.pull_up_en = GPIO_PULLUP_ENABLE;
+    in.intr_type = GPIO_INTR_DISABLE;
+    gpio_config(&in);
+    esp_err_t e = gpio_install_isr_service(0);
+    if (e == ESP_OK || e == ESP_ERR_INVALID_STATE) {
+        gpio_isr_handler_add(PIN_TP_INT, touch_isr, nullptr);
+        gpio_intr_disable(PIN_TP_INT);
+    }
+
+    i2c_device_config_t dev = {};
+    dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev.device_address = 0x15;
+    dev.scl_speed_hz = 400000;
+    return i2c_master_bus_add_device(s_i2c, &dev, &s_touch);
+}
+
+esp_err_t init_panel() {
+    spi_bus_config_t bus = {};
+    bus.sclk_io_num = PIN_LCD_SCK;
+    bus.data0_io_num = PIN_LCD_D0;
+    bus.data1_io_num = PIN_LCD_D1;
+    bus.data2_io_num = PIN_LCD_D2;
+    bus.data3_io_num = PIN_LCD_D3;
+    bus.max_transfer_sz = board::LCD_W * LV_BUF_LINES * 2 + 64;
+    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
+
+    esp_lcd_panel_io_spi_config_t io = {};
+    io.cs_gpio_num = PIN_LCD_CS;
+    io.dc_gpio_num = -1;
+    io.spi_mode = 0;
+    io.pclk_hz = 40 * 1000 * 1000;
+    io.trans_queue_depth = 4;
+    io.lcd_cmd_bits = 32;
+    io.lcd_param_bits = 8;
+    io.flags.quad_mode = true;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io, &s_io));
+
+    sh8601_vendor_config_t vendor = {};
+    vendor.init_cmds = kLcdInit;
+    vendor.init_cmds_size = sizeof(kLcdInit) / sizeof(kLcdInit[0]);
+    vendor.flags.use_qspi_interface = 1;
+
+    esp_lcd_panel_dev_config_t pc = {};
+    pc.reset_gpio_num = PIN_LCD_RST;
+    pc.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+    pc.bits_per_pixel = 16;
+    pc.vendor_config = &vendor;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_sh8601(s_io, &pc, &s_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, 8, 0));
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
+    return ESP_OK;
+}
+
+esp_err_t init_lvgl() {
+    lv_init();
+    lv_tick_set_cb(lv_tick_cb);
+
+    s_disp = lv_display_create(board::LCD_W, board::LCD_H);
+    lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
+    size_t buf_bytes = board::LCD_W * LV_BUF_LINES * 2;
+    void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    void* b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!b1 || !b2) return ESP_ERR_NO_MEM;
+    lv_display_set_buffers(s_disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(s_disp, flush_cb);
+    lv_display_add_event_cb(s_disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
+
+    esp_lcd_panel_io_callbacks_t cbs = {};
+    cbs.on_color_trans_done = on_color_trans_done;
+    esp_lcd_panel_io_register_event_callbacks(s_io, &cbs, s_disp);
+
+    lv_indev_t* indev = lv_indev_create();
+    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(indev, touch_read_cb);
+    lv_indev_set_display(indev, s_disp);
+
+    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 10 * 1024, nullptr, 4, &s_lv_task, 1);
+    return ESP_OK;
+}
+
+int read_battery_mv() {
+    if (!s_adc) return 0;
+    constexpr int N = 16;  // one reading is noisy: average a burst
+    int sum = 0, got = 0;
+    for (int i = 0; i < N; i++) {
+        int raw = 0;
+        if (adc_oneshot_read(s_adc, BAT_ADC_CH, &raw) == ESP_OK) sum += raw, got++;
+    }
+    if (!got) return 0;
+    const int raw = sum / got;
+    int mv = 0;
+    if (s_cali) adc_cali_raw_to_voltage(s_cali, raw, &mv);
+    else mv = raw * 3300 / 4095;
+    return mv * 2;  // R5/R7: 200k/200k divider
+}
+
+// Every 5 s, whatever is on screen: the level needs a steady stream of readings (main/battery.h).
+void battery_sample(void*) {
+    const int mv = read_battery_mv();
+    const bool chg = gpio_get_level(PIN_CHARGE) == 0;
+    s_batt_mv = mv;
+    s_batt_pct = s_batt.update(esp_timer_get_time() / 1000, mv, chg);
+    s_batt_keep.magic = BATT_KEEP_MAGIC;
+    s_batt_keep.saved = s_batt.save();
+    s_batt_keep.check = batt_keep_check(s_batt_keep);
+}
+
+void init_battery() {
+    adc_oneshot_unit_init_cfg_t unit = {};
+    unit.unit_id = ADC_UNIT_1;
+    if (adc_oneshot_new_unit(&unit, &s_adc) != ESP_OK) return;
+    adc_oneshot_chan_cfg_t ch = {};
+    ch.atten = ADC_ATTEN_DB_12;
+    ch.bitwidth = ADC_BITWIDTH_12;
+    adc_oneshot_config_channel(s_adc, BAT_ADC_CH, &ch);
+    adc_cali_curve_fitting_config_t cal = {};
+    cal.unit_id = ADC_UNIT_1;
+    cal.chan = BAT_ADC_CH;
+    cal.atten = ADC_ATTEN_DB_12;
+    cal.bitwidth = ADC_BITWIDTH_12;
+    if (adc_cali_create_scheme_curve_fitting(&cal, &s_cali) != ESP_OK) s_cali = nullptr;
+
+    gpio_config_t io = {};
+    io.pin_bit_mask = (1ULL << PIN_CHARGE) | (1ULL << PIN_BOOT);
+    io.mode = GPIO_MODE_INPUT;
+    io.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&io);
+
+    const esp_reset_reason_t why = esp_reset_reason();
+    if (why != ESP_RST_POWERON && why != ESP_RST_BROWNOUT && s_batt_keep.magic == BATT_KEEP_MAGIC &&
+        s_batt_keep.check == batt_keep_check(s_batt_keep)) {
+        s_batt.resume(s_batt_keep.saved);
+    }
+    battery_sample(nullptr);
+    esp_timer_create_args_t t = {};
+    t.callback = battery_sample;
+    t.name = "battery";
+    esp_timer_handle_t timer = nullptr;
+    if (esp_timer_create(&t, &timer) == ESP_OK) esp_timer_start_periodic(timer, 5 * 1000 * 1000);
+}
+
+}  // namespace
+
+namespace board {
+
+esp_err_t init() {
+    // Back from deep sleep: the pins deep_sleep() held let go, and the wake-up pins become normal GPIOs again.
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
+        const uint64_t pins = esp_sleep_get_ext1_wakeup_status();
+        s_woke_by = (pins & (1ULL << PIN_TP_INT)) ? "tap" : "button";
+    }
+    gpio_deep_sleep_hold_dis();
+    for (gpio_num_t p : {PIN_PA_EN, PIN_AUDIO_LDO, PIN_TP_RST, PIN_LCD_RST}) gpio_hold_dis(p);
+    for (gpio_num_t p : {PIN_BOOT, PIN_TP_INT})
+        if (rtc_gpio_is_valid_gpio(p)) rtc_gpio_deinit(p);
+
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << PIN_AUDIO_LDO;
+    io.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&io);
+    gpio_set_level(PIN_AUDIO_LDO, 1);
+
+    ESP_ERROR_CHECK(init_i2c());
+    init_battery();
+    ESP_ERROR_CHECK(init_panel());
+    if (init_touch() != ESP_OK) ESP_LOGE(TAG, "touch init failed");
+    ESP_ERROR_CHECK(init_lvgl());
+    set_brightness(s_brightness);
+    return ESP_OK;
+}
+
+void set_brightness(int percent) {
+    s_brightness = std::clamp(percent, 0, 100);
+    if (!s_io) return;
+    uint8_t level = (uint8_t)(s_brightness * 255 / 100);
+    // The panel IO isn't thread-safe: a command sent while the lvgl task is flushing a frame on the same SPI device
+    // hung both tasks on the board. Holding the LVGL lock (recursive) keeps them apart.
+    LvLock lk;
+    if (s_sent_level == level) return;
+    s_sent_level = level;
+    esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (0x51 << 8), &level, 1);
+}
+
+namespace {
+void panel_cmd(uint8_t cmd) {
+    if (s_io) esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (cmd << 8), nullptr, 0);
+}
+void pm_light_sleep(bool on) {
+    esp_pm_config_t pm = {};
+    pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    pm.min_freq_mhz = on ? 40 : CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;  // 40 = the crystal, the lowest it goes
+    pm.light_sleep_enable = on;
+    if (esp_err_t e = esp_pm_configure(&pm); e != ESP_OK) ESP_LOGW(TAG, "power management: %s", esp_err_to_name(e));
+}
+}  // namespace
+
+void doze(bool on, bool touch_wakes) {
+    if (on == s_lv_paused.load()) return;
+    if (on) {
+        {
+            LvLock lk;  // no frame on its way to the panel (see set_brightness)
+            s_lv_paused = true;
+            panel_cmd(0x28);  // display off
+            panel_cmd(0x10);  // sleep in
+        }
+        s_touch_woke = false;
+        if (touch_wakes) {  // standby: a touch doesn't even wake the processor (the BOOT button is polled)
+            gpio_wakeup_enable(PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
+            gpio_intr_enable(PIN_TP_INT);
+            esp_sleep_enable_gpio_wakeup();
+        }
+        pm_light_sleep(true);
+    } else {
+        pm_light_sleep(false);
+        gpio_intr_disable(PIN_TP_INT);
+        gpio_wakeup_disable(PIN_TP_INT);
+        {
+            LvLock lk;
+            panel_cmd(0x11);  // sleep out: the panel wants 120 ms before more commands
+        }
+        vTaskDelay(pdMS_TO_TICKS(120));
+        {
+            LvLock lk;
+            panel_cmd(0x29);  // display on
+            s_sent_level = -1;  // send the brightness again
+            lv_obj_invalidate(lv_screen_active());
+            s_lv_paused = false;
+        }
+        if (s_lv_task) xTaskNotifyGive(s_lv_task);
+    }
+}
+
+bool touch_woke() { return s_touch_woke.exchange(false); }
+
+void audio_power(bool on) {
+    if (!s_spk || !s_mic || on == s_audio_on) return;
+    if (on) {
+        esp_codec_dev_open(s_mic, &s_mic_fs);
+        esp_codec_dev_open(s_spk, &s_spk_fs);
+    } else {
+        // Closing them stops I2S (which keeps the processor out of light sleep), turns the amplifier off and puts
+        // both codecs in standby. The gains and volume are set again on the way back (audio::resume).
+        esp_codec_dev_close(s_spk);
+        esp_codec_dev_close(s_mic);
+    }
+    s_audio_on = on;
+}
+
+void deep_sleep(bool touch_wakes) {
+    ESP_LOGI(TAG, "deep sleep: %s wakes it", touch_wakes ? "a tap or the BOOT button" : "only the BOOT button");
+    {
+        LvLock lk;
+        s_lv_paused = true;
+        panel_cmd(0x28);
+        panel_cmd(0x10);
+    }
+    audio_power(false);
+    esp_wifi_stop();
+    // Held through deep sleep: amplifier off, codecs unpowered, touch and panel out of reset (the touch chip has to
+    // stay awake to wake the puck).
+    gpio_set_level(PIN_PA_EN, 0);
+    gpio_set_level(PIN_AUDIO_LDO, 0);
+    gpio_set_level(PIN_TP_RST, 1);
+    for (gpio_num_t p : {PIN_PA_EN, PIN_AUDIO_LDO, PIN_TP_RST, PIN_LCD_RST}) gpio_hold_en(p);
+    gpio_deep_sleep_hold_en();
+    for (gpio_num_t p : {PIN_BOOT, PIN_TP_INT}) {
+        rtc_gpio_pullup_en(p);
+        rtc_gpio_pulldown_dis(p);
+    }
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // keeps those pull-ups
+    esp_sleep_enable_ext1_wakeup_io((1ULL << PIN_BOOT) | (touch_wakes ? 1ULL << PIN_TP_INT : 0), ESP_EXT1_WAKEUP_ANY_LOW);
+    vTaskDelay(pdMS_TO_TICKS(50));  // the log line out
+    esp_deep_sleep_start();
+}
+
+const char* woke_by() { return s_woke_by; }
+
+int brightness() { return s_brightness; }
+
+esp_err_t init_audio(int mic_gain_db) {
+    i2s_chan_handle_t tx = nullptr, rx = nullptr;
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan.dma_desc_num = 6;
+    chan.dma_frame_num = 240;
+    chan.auto_clear = true;
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan, &tx, &rx), TAG, "i2s channel");
+
+    i2s_std_config_t std_cfg = {};
+    std_cfg.clk_cfg.sample_rate_hz = AUDIO_RATE;
+    std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_DEFAULT;
+    std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    std_cfg.slot_cfg.data_bit_width = I2S_DATA_BIT_WIDTH_16BIT;
+    std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_AUTO;
+    std_cfg.slot_cfg.slot_mode = I2S_SLOT_MODE_STEREO;
+    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
+    std_cfg.slot_cfg.ws_width = I2S_DATA_BIT_WIDTH_16BIT;
+    std_cfg.slot_cfg.ws_pol = false;
+    std_cfg.slot_cfg.bit_shift = true;
+    std_cfg.slot_cfg.left_align = true;
+    std_cfg.gpio_cfg.mclk = PIN_I2S_MCLK;
+    std_cfg.gpio_cfg.bclk = PIN_I2S_BCLK;
+    std_cfg.gpio_cfg.ws = PIN_I2S_WS;
+    std_cfg.gpio_cfg.dout = PIN_I2S_DOUT;
+    std_cfg.gpio_cfg.din = I2S_GPIO_UNUSED;
+
+    i2s_tdm_config_t tdm_cfg = {};
+    tdm_cfg.clk_cfg.sample_rate_hz = AUDIO_RATE;
+    tdm_cfg.clk_cfg.clk_src = I2S_CLK_SRC_DEFAULT;
+    tdm_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    tdm_cfg.clk_cfg.bclk_div = 8;
+    tdm_cfg.slot_cfg.data_bit_width = I2S_DATA_BIT_WIDTH_16BIT;
+    tdm_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_AUTO;
+    tdm_cfg.slot_cfg.slot_mode = I2S_SLOT_MODE_STEREO;
+    tdm_cfg.slot_cfg.slot_mask = (i2s_tdm_slot_mask_t)(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3);
+    tdm_cfg.slot_cfg.ws_width = I2S_TDM_AUTO_WS_WIDTH;
+    tdm_cfg.slot_cfg.ws_pol = false;
+    tdm_cfg.slot_cfg.bit_shift = true;
+    tdm_cfg.slot_cfg.left_align = false;
+    tdm_cfg.slot_cfg.total_slot = I2S_TDM_AUTO_SLOT_NUM;
+    tdm_cfg.gpio_cfg.mclk = PIN_I2S_MCLK;
+    tdm_cfg.gpio_cfg.bclk = PIN_I2S_BCLK;
+    tdm_cfg.gpio_cfg.ws = PIN_I2S_WS;
+    tdm_cfg.gpio_cfg.dout = I2S_GPIO_UNUSED;
+    tdm_cfg.gpio_cfg.din = PIN_I2S_DIN;
+
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(tx, &std_cfg), TAG, "i2s tx");
+    ESP_RETURN_ON_ERROR(i2s_channel_init_tdm_mode(rx, &tdm_cfg), TAG, "i2s rx");
+
+    audio_codec_i2s_cfg_t i2s_cfg = {};
+    i2s_cfg.port = I2S_NUM_0;
+    i2s_cfg.rx_handle = rx;
+    i2s_cfg.tx_handle = tx;
+    const audio_codec_data_if_t* data_if = audio_codec_new_i2s_data(&i2s_cfg);
+
+    audio_codec_i2c_cfg_t i2c_cfg = {};
+    i2c_cfg.port = I2C_NUM_0;
+    i2c_cfg.addr = ES8311_CODEC_DEFAULT_ADDR;
+    i2c_cfg.bus_handle = s_i2c;
+    const audio_codec_ctrl_if_t* out_ctrl = audio_codec_new_i2c_ctrl(&i2c_cfg);
+    const audio_codec_gpio_if_t* gpio_if = audio_codec_new_gpio();
+
+    es8311_codec_cfg_t es8311 = {};
+    es8311.ctrl_if = out_ctrl;
+    es8311.gpio_if = gpio_if;
+    es8311.codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC;
+    es8311.pa_pin = PIN_PA_EN;
+    es8311.use_mclk = true;
+    es8311.hw_gain.pa_voltage = 5.0;
+    es8311.hw_gain.codec_dac_voltage = 3.3;
+    const audio_codec_if_t* out_codec = es8311_codec_new(&es8311);
+
+    esp_codec_dev_cfg_t dev = {};
+    dev.dev_type = ESP_CODEC_DEV_TYPE_OUT;
+    dev.codec_if = out_codec;
+    dev.data_if = data_if;
+    s_spk = esp_codec_dev_new(&dev);
+
+    i2c_cfg.addr = ES7210_CODEC_DEFAULT_ADDR;
+    const audio_codec_ctrl_if_t* in_ctrl = audio_codec_new_i2c_ctrl(&i2c_cfg);
+    es7210_codec_cfg_t es7210 = {};
+    es7210.ctrl_if = in_ctrl;
+    es7210.mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4;
+    const audio_codec_if_t* in_codec = es7210_codec_new(&es7210);
+
+    dev.dev_type = ESP_CODEC_DEV_TYPE_IN;
+    dev.codec_if = in_codec;
+    s_mic = esp_codec_dev_new(&dev);
+    if (!s_spk || !s_mic) return ESP_FAIL;
+
+    esp_codec_dev_sample_info_t fs = {};
+    fs.bits_per_sample = 16;
+    fs.channel = 4;
+    // Of the ES7210's four slots: 0 is a mic, 1 the speaker reference (board.h MIC_SLOTS), 2 the second mic (not
+    // used) and 3 isn't connected. Measured with noise playing: slot 1 follows the speaker and is silent otherwise,
+    // slot 2 hears the room like slot 0.
+    fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1);
+    fs.sample_rate = AUDIO_RATE;
+    s_mic_fs = fs;
+    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_mic, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "mic open");
+    esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)mic_gain_db);
+
+    fs.channel = 1;
+    fs.channel_mask = 0;
+    s_spk_fs = fs;
+    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "spk open");
+    s_audio_on = true;
+    return ESP_OK;
+}
+
+esp_codec_dev_handle_t speaker() { return s_spk; }
+esp_codec_dev_handle_t mic() { return s_mic; }
+int mic_slots() { return 2; }
+bool duplex() { return true; }
+
+void set_mic_gain(int db) {
+    if (s_mic) esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)db);
+}
+
+void set_ref_gain(int db) {
+    if (s_mic) esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1), (float)db);
+}
+
+int battery_mv() { return s_batt_mv.load(); }
+
+bool charging() { return gpio_get_level(PIN_CHARGE) == 0; }
+
+int battery_percent() { return s_batt_pct.load(); }
+bool boot_button_down() { return gpio_get_level(PIN_BOOT) == 0; }
+
+}  // namespace board

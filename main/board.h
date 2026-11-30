@@ -1,0 +1,54 @@
+#pragma once
+
+#include <stdint.h>
+#include "esp_err.h"
+#include "esp_codec_dev.h"
+#include "lvgl.h"
+
+// Waveshare ESP32-S3-Touch-AMOLED-1.43C
+namespace board {
+
+constexpr int LCD_W = 466;
+constexpr int LCD_H = 466;
+
+esp_err_t init();                 // power rails, I2C, display, touch, LVGL task, battery ADC
+esp_err_t init_audio(int mic_gain_db);
+void set_mic_gain(int db);        // live; 0..42 dB
+
+void set_brightness(int percent); // 0..100
+int brightness();
+
+esp_codec_dev_handle_t speaker();
+esp_codec_dev_handle_t mic();
+// Number of interleaved 16-bit slots per sample read from mic(). On the Waveshare board this is 2:
+// slot 0 is the mic and slot 1 is the ES7210 speaker reference used by the echo canceller.
+int mic_slots();
+bool duplex();                    // true when hardware provides an echo-cancelled / full-duplex mic path
+void set_ref_gain(int db);        // the reference slot's own gain; 0..36 dB
+
+int battery_mv();       // last reading (every 5 s), 0 if none
+int battery_percent();  // 0..100, -1 without a battery (main/battery.h)
+bool charging();        // the charger's status pin: true while it charges, false on battery and once full
+bool boot_button_down();
+
+// Sleep (app.cpp decides when). Light sleep: the display controller sleeps and nothing is drawn, and
+// the processor sleeps between Wi-Fi beacons (still joined). The speaker and mic chips go off first, with audio::pause().
+// A touch on the screen while it sleeps sets touch_woke() (unless touch_wakes is false: standby, where only the BOOT
+// button counts); doze(false) brings the display back (still at brightness 0).
+void doze(bool on, bool touch_wakes = true);
+bool touch_woke();          // a touch since doze(true); clears it
+void audio_power(bool on);  // speaker and mic chips off (amplifier off, I2S stopped) or back on; audio::pause() calls it
+// Deep sleep: everything off but the wake-up circuit; a tap (if touch_wakes) or the BOOT button starts the puck again
+// from scratch.
+[[noreturn]] void deep_sleep(bool touch_wakes = true);
+const char* woke_by();      // what woke it from deep sleep this boot: "tap", "button", or "" (it didn't sleep)
+
+// LVGL is not thread-safe: wrap every UI call made outside LVGL timers/events.
+struct LvLock {
+    LvLock() { lv_lock(); }
+    ~LvLock() { lv_unlock(); }
+    LvLock(const LvLock&) = delete;
+    LvLock& operator=(const LvLock&) = delete;
+};
+
+}  // namespace board

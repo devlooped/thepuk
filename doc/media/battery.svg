@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Battery placement on the Waveshare ESP32-S3-Touch-AMOLED-1.43C: back with the antenna at the top right and the battery on the left half; front with the antenna at the top left, turned toward the router</title>
+  <rect width="1200" height="700" rx="18" fill="#f6f5fa"/>
+
+  <!-- ===== back of the board (case open) ===== -->
+  <text x="320" y="38" text-anchor="middle" font-size="20" font-weight="600" fill="#1d1a29">Back (case open)</text>
+  <g transform="translate(20 50)">
+    <circle cx="300" cy="300" r="262" fill="#0e2038"/>
+    <circle cx="300" cy="300" r="254" fill="#17304f"/>
+    <!-- keep-clear zone around the antenna -->
+    <circle cx="495" cy="120" r="118" fill="#e0382f" fill-opacity="0.16" stroke="#e0382f" stroke-width="2" stroke-dasharray="7 6"/>
+    <!-- battery zone -->
+    <rect x="92" y="250" width="215" height="165" rx="18" fill="#12916f" fill-opacity="0.22" stroke="#2fd3a6" stroke-width="2.5" stroke-dasharray="9 6"/>
+    <text x="199" y="322" text-anchor="middle" font-size="19" font-weight="600" fill="#7ef0cc">Battery here</text>
+    <text x="199" y="346" text-anchor="middle" font-size="13.5" fill="#7ef0cc">flat, away from the antenna</text>
+    <!-- connectors -->
+    <rect x="185" y="48" width="70" height="36" rx="5" fill="#e9e4d8"/>
+    <text x="204" y="108" text-anchor="end" font-size="14" font-weight="700" fill="#e9eef7">VBAT</text>
+    <rect x="292" y="48" width="70" height="36" rx="5" fill="#e9e4d8"/>
+    <text x="368" y="72" font-size="12" fill="#c8d6ea">speaker</text>
+    <!-- battery lead: from VBAT straight down-left into the battery zone -->
+    <path d="M212 84 C 205 140, 175 190, 170 252" fill="none" stroke="#e8453c" stroke-width="4" stroke-linecap="round"/>
+    <path d="M226 84 C 222 140, 200 190, 196 252" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round"/>
+    <!-- speaker wires, as they come -->
+    <path d="M318 84 C 300 150, 300 175, 360 200 S 420 210, 432 214" fill="none" stroke="#e8453c" stroke-width="3" opacity="0.7"/>
+    <path d="M334 84 C 320 150, 316 182, 370 205 S 420 218, 432 220" fill="none" stroke="#111" stroke-width="3" opacity="0.7"/>
+    <!-- standoffs -->
+    <circle cx="425" cy="66" r="11" fill="#c9a24a"/><circle cx="32" cy="300" r="11" fill="#c9a24a"/><circle cx="440" cy="545" r="11" fill="#c9a24a"/>
+    <!-- antenna chip -->
+    <rect x="478" y="108" width="36" height="22" rx="3" fill="#e0382f"/>
+    <text x="496" y="124" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">C3</text>
+    <!-- speaker -->
+    <rect x="430" y="185" width="160" height="210" rx="10" fill="#b9bcc4"/>
+    <text x="510" y="295" text-anchor="middle" font-size="14" font-weight="600" fill="#2a2a2a">speaker</text>
+    <text x="510" y="314" text-anchor="middle" font-size="12" fill="#2a2a2a">(metal)</text>
+    <!-- buttons, mics, header, usb -->
+    <rect x="40" y="185" width="34" height="50" rx="4" fill="#e9e4d8"/><text x="92" y="215" font-size="12" fill="#c8d6ea">BOOT</text>
+    <rect x="36" y="350" width="34" height="50" rx="4" fill="#e9e4d8"/><text x="86" y="380" font-size="12" fill="#c8d6ea">PWR</text>
+    <rect x="108" y="82" width="28" height="22" rx="3" fill="#2b2b2b"/>
+    <rect x="108" y="510" width="28" height="22" rx="3" fill="#2b2b2b"/>
+    <g fill="#c8d6ea" opacity="0.8">
+      <circle cx="478" cy="450" r="6"/><circle cx="502" cy="450" r="6"/><circle cx="466" cy="472" r="6"/><circle cx="490" cy="472" r="6"/><circle cx="514" cy="472" r="6"/><circle cx="478" cy="494" r="6"/><circle cx="502" cy="494" r="6"/>
+    </g>
+    <rect x="252" y="530" width="96" height="70" rx="8" fill="#b9bcc4"/>
+    <text x="300" y="168" text-anchor="middle" font-size="12" fill="#c8d6ea" opacity="0.85">ESP32-S3-Touch-AMOLED-1.43C</text>
+  </g>
+  <text x="320" y="682" text-anchor="middle" font-size="14" font-weight="600" fill="#625d73">USB-C at the bottom</text>
+  <!-- antenna callout -->
+  <line x1="664" y1="150" x2="538" y2="168" stroke="#c42a22" stroke-width="1.5"/>
+  <text x="670" y="146" font-size="15" font-weight="600" fill="#c42a22">Wi-Fi antenna (C3)</text>
+  <text x="670" y="165" font-size="13" fill="#c42a22">keep battery and</text>
+  <text x="670" y="182" font-size="13" fill="#c42a22">wires out of the circle</text>
+
+  <!-- ===== front (screen side) ===== -->
+  <text x="960" y="38" text-anchor="middle" font-size="20" font-weight="600" fill="#1d1a29">Front (screen side)</text>
+  <g transform="translate(960 370)">
+    <circle cx="0" cy="0" r="118" fill="#0e2038"/>
+    <circle cx="0" cy="0" r="100" fill="#0b0b0e"/>
+    <circle cx="-20" cy="-6" r="8" fill="#9b7cff"/><circle cx="20" cy="-6" r="8" fill="#9b7cff"/>
+    <rect x="-28" y="114" width="56" height="14" rx="5" fill="#b9bcc4"/>
+    <text x="0" y="150" text-anchor="middle" font-size="12" fill="#625d73">USB-C</text>
+    <circle cx="-82" cy="-82" r="13" fill="#e0382f"/>
+    <text x="-82" y="-104" text-anchor="middle" font-size="13" font-weight="600" fill="#c42a22">antenna</text>
+  </g>
+  <!-- arrow from the antenna toward the router -->
+  <path d="M896 278 C 930 200, 990 150, 1040 132" fill="none" stroke="#7b5cff" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
+  <path d="M1040 132 l -16 -8 m 16 8 l -15 9" stroke="#7b5cff" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <rect x="1050" y="100" width="120" height="64" rx="20" fill="#ffffff" stroke="#7b5cff" stroke-width="2"/>
+  <text x="1110" y="128" text-anchor="middle" font-size="15" font-weight="600" fill="#1d1a29">router</text>
+  <text x="1110" y="147" text-anchor="middle" font-size="12" fill="#625d73">(mesh unit)</text>
+  <text x="960" y="572" text-anchor="middle" font-size="14" fill="#1d1a29">Seen from the screen, the antenna is</text>
+  <text x="960" y="592" text-anchor="middle" font-size="14" fill="#1d1a29">at the top left (10–11 o'clock):</text>
+  <text x="960" y="612" text-anchor="middle" font-size="14" fill="#1d1a29">turn that edge toward the router,</text>
+  <text x="960" y="632" text-anchor="middle" font-size="14" fill="#1d1a29">off metal surfaces.</text>
+</svg>

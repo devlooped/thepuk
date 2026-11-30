@@ -1,0 +1,28 @@
+menu "thepuk"
+
+    config THEPUK_DEFAULT_WIFI_SSID
+        string "Default Wi-Fi SSID"
+        default ""
+        help
+            Used only when no Wi-Fi has been saved through the setup portal.
+
+    config THEPUK_DEFAULT_WIFI_PASS
+        string "Default Wi-Fi password"
+        default ""
+
+    config THEPUK_DEFAULT_XAI_KEY
+        string "Default xAI API key (speech-to-text and voices)"
+        default ""
+        help
+            Used only when no key has been saved through the setup portal.
+            Anything compiled in here ends up in the firmware image.
+
+    config THEPUK_AP_PASSWORD
+        string "Setup hotspot password (empty = random per puck)"
+        default ""
+        help
+            Empty: each puck makes its own random password the first time, keeps it in NVS, and puts it only
+            in the setup QR code (hold the setup screen to see it). 8+ characters: that fixed password.
+            1-7 characters: an open hotspot (no password).
+
+endmenu

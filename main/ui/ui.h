@@ -1,0 +1,237 @@
+#pragma once
+
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+typedef struct _lv_event_t lv_event_t;
+typedef struct _lv_obj_t lv_obj_t;
+
+// All functions must be called with the LVGL lock held (board::LvLock),
+// except from inside LVGL callbacks where it is already held.
+namespace ui {
+
+enum class Layout { Brief, Convo };
+enum class Face { Idle, Listen, Think, Speak };
+
+// What the quick panel's controls ask of the app (ui/shade.cpp; a swipe down from the top of a home screen opens it).
+enum class Action {
+    Mute,       // the microphone off, or back on (also the call's Mute button)
+    HangUp,     // the call's Hang up button: the conversation ends and the voice call hangs up
+    Sleep,      // standby, as the top button's short press
+    Assistant,  // switch to the other assistant, or choose among them (show_assistants)
+    Setup,      // the setup page's QR (also the settings' Setup page and Wi-Fi's "Add with phone")
+    Settings,   // the settings' pages (show_settings)
+    Restart,    // the settings' Restart page, tapped twice
+    Chip,       // the chip under a notice (show_notice)
+    Extra,      // optional extension action page (Setting::Extra)
+};
+
+// The settings' pages (ui/wizard.cpp), in the order they come; the app says which there are (SettingsView).
+// Tutorial shows the tutorial's gestures again on one card over the home screen, closed by a tap (the UI alone).
+// Extra is an optional extension action page (Action::Extra).
+enum class Setting { Volume, Brightness, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Voice, SetupPage, Extra, Tutorial, Restart };
+
+struct Callbacks {
+    void (*on_page)(int index);    // settled on a new bot page
+    void (*on_tap)();
+    void (*on_long_press)();
+    // As a finger moves them, unsaved: the dial's arcs, the settings' Volume and Brightness pages.
+    void (*on_volume)(int volume);
+    void (*on_brightness)(int brightness);
+    void (*on_save)();                      // a finger left an arc: the levels are final
+    void (*on_assistant)(int index);        // the assistant chooser: one was tapped (show_assistants' names index)
+    void (*on_action)(Action a);            // a control of the quick panel, or an action of the settings' pages
+    // A setting's page set a value, to apply and save: at a tap's step, or once when a dragging finger lifts; the
+    // Assistant page's only once its question ("Switch to ...?") is answered Yes, and it shows "Activating ..." until
+    // SettingsView::assistant is that one; the Wi-Fi page's the same way ("Join ...?", "Joining ..." until
+    // SettingsView::network is that one). A level's value (speed in hundredths), a list's index into SettingsView's
+    // choices (the assistants: provider::all()'s; the Wi-Fi page: networks'), 0 or 1 for off or on.
+    void (*on_setting)(Setting s, int value);
+    void (*on_tutorial)();  // the tutorial ended, was skipped or gave way to the screen dimming: it is seen
+};
+
+void init(const Callbacks& cb);
+void build();                      // (re)create pages from bots::all()
+int page();
+int page_count();
+void set_news(const std::vector<std::string>& agent_ids);  // a dot on those bots' pages: an answer is waiting
+void go_to(int index, bool animate);
+
+// What fills the screen, chosen by the active provider (provider.h): the bot pages to swipe through, the Jarvis
+// HUD, or a screen the provider draws itself (Custom).
+enum class Scene { Bots, Jarvis, Custom };
+
+// How the bot pages draw a bot. Grok: built-in avatars. Custom: extension-provided page renderer (ext.h).
+// Set by the app from the active provider (Provider::page_style) before build().
+enum class PageStyle { Grok, Custom };
+void set_page_style(PageStyle s);
+PageStyle page_style();
+// Override displayed voice levels (mic: yours, out: the assistant's, 0..1); negative restores live audio levels.
+void set_level_override(float mic, float out);
+// Freeze idle motion and snap easing transitions so the screen renders deterministically.
+void hold_still();
+
+// A screen a provider draws itself. ui gives it one full-screen object (taps, presses and the swipe down on it work
+// as on the others) and a timer, and keeps what goes on top: hints, the word pill, the puck's levels, the quick panel,
+// the settings (the same drum as over the bot pages, covering it) and the tutorial.
+struct Levels;
+struct SceneView {
+    Face face;        // the conversation's state
+    bool sending;     // listening, and your words are still going up
+    bool hint;        // a hint or error shows (at CustomScene::hint_y)
+    uint32_t now_ms;  // lv_tick_get()
+    const Levels* levels;  // the puck's Wi-Fi and battery (set_levels), for a screen that shows them in its own way
+    // With CustomScene::disc_r: what the overlays ask of the disc. panel: the quick panel's dial, 0 closed .. 1 open,
+    // the disc shrinking to DISC_DIAL as it opens (as a bot's face and the HUD's core do). moving: an overlay moves (a finger, an animation): draw at the
+    // frame rate, not as an idle screen.
+    float panel;
+    bool moving;
+    bool buttons;  // the call's buttons show (set_call_buttons): keep the screen under CALL_TOP clear
+};
+constexpr float DISC_DIAL = 0.2f;  // the middle's size with the quick panel's dial open (of the screen's width)
+struct CustomScene {
+    void (*draw)(lv_event_t* e);   // the object's LV_EVENT_DRAW_MAIN
+    void (*cover)(lv_event_t* e);  // its LV_EVENT_COVER_CHECK (nullptr: LVGL draws what's under it first; see set_covered)
+    void (*tick)(lv_obj_t* obj, const SceneView& view);  // every frame_ms while it shows (LVGL task)
+    uint32_t frame_ms;
+    int hint_y;  // where hints and errors go: the top of their label, and how wide it is
+    int hint_w;
+    // A screen drawn round a disc in the middle gives its radius with a hint under it, and the core's overlays work
+    // round the disc: the quick panel is a dial round it with the volume and brightness arcs; the lessons ring it;
+    // the levels show for a moment on a line under it (at levels_y) instead of on the pull tab. ink: the colour of
+    // the overlays' marks over it (rings). disc_r 0: the overlays go over the screen as over the bot pages (the pull
+    // tab, the sheet). The settings are the drum over every screen.
+    int disc_r = 0;
+    int levels_y = 0;
+    uint32_t ink = 0xFFFFFF;
+};
+// For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
+// callback can only weaken the base class's answer (lv_event_set_cover_res), so this writes it. Only for an object
+// that paints every pixel of the asked area just then.
+void set_covered(lv_event_t* e);
+// custom: the scene to show for Scene::Custom (kept: it must outlive its use).
+void set_scene(Scene s, const CustomScene* custom = nullptr);
+Scene scene();
+
+// Jarvis mode: a single HUD ring stands in for the bot pages (no swiping, no pill or transcript).
+void set_jarvis(bool on);
+bool jarvis();
+void set_call_open(bool open);  // Jarvis HUD idle label: ONLINE while a voice call is open, else STANDBY
+
+// The call's buttons, while a conversation is on: Mute (Action::Mute; white while the microphone is off) and Hang up
+// (Action::HangUp, red), side by side at the bottom of every home screen. Only they end a call: a tap anywhere else
+// never does. While they show, the screen above CALL_TOP is the scene's and no hint shows under a provider's own
+// screen (its place is theirs).
+constexpr int CALL_TOP = 336;
+void set_call_buttons(bool on, bool muted);
+
+void set_layout(Layout l);
+Layout layout();
+void set_face(Face f);
+// While listening: you stopped talking and what you said is still going up (a weak link), progress 0..1; the face
+// shows three dots filling up (Jarvis: SENDING, the outer segments lighting up). Negative: not sending.
+void set_sending(float progress);
+void set_status(const std::string& text);              // empty hides
+void set_user_text(const std::string& text, bool dim); // convo "You" transcript; empty hides
+void pill_show(bool on);
+void pill_word(const std::string& word);               // empty clears (ticks stay)
+
+// The assistant chooser: the settings' Assistant page alone (ui/wizard.cpp), title along the bottom: the same drum of
+// names, a dot after the ones not signed in yet, an optional lock on restricted ones, and "Switch to ...?" before it
+// switches (on_setting), then "Activating" until the app has, and home. The one in use, tapped, is picked too
+// (on_assistant). The X at the top, a finger held still or a minute untouched closes it.
+void show_assistants(const std::string& title, const std::vector<std::string>& names, const std::vector<bool>& linked,
+                     const std::vector<bool>& locked, int current);
+void hide_assistants();
+
+// The quick panel (ui/shade.cpp): what it shows, from the app whenever it changes. A bezel dial round the home
+// screen's middle (a bot's face, the Jarvis HUD's core, a provider's disc: CustomScene::disc_r), with volume and
+// brightness on the bezel, the battery at the top with the network under it, and five buttons; in Jarvis mode in the
+// HUD's own parts and lettering. Over a provider's screen without a disc: a sheet with the status row, four tiles and
+// Settings.
+struct Quick {
+    std::string network;          // the Wi-Fi joined; empty: none
+    std::string assistant;        // the name of the one in use
+    bool switchable = false;      // two or more in the build: a tap on its tile switches (Action::Assistant)
+    bool muted = false;           // the microphone is off
+    int volume = -1, brightness = -1;  // 0..100; -1: unavailable, no arc for it
+    bool setup = true;            // the setup page's QR can be shown (Action::Setup)
+    bool operator==(const Quick&) const = default;
+};
+void set_quick(const Quick& q);
+void close_panel();  // at once (an action that leaves it)
+
+// The settings (ui/wizard.cpp), opened by the quick panel's Settings and by press and hold: one setting per page, a
+// sideways swipe to the next page, a vertical one (or a tap on the upper or lower third) for the value, which applies
+// when it is set (on_setting). The last page is Done. They look the same with every assistant and mode: a drum over
+// black, as over the bot pages. What they show comes from the app whenever it may have changed, as set_quick.
+struct SettingsView {
+    std::vector<Setting> pages;  // the pages there are, in order (Done follows them)
+    int volume = 0, brightness = 0, speed = 100;  // 0..100; speed in hundredths (70..150)
+    std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
+    std::vector<bool> assistants_linked;                 // signed in (a dot on the ones that aren't)
+    std::vector<bool> assistants_locked;                 // unavailable assistants (a lock instead)
+    std::string extra_title, extra_button, extra_subtitle;  // Setting::Extra page labels
+    int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
+    bool words = false, interrupt = false;
+    std::string network;  // the Wi-Fi joined; empty: none
+    std::vector<std::string> networks;  // the known ones in range, the one joined among them: the Wi-Fi page's list
+    bool operator==(const SettingsView&) const = default;
+};
+void set_settings(const SettingsView& v);
+// Opens them on their first page; first: the first time ever, a ghost finger shows both swipes once.
+void show_settings(bool first);
+// Leaves them for the home screen (BOOT's short press); false when they weren't open. Done, a minute without a touch
+// and the screen dimming (dimmed()) leave them too.
+bool close_settings();
+bool settings_shown();
+
+// The first minutes (ui/tutorial.cpp), each once: the app says when (Settings::seen). Both return false, showing
+// nothing, while the screen has something else up (the quick panel, the settings, the assistant chooser, a notice,
+// the tutorial itself); the app tries again later.
+// The first bot (or assistant) arrived after the sign-in: it lands, the others at the edges, then the lessons, each
+// waiting for its gesture (tap, swipe sideways with two bots or more, swipe down, hold, then BOOT, the Back/Sleep
+// button, over the settings the hold opened; Jarvis and a provider's own screen: no swipe sideways). The gestures do
+// the tutorial's, not the app's: a tap starts no conversation. Skip, or BOOT's short press (skip_tutorial), ends
+// them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
+// them; make_way ends them, unseen.
+bool start_tutorial(const std::string& assistant);
+// BOOT's short press: skips the lessons (to their end), or closes a moment, the end or the card; false when none
+// showed.
+bool skip_tutorial();
+
+// The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it
+// changes. Normal mode: a pull tab at the top edge; Jarvis: the HUD's words, segments and orange arc; a provider's
+// own screen: the pull tab, or a line under its disc, and SceneView::levels for its own way.
+enum class Wifi { None, Weak, Fair, Good, Connecting, Lost };  // None: no Wi-Fi to show (setup mode)
+struct Levels {
+    Wifi wifi = Wifi::None;
+    int battery = -1;  // percent; -1: no battery (on USB power alone)
+    bool charging = false;
+    bool battery_low() const { return battery >= 0 && !charging && battery <= 15; }  // the low-battery colours
+    bool operator==(const Levels&) const = default;
+};
+void set_levels(const Levels& l);
+// The screen came back on (from dim, off or light sleep): the levels show for a moment, big, unless a conversation
+// is on.
+void woke();
+// The screen dimmed or went off (standby, sleep): the quick panel and the settings close, and until woke() a touch
+// only wakes the puck (the app's on_tap or on_long_press), so a swipe down doesn't open the panel.
+void dimmed();
+
+// Something the person didn't do needs the screen (a bot speaking up on its own): the quick panel, the settings, the
+// assistant chooser and the tutorial go, the lessons without being seen (they come again later). False, leaving
+// everything as it is, while a notice is up (setup, sign-in): that one isn't to be covered.
+bool make_way();
+
+// Full-screen message (setup mode, missing key, errors). qr may be empty. reveal (if any) replaces body only while
+// the screen is held down. chip (if any) is a button under the body, with a tap of its own (Action::Chip) that the
+// notice's tap (on_tap) doesn't get; the QR gives up some of its size when the lines and the chip need the room.
+void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
+                 const std::string& chip = "");
+void hide_notice();
+bool notice_visible();
+
+}  // namespace ui

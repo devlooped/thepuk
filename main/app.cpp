@@ -1,0 +1,2154 @@
+#include "app.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "audio.h"
+#include "board.h"
+#include "botlink.h"
+#include "bots.h"
+#include "cJSON.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "ext.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "net.h"
+#include "photos.h"
+#include "provider.h"
+#include "settings.h"
+#include "ui.h"
+
+static const char* TAG = "app";
+
+namespace {
+
+// ------------------------------------------------------------------ types ---
+
+enum class Phase { Idle, Listen, Think, Speak };
+// Page: the setup page's QR (closed by a tap). Locked: an assistant gated by an optional access check.
+enum class Notice { None, Setup, Login, Busy, Page, Locked };
+
+struct Ev {
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext } kind;
+    botlink::Event* bl = nullptr;
+    std::vector<Bot>* roster = nullptr;
+    provider::Provider* prov = nullptr;  // Roster: whose bots they are
+    int i = 0;
+    ui::Setting setting = ui::Setting::Volume;  // Setting: which one (its value in i)
+    const std::function<void()>* fn = nullptr;
+    SemaphoreHandle_t done = nullptr;
+};
+
+struct Word {
+    float off;  // weighted character offset of the word start
+    std::string text;
+};
+
+// Each spoken sentence is its own TTS clip; the RSVP pill follows the clip that is playing.
+struct Seg {
+    uint32_t start, samples = 0;  // samples == 0 until the clip is fully queued
+    std::vector<Word> words;
+    float units = 0;
+};
+
+constexpr uint32_t LISTEN_FIRST_MS = 9000;
+// The active provider talks to one chief, with no pages to swipe (Grok Bot in Jarvis mode).
+bool jarvis() { return provider::active().one_chief(); }
+constexpr uint32_t LISTEN_FOLLOWUP_MS = 7000;
+// A provider whose conversation stays open until you end it. Only nobody talking for this long ends it.
+constexpr uint32_t CONVO_QUIET_MS = 120000;
+bool open_convo() { return provider::active().caps().open_conversation; }
+constexpr uint32_t DIM_MS = 120000;
+constexpr uint32_t OFF_MS = 600000;  // screen off, when light sleep is set to never (settings light_sleep_min)
+
+QueueHandle_t s_q;
+TaskHandle_t s_task;
+
+Bot s_bot;  // empty remote_id = no bots yet (placeholder page)
+
+Phase s_phase = Phase::Idle;
+float s_send_shown = -1;  // the sending progress last given to the screen (-1: not sending)
+std::atomic<bool> s_call_open{false};  // a voice call is connected, as of the last app tick (read by net's radio timer)
+bool s_heard = false;
+uint32_t s_listen_deadline = 0;
+// Safety net: a turn that hears nothing from the bot for this long while thinking gives up. (On a call whose cancel
+// could not be sent, a turn sat in Think for minutes; the call's own watchdog had been disarmed by the old reply.)
+constexpr uint32_t THINK_QUIET_MS = 45000;
+uint32_t s_think_at = 0;  // when the turn last heard from the bot while thinking
+uint32_t s_listen_window = 0;  // length of the current listen window
+std::string s_user_text;
+
+std::atomic<bool> s_mic_open{false};
+uint32_t s_turn = 0;
+bool s_turn_done = false, s_spoke = false;
+bool s_bye = false;  // the bot ended the call: go idle after this turn instead of listening again
+std::deque<Seg> s_segs;
+uint64_t s_seg_word = 0;
+std::vector<Bot>* s_pending_roster = nullptr;
+provider::Provider* s_pending_prov = nullptr;  // whose bots s_pending_roster holds
+bool s_sync_started = false;
+
+uint32_t s_layout_reset_at = 0, s_status_hide_at = 0;
+uint32_t s_last_touch = 0;
+int s_dim = 0;
+// The puck's light sleep (board::doze, audio::pause): s_dim is 2 meanwhile. A tap that woke it does nothing else.
+bool s_dozing = false;
+uint32_t s_doze_retry_at = 0, s_ignore_tap_until = 0;
+uint32_t s_boot_down_at = 0;
+bool s_boot_long = false;
+// Standby: the top (BOOT) button put it to sleep. Touches do nothing until the button wakes it again, so a hand in a
+// pocket can't wake it or start a conversation (set_standby). Dimming after a while untouched is not standby: a tap
+// still wakes it from that.
+bool s_standby = false;
+// The microphone off (the quick panel's Mute, the call's Mute button): a tap shows a hint instead of listening, and in
+// a conversation nothing goes up, but the call stays on, waiting as long as an open conversation does
+// (CONVO_QUIET_MS), until the Hang up button or Mute again. Not kept across restarts.
+bool s_muted = false;
+Notice s_notice = Notice::None;
+
+uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+// QR screens (notices, the setup page's QR) use the normal brightness too: dimming them was tried and the user
+// preferred it off.
+int screen_brightness() { return settings::get().brightness; }
+
+void apply_brightness() {
+    if (s_dim == 0) board::set_brightness(screen_brightness());
+}
+
+template <typename F>
+void with_ui(F&& f) {
+    board::LvLock lk;
+    f();
+}
+
+void post(Ev* e) {
+    if (xQueueSend(s_q, &e, pdMS_TO_TICKS(50)) != pdTRUE) {
+        delete e->bl;
+        delete e->roster;
+        delete e;
+    }
+}
+
+bool have_bot() { return !s_bot.remote_id.empty(); }
+
+void mic_sink(const int16_t* pcm, size_t n, void*) {
+    if (s_mic_open.load()) botlink::feed(pcm, n);
+}
+
+// ------------------------------------------------------------------ RSVP ---
+
+void build_words(const std::string& text, std::vector<Word>* words, float* units_out) {
+    words->clear();
+    float units = 0;
+    std::string cur;
+    float cur_off = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        unsigned char c = (unsigned char)text[i];
+        const bool space = c == ' ' || c == '\n' || c == '\t';
+        if (space) {
+            if (!cur.empty()) words->push_back({cur_off, cur});
+            cur.clear();
+        } else {
+            if (cur.empty()) cur_off = units;
+            cur += (char)c;
+        }
+        if ((c & 0xC0) != 0x80) units += 1;  // count code points, not UTF-8 bytes
+        if (c == ',' || c == ';' || c == ':') units += 2;
+        if (c == '.' || c == '!' || c == '?') units += 4;
+    }
+    if (!cur.empty()) words->push_back({cur_off, cur});
+    *units_out = units;
+}
+
+float speech_speed() {
+    float sp = s_bot.voice_speed > 0 ? s_bot.voice_speed : settings::get().speed;
+    return std::clamp(sp, 0.7f, 1.5f);
+}
+
+// Find the clip that is playing now and its current word.
+void update_rsvp() {
+    if (!s_turn || s_phase != Phase::Speak) return;
+    const uint32_t played = audio::played();
+    while (s_segs.size() > 1 && (int32_t)(played - s_segs[1].start) >= 0) s_segs.pop_front();
+    uint64_t key = 0;
+    std::string w;
+    if (!s_segs.empty()) {
+        const Seg& s = s_segs.front();
+        const int32_t p = (int32_t)(played - s.start);
+        if (p > 0 && !(s.samples && (uint32_t)p >= s.samples)) {
+            float spc = audio::RATE / (15.0f * speech_speed());
+            if (s.samples && s.units > 0) spc = s.samples / s.units;
+            const float pos = p / spc;
+            int idx = -1;
+            for (int i = 0; i < (int)s.words.size(); i++) {
+                if (s.words[i].off <= pos) idx = i;
+                else break;
+            }
+            if (idx >= 0) {
+                key = ((uint64_t)s.start << 32) | (uint32_t)(idx + 1);
+                w = s.words[idx].text;
+            }
+        }
+    }
+    if (key != s_seg_word) {
+        s_seg_word = key;
+        with_ui([&] { ui::pill_word(w); });
+    }
+}
+
+// ----------------------------------------------------------------- flow ---
+
+void set_status(const std::string& s, uint32_t hide_after_ms = 0) {
+    with_ui([&] { ui::set_status(s); });
+    s_status_hide_at = hide_after_ms ? now_ms() + hide_after_ms : 0;
+}
+
+std::vector<std::string> s_news;  // bots with a task answer waiting (botlink::news), refreshed by tick()
+
+bool has_news(const Bot& b) {
+    return !b.remote_id.empty() && std::find(s_news.begin(), s_news.end(), b.remote_id) != s_news.end();
+}
+
+// Optional access gate for assistant p (always allowed in standalone builds).
+bool allowed(provider::Provider& p) { return ext::gate_allows(p.id()); }
+
+// The assistant to use in p's place: p was never set up and isn't allowed, and another one is (the build's first
+// such). nullptr: p stays.
+provider::Provider* in_place_of(provider::Provider& p) {
+    if (allowed(p) || p.linked()) return nullptr;
+    for (provider::Provider* q : provider::all())
+        if (allowed(*q)) return q;
+    return nullptr;
+}
+
+// A puck with more than one assistant in its build and none signed in yet: the first tap chooses one.
+bool choose_first() {
+    const auto all = provider::all();
+    if (all.size() < 2) return false;
+    for (provider::Provider* p : all)
+        if (p->linked()) return false;
+    return true;
+}
+
+// Status under the avatar while idle: a sign-in hint on the placeholder page, an answer waiting, else nothing.
+std::string idle_hint() {
+    if (have_bot()) return std::string();  // an answer waiting shows as a dot on the page, no text
+    provider::Provider& p = provider::active();
+    if (!allowed(p)) return ext::gate_idle_hint();
+    if (p.linked()) return "No bots yet";
+    return choose_first() ? std::string("Tap to choose your assistant") : std::string("Tap to sign in to ") + p.name();
+}
+
+bool linked(provider::Provider& p);
+
+// The assistant chooser: every provider in the build, the active one marked, a dot on those not signed in, a lock on
+// gated ones (on_assistant picks one).
+void choose_assistant(const char* title) {
+    const auto all = provider::by_name();
+    std::vector<std::string> names;
+    std::vector<bool> linked, locked;
+    int current = 0;
+    for (size_t i = 0; i < all.size(); i++) {
+        names.push_back(all[i]->name());
+        linked.push_back(::linked(*all[i]));
+        locked.push_back(!allowed(*all[i]));
+        if (all[i] == &provider::active()) current = (int)i;
+    }
+    with_ui([&] { ui::show_assistants(title, names, linked, locked, current); });
+}
+
+// Signed in to provider p, for switching assistants.
+bool linked(provider::Provider& p) {
+    if (ext::force_all_linked()) return true;
+    return p.linked();
+}
+
+// The quick panel's assistant: with two in the build and the other one signed in, a tap switches to it (its
+// provider::by_name() index); with more, or the other one still to sign in to, the chooser opens (-1).
+int other_assistant() {
+    const auto all = provider::by_name();
+    if (all.size() != 2) return -1;
+    const int other = all[0] == &provider::active() ? 1 : 0;
+    return linked(*all[other]) ? other : -1;
+}
+
+// The settings' pages (ui::set_settings), and what their lists' choices stand for: the light sleep's minutes, the
+// voices' ids and the setting they go in. (The assistants' are provider::by_name()'s indexes.)
+std::vector<int> s_sleep_mins;
+std::vector<std::string> s_wifi_names;  // the Wi-Fi page's networks, as shown (ui::SettingsView::networks)
+std::vector<std::string> s_voice_ids;
+std::string s_voice_key;
+
+// The active provider's voice (provider::Field::voice) while the setup page would show it, with its choices there:
+// the field's own, then the roster's or the account's. Its "" choice (the account's own) is "As in <provider>" on
+// the puck, whose drum has no room for the setup page's longer words. False: no Voice page.
+bool voice_choices(std::vector<std::string>* names, int* chosen) {
+    provider::Provider& p = provider::active();
+    s_voice_key.clear();
+    s_voice_ids.clear();
+    for (const provider::Field& f : p.fields()) {
+        if (!f.voice || f.type != "select") continue;
+        if (!f.show_key.empty() && p.setting(f.show_key) != f.show_value) return false;
+        std::vector<std::pair<std::string, std::string>> opts = f.options;
+        if (f.options_from == "bots") {
+            for (const Bot& b : bots::all()) opts.push_back({b.id, b.name});
+        } else if (f.options_from.rfind("account:", 0) == 0) {
+            if (cJSON* extra = cJSON_Parse(p.link_extra_json().c_str())) {
+                const cJSON* list = cJSON_GetObjectItemCaseSensitive(extra, f.options_from.c_str() + 8);
+                const cJSON* it = nullptr;
+                cJSON_ArrayForEach(it, list) {
+                    const cJSON* id = cJSON_GetObjectItemCaseSensitive(it, "id");
+                    const cJSON* name = cJSON_GetObjectItemCaseSensitive(it, "name");
+                    if (cJSON_IsString(id) && cJSON_IsString(name)) opts.push_back({id->valuestring, name->valuestring});
+                }
+                cJSON_Delete(extra);
+            }
+        }
+        if (opts.size() < 2) return false;  // nothing to choose from (an account's list not read yet)
+        const std::string cur = p.setting(f.key);
+        names->clear();
+        *chosen = 0;
+        for (const auto& [id, name] : opts) {
+            if (id == cur) *chosen = (int)names->size();
+            names->push_back(id.empty() ? std::string("As in ") + p.name() : name);
+            s_voice_ids.push_back(id);
+        }
+        s_voice_key = f.key;
+        return true;
+    }
+    return false;
+}
+
+std::string sleep_name(int min) {
+    if (min == 0) return "Never";
+    if (min % 60) return std::to_string(min) + " min";
+    return min == 60 ? std::string("1 hour") : std::to_string(min / 60) + " hours";
+}
+
+// The pages there are and what they hold, as the setup page offers them: the same settings, the same choices.
+// Built when they open and when what they show changes (a setting, the bots and their voices, the network joined),
+// not with each second's levels.
+void update_settings_view() {
+    const Settings& st = settings::get();
+    const bool dev = ext::has_device_controls();
+    ui::SettingsView v;
+    using S = ui::Setting;
+    const auto all = provider::by_name();
+    v.speed = (int)std::lround(st.speed * 100);
+    v.words = st.show_words;
+    v.interrupt = st.talk_over;
+    if (dev) {
+        v.volume = st.volume;
+        v.brightness = st.brightness;
+        v.network = net::connected() ? net::ssid() : "";
+        v.networks = s_wifi_names = net::networks();
+        v.pages = {S::Volume, S::Brightness};
+    }
+    v.pages.push_back(S::Speed);
+    if (all.size() >= 2 && (!ext::gate_enabled() || ext::gate_signed_in())) {
+        v.pages.push_back(S::Assistant);
+        for (size_t i = 0; i < all.size(); i++) {
+            v.assistants.push_back(all[i]->name());
+            v.assistants_linked.push_back(linked(*all[i]));
+            v.assistants_locked.push_back(!allowed(*all[i]));
+            if (all[i] == &provider::active()) v.assistant = (int)i;
+        }
+    }
+    if (dev) {
+        v.pages.push_back(S::Wifi);
+        v.pages.push_back(S::Sleep);
+        s_sleep_mins = {5, 10, 15, 30, 60, 0};  // the setup page's, with a value it set otherwise in its place
+        if (std::find(s_sleep_mins.begin(), s_sleep_mins.end(), st.light_sleep_min) == s_sleep_mins.end())
+            s_sleep_mins.insert(st.light_sleep_min ? std::upper_bound(s_sleep_mins.begin(), s_sleep_mins.end() - 1, st.light_sleep_min)
+                                                   : s_sleep_mins.end(),
+                                st.light_sleep_min);
+        for (size_t i = 0; i < s_sleep_mins.size(); i++) {
+            v.sleep.push_back(sleep_name(s_sleep_mins[i]));
+            if (s_sleep_mins[i] == st.light_sleep_min) v.sleep_at = (int)i;
+        }
+    }
+    if (provider::active().scene() == ui::Scene::Bots) v.pages.push_back(S::Words);
+    if (dev) v.pages.push_back(S::Interrupt);
+    // The provider's voice, as its setup-page field offers it.
+    if (voice_choices(&v.voices, &v.voice)) v.pages.push_back(S::Voice);
+    if (dev) {
+        v.pages.push_back(S::SetupPage);
+        if (ext::gate_enabled()) {
+            v.pages.push_back(S::Extra);
+            v.extra_title = ext::gate_setting_title();
+            v.extra_button = ext::gate_setting_button();
+            v.extra_subtitle = ext::gate_account_name();
+        }
+        v.pages.push_back(S::Tutorial);  // its card, again
+        v.pages.push_back(S::Restart);
+    }
+    with_ui([&] { ui::set_settings(v); });  // a no-op unless something changed
+}
+
+// What the quick panel shows (ui::set_quick), told when it changed: the levels' check each second finds the network
+// joined and an assistant signed in or out; the rest the app changes itself. True if it changed.
+bool update_quick() {
+    static ui::Quick shown;
+    static bool told = false;
+    ui::Quick q;
+    q.network = net::connected() ? net::ssid() : "";
+    q.assistant = provider::active().name();  // as one word, to fit its button ("Grok Bot" -> "GrokBot")
+    q.assistant.erase(std::remove(q.assistant.begin(), q.assistant.end(), ' '), q.assistant.end());
+    q.switchable = provider::all().size() >= 2 && (!ext::gate_enabled() || ext::gate_signed_in());
+    q.muted = s_muted;
+    if (ext::has_device_controls()) {
+        q.volume = settings::get().volume;
+        q.brightness = settings::get().brightness;
+    } else {
+        q.setup = false;
+    }
+    if (told && q == shown) return false;
+    told = true;
+    shown = q;
+    with_ui([&] { ui::set_quick(q); });
+    return true;
+}
+
+void stop_turn() {
+    s_mic_open = false;
+    if (s_turn) botlink::cancel();
+    s_turn = 0;
+    s_turn_done = s_spoke = false;
+    s_bye = false;
+    s_segs.clear();
+    s_seg_word = 0;
+}
+
+void go_idle() {
+    audio::set_capture(false);
+    stop_turn();
+    // The conversation is over: hang up an open call.
+    if (open_convo()) botlink::hang_up();
+    s_phase = Phase::Idle;
+    s_send_shown = -1;
+    with_ui([&] {
+        ui::set_sending(-1);
+        ui::set_face(ui::Face::Idle);
+        ui::set_status("");
+        ui::pill_show(false);
+    });
+    s_layout_reset_at = now_ms() + 5000;
+}
+
+void reset_view() {
+    s_layout_reset_at = s_status_hide_at = 0;
+    const std::string hint = idle_hint();
+    with_ui([&] {
+        ui::set_layout(ui::Layout::Brief);
+        ui::set_face(ui::Face::Idle);
+        ui::set_status(hint);
+        ui::set_user_text("", false);
+        ui::pill_show(false);
+    });
+}
+
+// first: a new conversation (chime, fresh pill).
+void start_listen(bool first) {
+    s_phase = Phase::Listen;
+    s_heard = false;
+    s_listen_window = open_convo() || s_muted ? CONVO_QUIET_MS : first ? LISTEN_FIRST_MS : LISTEN_FOLLOWUP_MS;
+    s_listen_deadline = now_ms() + s_listen_window;
+    s_layout_reset_at = 0;
+    s_user_text.clear();
+    // Whatever is still in the speaker belongs to a turn that is over (a call dropped mid-reply plays out its last
+    // seconds): stop it, or the mic hears the puck itself and the bot answers its own words.
+    audio::flush();
+    if (first) audio::chime(true);
+    stop_turn();
+    s_turn = botlink::start(s_bot);
+    s_mic_open = !s_muted;
+    audio::set_capture(!s_muted);
+    s_send_shown = -1;
+    with_ui([&] {
+        ui::set_sending(-1);
+        ui::set_layout(ui::Layout::Convo);
+        ui::set_face(ui::Face::Listen);
+        ui::set_status("");
+        ui::set_user_text("", false);
+        ui::pill_show(false);  // the word pill only shows while the bot speaks
+    });
+}
+
+// Talk-over (audio::duplex(): the mic has the puck's own voice taken out): on a voice call the mic stays open while
+// the bot thinks and speaks, and talking over it interrupts it (botlink::Event::Interrupted), as in the Grok Bot app.
+// The classic path has none: its mic closes, and a tap interrupts.
+bool talk_over() { return audio::duplex() && botlink::voice_call() && !s_muted; }
+
+void to_think() {
+    if (!talk_over()) {
+        audio::set_capture(false);
+        s_mic_open = false;
+    }
+    s_phase = Phase::Think;
+    s_think_at = now_ms();
+    s_send_shown = -1;
+    with_ui([] {
+        ui::set_sending(-1);
+        ui::set_face(ui::Face::Think);  // the dots, if sending showed them, start pulsing
+    });
+}
+
+bool link_action(provider::Provider& p, const std::string& action, std::string* err, const std::string& value = {});
+std::string s_login_id;  // whose sign-in the puck shows (Notice::Login)
+void cancel_login(const std::string& id);
+std::string s_wanted;  // the assistant asked for while gated (Notice::Locked): its id
+void use_assistant(provider::Provider& p);
+bool wake_screen();
+
+// ---------------------------------------------- the setup page's QR ---
+
+std::atomic<bool> s_page_opened{false};  // a browser asked the puck for the page (set on the portal's task)
+
+// Any other notice, and none: the setup page's QR is gone. Under the LVGL lock, as ui's.
+void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
+                 const std::string& chip = "") {
+    ext::setup_qr_hide();
+    ui::show_notice(title, body, qr, reveal, chip);
+}
+void hide_notice() {
+    ext::setup_qr_hide();
+    ui::hide_notice();
+}
+
+void show_page_qr(const std::string& title, const std::string& body, const std::string& url, const std::string& reveal,
+                  bool prefer_remote = false) {
+    s_page_opened = false;
+    if (ext::setup_qr_show(title, body, url, reveal, prefer_remote)) return;
+    with_ui([&] { ui::show_notice(title, body, url, reveal, ""); });
+}
+
+// Turns run on the provider's voice calls. (For Grok Bot the xAI key is optional: it only adds the classic
+// fallback.)
+bool preflight() {
+    if (!net::connected()) {
+        set_status(net::setup_mode() ? "Finish Wi-Fi setup first" : "Connecting to Wi-Fi…", 3000);
+        return false;
+    }
+    if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
+    provider::Provider& p = provider::active();
+    if (!allowed(p)) {
+        ext::gate_show_locked(p);
+        return false;
+    }
+    if (!p.linked()) {
+        if (ext::has_device_controls() && choose_first()) {  // none signed in yet: pick the assistant, then its sign-in follows
+            choose_assistant("Choose your assistant");
+            return false;
+        }
+        if (p.link_with_email() || p.link_with_paste()) {
+            // Signed in on the setup page (an email, or something pasted there): the puck can only point to it.
+            std::string url = net::setup_url();
+            if (url.empty() && !net::ip().empty()) url = "http://" + net::ip() + "/";
+            wake_screen();
+            s_notice = Notice::Login;
+            s_login_id = p.id();
+            show_page_qr(std::string("Sign in to ") + p.name(),
+                         url.empty() ? "On the setup page" : "Scan to open the setup page", url, url);
+            apply_brightness();
+            return false;
+        }
+        std::string err;
+        link_action(p, "login", &err);  // shows the sign-in QR on the puck
+        return false;
+    }
+    if (!have_bot()) {
+        set_status(p.no_assistant_hint(), 4000);
+        return false;
+    }
+    return true;
+}
+
+// A tap while the bot thinks or speaks: stop it and listen (chime), for the next thing the person says.
+void interrupt() {
+    stop_turn();
+    audio::flush();
+    start_listen(true);
+}
+
+void end_turn() {
+    ESP_LOGI(TAG, "turn finished (reply played out)");
+    if (s_bye) {  // the bot said goodbye and hung up
+        go_idle();
+        return;
+    }
+    start_listen(false);  // keep listening for a follow-up
+}
+
+void pick_bot(int idx) {
+    if (jarvis()) {
+        // Jarvis mode always talks to the chief, hidden or not. Without one picked (or if it is gone), the
+        // provider's own (Grok Bot: the chief of the Grok Bot app) stands in, then the first bot.
+        const Bot* chief = bots::find(provider::active().chief());
+        if (chief) {
+            s_bot = *chief;
+            s_bot.voice = provider::active().voice(s_bot);
+            return;
+        }
+        idx = 0;
+    }
+    auto shown = bots::visible();
+    if (shown.empty()) {
+        s_bot = Bot{};
+        return;
+    }
+    idx = std::clamp(idx, 0, (int)shown.size() - 1);
+    s_bot = *shown[idx];
+    s_bot.voice = provider::active().voice(s_bot);
+}
+
+void select_bot(int idx) {
+    pick_bot(idx);
+    botlink::set_viewing(s_bot.remote_id);  // task answers for other bots wait for their page (a dot meanwhile)
+}
+
+void fail(const char* msg) {
+    ESP_LOGW(TAG, "%s", msg);
+    go_idle();
+    reset_view();
+    set_status(msg, 4000);
+}
+
+// --------------------------------------------------------------- notices ---
+
+void refresh_notice() {
+    Notice want = Notice::None;
+    if (net::setup_mode() && !net::connected()) want = Notice::Setup;
+    if (want == Notice::None && s_notice == Notice::Login) return;  // closed by the login task or a tap
+    if (want == Notice::None && s_notice == Notice::Busy) return;   // cleared explicitly by the extension
+    if (want == Notice::None && s_notice == Notice::Page) return;   // closed by a tap
+    if (want == Notice::None && s_notice == Notice::Locked) return; // closed by a tap, or by gate update
+    if (want == Notice::None && s_notice != Notice::Setup) {
+        if (s_notice != Notice::None) with_ui([] { hide_notice(); });
+        s_notice = Notice::None;
+        apply_brightness();
+        return;
+    }
+    if (want == Notice::None) {
+        if (net::setup_mode()) return;  // joined while the setup hotspot is still up: user dismisses with a tap
+        with_ui([] { hide_notice(); });  // the puck left setup mode by itself: Wi-Fi came back
+        s_notice = Notice::None;
+        apply_brightness();
+        return;
+    }
+    s_notice = want;
+    {
+        // Setup needs a phone camera: step 1 joins the hotspot (the password is only in the QR), step 2 opens the
+        // setup page. One short line under the QR, as big as the title.
+        const std::string ap = net::ap_ssid(), pw = net::ap_password();
+        std::string body = "1/2  Scan to connect", reveal;
+        std::string qr = "WIFI:T:" + std::string(pw.empty() ? "nopass" : "WPA") + ";S:" + ap + ";P:" + pw + ";;";
+        if (const std::string url = net::setup_url(); !url.empty()) {
+            qr = url;
+            body = "Scan to open setup";
+            reveal = url;
+        } else if (net::ap_clients() > 0) {
+            // A phone joined the hotspot. Phones don't reliably open the setup page by themselves,
+            // so a second QR opens it in the browser.
+            qr = "http://192.168.4.1/";
+            body = "2/2  Scan to open setup";
+            reveal = qr;
+        }
+        with_ui([&] { show_notice("the puk setup", body, qr, reveal); });
+        apply_brightness();
+    }
+}
+
+bool wake_screen();
+void on_busy_notice(bool on, const std::string& title, const std::string& body) {
+    if (on) {
+        s_notice = Notice::Busy;
+        wake_screen();
+        with_ui([&] { show_notice(title, body, ""); });
+        apply_brightness();
+    } else if (s_notice == Notice::Busy) {
+        with_ui([] { hide_notice(); });
+        s_notice = Notice::None;
+        apply_brightness();
+    }
+}
+
+// The levels every home screen shows (ui::set_levels). Wi-Fi: none in setup mode (the setup QR is up then);
+// connecting until the first connection; lost once a connection dropped, or when nothing joined within 20 s of
+// starting; joined, the signal in three levels (better than -67 dBm, down to -78, below), each change only past a
+// 3 dB margin so a signal at a threshold doesn't flicker.
+constexpr uint32_t WIFI_GIVE_UP_MS = 20000;
+bool s_was_connected = false;
+
+ui::Wifi wifi_level() {
+    if (!ext::has_device_controls()) return ui::Wifi::None;
+    const int ov = ext::wifi_signal_override();
+    if (ov >= 0) {
+        static const ui::Wifi map[] = {ui::Wifi::Lost, ui::Wifi::Weak,       ui::Wifi::Fair,
+                                       ui::Wifi::Good, ui::Wifi::Connecting, ui::Wifi::None};
+        return map[std::min(ov, 5)];
+    }
+    static int joined = 3;  // 1 weak, 2 fair, 3 good
+    if (net::connected()) {
+        s_was_connected = true;
+        constexpr int FLOOR[] = {0, 0, -78, -67}, MARGIN = 3;  // FLOOR[n]: the level n starts above this
+        const int r = net::rssi();
+        if (r == 0) joined = 3;  // not read yet
+        while (r && joined < 3 && r > FLOOR[joined + 1] + MARGIN) joined++;
+        while (r && joined > 1 && r <= FLOOR[joined] - MARGIN) joined--;
+        return joined == 3 ? ui::Wifi::Good : joined == 2 ? ui::Wifi::Fair : ui::Wifi::Weak;
+    }
+    if (net::setup_mode()) return ui::Wifi::None;
+    return s_was_connected || now_ms() > WIFI_GIVE_UP_MS ? ui::Wifi::Lost : ui::Wifi::Connecting;
+}
+
+void update_levels() {
+    ui::Levels lv;
+    lv.wifi = wifi_level();
+    lv.battery = board::battery_percent();
+    lv.charging = lv.battery >= 0 && board::charging();
+    with_ui([&] { ui::set_levels(lv); });  // a no-op unless something changed
+    if (update_quick()) update_settings_view();  // the network's name (the Wi-Fi page)
+}
+
+// ------------------------------------------------------------- handlers ---
+
+// Sleep only when nothing needs the puck: idle, no notice, not charging (on the cable the battery doesn't matter,
+// and the USB console stays up), no voice call, the setup page not in use.
+bool can_sleep() {
+    if (!ext::has_sleep() || !ext::can_sleep()) return false;
+    return s_phase == Phase::Idle && s_notice == Notice::None && !board::charging() && !net::radio_kept_awake() &&
+           !s_call_open.load() && !audio::playing();
+}
+
+void doze_enter() {
+    if (!ext::has_sleep() || s_dozing || now_ms() < s_doze_retry_at) return;
+    if (!audio::pause()) {
+        s_doze_retry_at = now_ms() + 10000;
+        return;
+    }
+    board::doze(true, !s_standby);  // in standby the touch doesn't wake the processor at all
+    s_dozing = true;
+    ESP_LOGI(TAG, "light sleep: %s wakes it", s_standby ? "only BOOT" : "a tap or BOOT");
+}
+
+void doze_exit() {
+    if (!s_dozing) return;
+    board::doze(false);
+    audio::resume();
+    s_dozing = false;
+    ESP_LOGI(TAG, "awake from light sleep");
+}
+
+[[noreturn]] void deep_sleep() {
+    ESP_LOGI(TAG, "deep sleep after %d min without a touch", settings::get().deep_sleep_min);
+    botlink::hang_up();
+    audio::pause();
+    board::deep_sleep(!s_standby);  // from standby only BOOT starts it again
+}
+
+// The touch screen off (standby) or back on, for LVGL itself: no tap, swipe, hold or volume drag reaches the UI.
+void set_standby(bool on) {
+    if (on == s_standby) return;
+    s_standby = on;
+    with_ui([on] {
+        for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
+            if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) lv_indev_enable(i, !on);
+    });
+}
+
+bool wake_screen() {
+    s_last_touch = now_ms();
+    set_standby(false);
+    if (s_dim == 0) return false;
+    if (ext::has_sleep()) doze_exit();
+    s_dim = 0;
+    board::set_brightness(screen_brightness());
+    with_ui([] { ui::woke(); });  // a glance at the levels
+    return true;
+}
+
+// Top (BOOT) button, short press: standby. Screen off, the conversation stops and the voice call hangs up, so nothing
+// listens. Only another press wakes it: touches are ignored until then (a pocket), and so is a bot speaking up.
+void go_to_sleep();
+
+// The top button's short press: wakes the screen; skips the tutorial, or leaves the settings, while they show (and
+// does nothing else); otherwise standby.
+void boot_press() {
+    if (wake_screen()) return;
+    bool past = false, left = false;
+    with_ui([&] {
+        left = ui::close_settings();  // first: the tutorial's hold opens them over its lessons
+        past = !left && ui::skip_tutorial();
+    });
+    if (past) ESP_LOGI(TAG, "BOOT: past the tutorial");
+    else if (left) ESP_LOGI(TAG, "BOOT: out of the settings");
+    else go_to_sleep();
+}
+
+void go_to_sleep() {
+    ESP_LOGI(TAG, "sleep (standby: only the top button wakes it)");
+    if (s_phase != Phase::Idle) {
+        go_idle();
+        audio::flush();
+    }
+    reset_view();
+    with_ui([] {
+        ui::hide_assistants();
+        ui::dimmed();
+    });
+    botlink::hang_up();
+    s_dim = 2;
+    board::set_brightness(0);
+    set_standby(true);
+    if (ext::has_sleep() && settings::get().light_sleep_min > 0 && can_sleep()) doze_enter();
+}
+
+bool first_wifi_setup();
+
+void on_tap() {
+    if (s_standby) return;                      // a tap already on its way
+    if (now_ms() < s_ignore_tap_until) return;  // the touch that woke it from light sleep
+    if (wake_screen()) return;
+    if (ext::has_device_controls() && first_wifi_setup()) return;
+    if (ui::notice_visible()) {
+        if (s_notice == Notice::Setup && !net::connected()) return;
+        s_wanted.clear();
+        if (s_notice == Notice::Login) {
+            cancel_login(s_login_id);
+            return;
+        }
+        with_ui([] { hide_notice(); });
+        s_notice = Notice::None;
+        apply_brightness();
+        return;
+    }
+    switch (s_phase) {
+        case Phase::Idle:
+            if (s_muted) {
+                set_status("Microphone off", 3000);
+                break;
+            }
+            if (preflight()) start_listen(true);
+            break;
+        // In a conversation a tap never ends it: a hand holding the puck touches the screen too easily. The call's
+        // Hang up button does (on_action), or nobody talking for the listen window.
+        case Phase::Listen:
+            // Send what you said now. (Where the server hears when you've finished, open conversations, it's sent.)
+            if (!open_convo() && s_heard && s_turn) {
+                botlink::commit();
+                to_think();
+            }
+            break;
+        case Phase::Think:
+        case Phase::Speak:
+            // Stop the bot and listen (chime): say the next thing. (With talk-over, talking over it does the same.)
+            ESP_LOGI(TAG, "tap: stopping the bot, listening");
+            interrupt();
+            break;
+    }
+}
+
+void open_settings();
+
+void on_long_press() {
+    if (wake_screen()) return;
+    if (ext::on_long_press()) return;
+    open_settings();  // as the quick panel's Settings
+}
+
+// The settings' pages (the quick panel's Settings, press and hold). The first time ever, a ghost finger shows their
+// two swipes.
+void open_settings() {
+    Settings& st = settings::get();
+    const bool first = !(st.seen & settings::SEEN_SETTINGS_HINT);
+    if (first) {
+        st.seen |= settings::SEEN_SETTINGS_HINT;
+        settings::save();
+    }
+    update_settings_view();
+    net::look_for_networks();  // the Wi-Fi page's list, as it is now (it tells when it knows: Ev::NetState)
+    with_ui([first] { ui::show_settings(first); });
+}
+
+// The way to the setup page (the quick panel's Setup, the settings' Setup page, BOOT held 5 s). On Wi-Fi, its QR full
+// screen; offline, setup mode, with the hotspot's QR.
+// The first join can replace the hotspot notice with the setup page's QR.
+void show_setup_page_qr(bool first_join = false) {
+    const std::string ip = net::ip();
+    if (ip.empty()) {
+        if (first_join) return;
+        ESP_LOGI(TAG, "setup page asked for, not on Wi-Fi: setup mode");
+        with_ui([] { ui::close_panel(); });
+        net::enter_setup();  // refresh_notice shows the hotspot's QR
+        return;
+    }
+    if (s_notice != Notice::None && s_notice != Notice::Page && !(first_join && s_notice == Notice::Setup)) return;
+    s_notice = Notice::Page;
+    with_ui([] { ui::close_panel(); });
+    show_page_qr("Setup page", "Scan to open setup", "http://" + ip + "/", "", true);
+    apply_brightness();
+}
+
+bool first_wifi_setup() {
+    if (!ext::has_device_controls()) return false;
+    Settings& st = settings::get();
+    if ((st.seen & settings::SEEN_FIRST_WIFI) || st.wifis.empty() || !net::connected() ||
+        s_phase != Phase::Idle || (s_notice != Notice::None && s_notice != Notice::Setup)) return false;
+    wake_screen();
+    show_setup_page_qr(true);
+    if (s_notice != Notice::Page) return false;
+    st.seen |= settings::SEEN_FIRST_WIFI;
+    settings::save();
+    return true;
+}
+
+void pick_assistant(int index);
+
+// A control of the quick panel.
+void on_action(ui::Action a) {
+    s_last_touch = now_ms();
+    switch (a) {
+        case ui::Action::Mute:
+            s_muted = !s_muted;
+            ESP_LOGI(TAG, "microphone %s", s_muted ? "off" : "on");
+            if (s_muted && s_phase == Phase::Listen && !open_convo() && s_heard && s_turn) {  // what you said goes
+                botlink::commit();
+                to_think();
+            } else if (s_muted && s_phase != Phase::Idle) {  // the call goes on, the bot too; nothing goes up
+                audio::set_capture(false);
+                s_mic_open = false;
+                if (s_phase == Phase::Listen) {
+                    s_listen_window = CONVO_QUIET_MS;
+                    s_listen_deadline = now_ms() + s_listen_window;
+                }
+            } else if (!s_muted && s_phase == Phase::Listen) {  // listening again, for a new window
+                s_mic_open = true;
+                audio::set_capture(true);
+                s_listen_window = open_convo() ? CONVO_QUIET_MS : LISTEN_FOLLOWUP_MS;
+                s_listen_deadline = now_ms() + s_listen_window;
+            }
+            // (Back on while the bot thinks or speaks: the mic opens when it listens next.)
+            update_quick();
+            break;
+        case ui::Action::HangUp:
+            ESP_LOGI(TAG, "hang up");
+            if (s_phase != Phase::Idle) {
+                go_idle();
+                audio::flush();
+            }
+            botlink::hang_up();
+            reset_view();
+            break;
+        case ui::Action::Sleep:
+            go_to_sleep();
+            break;
+        case ui::Action::Assistant:
+            if (ext::gate_enabled() && !ext::gate_signed_in()) {
+                with_ui([] { ui::close_panel(); });
+                ext::gate_show_locked(provider::active());
+            } else if (const int i = other_assistant(); i >= 0) pick_assistant(i);
+            else if (provider::all().size() >= 2) {
+                with_ui([] { ui::close_panel(); });
+                choose_assistant("Assistant");
+            }
+            break;
+        case ui::Action::Setup:
+            show_setup_page_qr();
+            break;
+        case ui::Action::Chip:
+            if (s_notice == Notice::Locked) ext::gate_on_action();
+            else ext::setup_qr_on_chip();
+            break;
+        case ui::Action::Extra:
+            with_ui([] { ui::close_settings(); });
+            ext::gate_on_action();
+            break;
+        case ui::Action::Settings:
+            open_settings();
+            break;
+        case ui::Action::Restart:
+            ESP_LOGI(TAG, "restart (the settings' Restart page)");
+            net::reboot_soon();  // as the setup page's Restart
+            break;
+    }
+}
+
+void on_settings_changed(bool wifi, bool key);
+
+// A value changed on the settings' pages: through the setup page's own path (settings::apply_json, then
+// on_settings_changed), as if the page had sent it.
+void on_setting(ui::Setting which, int v) {
+    s_last_touch = now_ms();
+    cJSON* o = cJSON_CreateObject();
+    switch (which) {
+        case ui::Setting::Volume: cJSON_AddNumberToObject(o, "volume", v); break;
+        case ui::Setting::Brightness: cJSON_AddNumberToObject(o, "brightness", v); break;
+        case ui::Setting::Speed: cJSON_AddNumberToObject(o, "speed", v / 100.0); break;
+        case ui::Setting::Words: cJSON_AddBoolToObject(o, "show_words", v != 0); break;
+        case ui::Setting::Interrupt: cJSON_AddBoolToObject(o, "talk_over", v != 0); break;
+        case ui::Setting::Sleep:
+            if (v >= 0 && v < (int)s_sleep_mins.size()) cJSON_AddNumberToObject(o, "light_sleep_min", s_sleep_mins[v]);
+            break;
+        case ui::Setting::Assistant:  // asked first on its page; switched as the chooser does
+            cJSON_Delete(o);
+            pick_assistant(v);
+            return;
+        case ui::Setting::Wifi:  // asked first on its page; the conversation ends, as its link is about to drop
+            cJSON_Delete(o);
+            if (v < 0 || v >= (int)s_wifi_names.size()) return;
+            ESP_LOGI(TAG, "Wi-Fi: joining %s (picked in the settings)", s_wifi_names[v].c_str());
+            if (s_phase != Phase::Idle) go_idle();
+            net::join_network(s_wifi_names[v]);
+            return;
+        case ui::Setting::Voice:
+            if (v >= 0 && v < (int)s_voice_ids.size() && !s_voice_key.empty())
+                cJSON_AddStringToObject(o, s_voice_key.c_str(), s_voice_ids[v].c_str());
+            break;
+        default: break;
+    }
+    char* json = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    bool added = false, wifi = false, key = false;
+    if (json && settings::apply_json(json, &added, &wifi, &key)) on_settings_changed(wifi, key);
+    cJSON_free(json);
+}
+
+void on_page(int idx) {
+    wake_screen();
+    if (jarvis()) return;  // no pages to swipe in Jarvis mode
+    stop_turn();
+    s_phase = Phase::Idle;
+    audio::set_capture(false);
+    audio::flush();
+    select_bot(idx);
+    reset_view();
+}
+
+void on_bots_changed();
+void start_sync(provider::Provider* p = nullptr);
+
+// Each provider's sign-in and bot sync, shown in the setup portal (written by the login/roster tasks and the app
+// task; s_links_mu).
+struct LinkState {
+    std::string login = "idle";  // idle | waiting | denied | failed
+    std::string url, code;
+    std::string sync = "idle";   // idle | syncing | ok | error
+    std::string sync_msg;
+    int synced = 0;
+};
+std::mutex s_links_mu;
+std::map<std::string, LinkState> s_links;  // by provider id (and optional external sign-in flows)
+std::atomic<uint32_t> s_login_gen{0};
+std::atomic<bool> s_syncing{false};
+
+void set_login(const std::string& id, const char* state, const std::string& url = "", const std::string& code = "") {
+    std::lock_guard<std::mutex> l(s_links_mu);
+    LinkState& s = s_links[id];
+    s.login = state;
+    s.url = url;
+    s.code = code;
+}
+void set_login(provider::Provider& p, const char* state, const std::string& url = "", const std::string& code = "") {
+    set_login(std::string(p.id()), state, url, code);
+}
+
+void set_sync(const std::string& id, const char* state, const std::string& msg = "") {
+    std::lock_guard<std::mutex> l(s_links_mu);
+    LinkState& s = s_links[id];
+    s.sync = state;
+    s.sync_msg = msg;
+}
+void set_sync(provider::Provider& p, const char* state, const std::string& msg = "") { set_sync(std::string(p.id()), state, msg); }
+
+void on_link(botlink::Event* ev) {
+    if (ev->type == botlink::Event::Incoming) {
+        // The bot speaks up on its own (a task it was given on the call finished): show it as a turn, only while idle
+        // on that bot's page. What the person had open over it goes, the settings or a lesson (ui::make_way), so a
+        // tap stops the bot. Otherwise drop it (the reply is still in the bot's chat) so the call is not left holding a
+        // turn nobody shows; and under a notice (setup, a sign-in, an update), which isn't to be covered.
+        bool room = false;
+        if (!s_standby && s_phase == Phase::Idle && have_bot() && !s_turn && ev->text == s_bot.remote_id)
+            with_ui([&] { room = ui::make_way(); });
+        if (!room) {
+            ESP_LOGI(TAG, "the bot spoke up while %s: left in its chat",
+                     s_standby ? "in standby" : s_phase == Phase::Idle && !s_turn ? "elsewhere" : "busy");
+            if (botlink::current() == ev->turn) {
+                botlink::cancel();
+                audio::flush();  // the first words may already be queued
+            }
+            return;
+        }
+        ESP_LOGI(TAG, "the bot speaks up on its own");
+        wake_screen();
+        s_turn = ev->turn;
+        s_turn_done = s_spoke = false;
+        s_segs.clear();
+        s_seg_word = 0;
+        s_phase = Phase::Think;
+        s_think_at = now_ms();
+        s_layout_reset_at = 0;
+        if (talk_over()) {  // the mic opens too: the person can cut in
+            s_mic_open = true;
+            audio::set_capture(true);
+        }
+        with_ui([] {
+            ui::set_layout(ui::Layout::Convo);
+            ui::set_face(ui::Face::Think);
+            ui::set_status("");
+            ui::set_user_text("", false);
+        });
+        return;
+    }
+    if (!s_turn || ev->turn != s_turn) return;  // from an abandoned turn
+    s_think_at = now_ms();
+    switch (ev->type) {
+        case botlink::Event::Heard:
+            if (s_phase == Phase::Listen) {
+                s_heard = true;
+                s_last_touch = now_ms();
+            }
+            break;
+        case botlink::Event::SpeechEnd:
+            if (s_phase == Phase::Listen) to_think();
+            break;
+        case botlink::Event::UserText:
+            s_user_text = ev->text;  // kept for the turn, never shown: the screen is the bot's
+            break;
+        case botlink::Event::Activity:
+            if (s_phase == Phase::Think && !jarvis()) set_status(ev->text);
+            break;
+        case botlink::Event::SayStart: {
+            Seg seg{ev->start};
+            build_words(ev->text, &seg.words, &seg.units);
+            s_segs.push_back(std::move(seg));
+            s_spoke = true;
+            if (s_phase == Phase::Think || s_phase == Phase::Listen) {
+                if (!talk_over()) {
+                    audio::set_capture(false);
+                    s_mic_open = false;
+                }
+                s_phase = Phase::Speak;
+                s_status_hide_at = 0;
+                s_send_shown = -1;
+                const bool words = settings::get().show_words && provider::active().caps().word_pill;
+                with_ui([&] {
+                    ui::set_sending(-1);
+                    ui::set_face(ui::Face::Speak);
+                    ui::set_status("");
+                    ui::pill_show(words);
+                });
+            }
+            break;
+        }
+        case botlink::Event::SayDone:
+            for (auto& s : s_segs)
+                if (s.start == ev->start) s.samples = std::max<uint32_t>(ev->samples, 1);
+            break;
+        case botlink::Event::Done:
+            s_turn_done = true;
+            break;
+        case botlink::Event::Bye:
+            s_bye = true;
+            break;
+        case botlink::Event::Error:
+            if (ev->auth) {
+                provider::Provider& p = provider::active();
+                set_sync(p, "error", std::string(p.name()) + " sign-in expired");
+            }
+            if (s_phase == Phase::Idle) break;
+            audio::flush();
+            fail(ev->text.c_str());
+            break;
+        case botlink::Event::Incoming:
+            break;  // handled above
+        case botlink::Event::Interrupted: {
+            // The person talked over the bot (talk-over). Stop it and listen on: no chime, the mic never closed and
+            // what they are saying is already going up.
+            if (s_phase != Phase::Think && s_phase != Phase::Speak) break;
+            ESP_LOGI(TAG, "interrupted by voice");
+            ext::on_interrupted();
+            audio::flush();
+            s_segs.clear();
+            s_seg_word = 0;
+            s_turn_done = s_spoke = false;
+            s_bye = false;
+            s_phase = Phase::Listen;
+            s_heard = true;
+            s_last_touch = now_ms();
+            s_listen_window = open_convo() ? CONVO_QUIET_MS : LISTEN_FOLLOWUP_MS;
+            s_listen_deadline = now_ms() + s_listen_window;
+            s_layout_reset_at = 0;
+            s_user_text.clear();
+            s_mic_open = true;
+            audio::set_capture(true);
+            s_send_shown = -1;
+            with_ui([&] {
+                ui::set_sending(-1);
+                ui::set_layout(ui::Layout::Convo);
+                ui::set_face(ui::Face::Listen);
+                ui::set_status("");
+                ui::pill_show(false);
+            });
+            break;
+        }
+    }
+}
+
+// A fresh roster from provider p (app task). One that isn't in use (synced from its page in the setup portal, or
+// switched away from during the sync) goes to its own saved roster, for when it's in use again.
+void apply_roster(provider::Provider* p, std::vector<Bot>* remote_bots) {
+    if (p != &provider::active()) {
+        bool custom = false;
+        std::vector<Bot> merged = p->merge_roster(bots::load_for(p->roster_key(), &custom), *remote_bots);
+        delete remote_bots;
+        if (!custom) bots::sort_by_name(merged);
+        bots::replace_for(p->roster_key(), std::move(merged));
+        return;
+    }
+    std::vector<Bot> merged = p->merge_roster(bots::all(), *remote_bots);
+    delete remote_bots;
+    if (!bots::custom_order()) bots::sort_by_name(merged);
+    if (bots::to_json(merged) == bots::to_json()) return;
+    ESP_LOGI(TAG, "roster synced from %s: %u bots", p->name(), (unsigned)merged.size());
+    bots::replace(std::move(merged));
+    on_bots_changed();
+}
+
+void roster_task(void* arg) {
+    auto* p = static_cast<provider::Provider*>(arg);
+    auto* list = new std::vector<Bot>;
+    std::string err;
+    if (p->fetch_roster(list, &err)) {
+        {
+            std::lock_guard<std::mutex> l(s_links_mu);
+            LinkState& s = s_links[p->id()];
+            s.sync = "ok";
+            s.sync_msg.clear();
+            s.synced = (int)list->size();
+        }
+        std::vector<photos::Want> pics;
+        for (const auto& b : *list) pics.push_back({b.remote_id, b.avatar_url, b.avatar_version});
+        Ev* e = new Ev{Ev::Roster};
+        e->roster = list;
+        e->prov = p;
+        post(e);
+        // Then the bots' custom pictures (new or changed ones only): the bots show their shapes until they're in.
+        // Still under s_syncing, so two syncs never download at once. Another assistant's bots (not in use): their
+        // pictures are only saved, for when it is, and the setup page.
+        photos::sync(p->id(), pics, p == &provider::active());
+    } else {
+        ESP_LOGW(TAG, "roster sync failed: %s", err.c_str());
+        set_sync(*p, "error", err);
+        delete list;
+    }
+    s_syncing = false;
+    vTaskDeleteWithCaps(nullptr);  // its stack is in PSRAM
+}
+
+// Syncs a provider's bots (the active one's by default).
+void start_sync(provider::Provider* which) {
+    if (s_syncing.exchange(true)) return;
+    provider::Provider& p = which ? *which : provider::active();
+    set_sync(p, "syncing");
+    if (xTaskCreatePinnedToCoreWithCaps(roster_task, "roster", 10 * 1024, &p, 3, nullptr, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        s_syncing = false;
+        set_sync(p, "error", "out of memory");
+    }
+}
+
+void pick_assistant(int index);
+
+void handle(Ev* e) {
+    switch (e->kind) {
+        case Ev::Link:
+            on_link(e->bl);
+            delete e->bl;
+            break;
+        case Ev::Assistant:
+            pick_assistant(e->i);
+            break;
+        case Ev::Roster:
+            if (s_phase == Phase::Idle) {
+                apply_roster(e->prov, e->roster);
+            } else {
+                delete s_pending_roster;
+                s_pending_roster = e->roster;
+                s_pending_prov = e->prov;
+            }
+            break;
+        case Ev::Tap:
+            on_tap();
+            break;
+        case Ev::LongPress:
+            on_long_press();
+            break;
+        case Ev::Page:
+            on_page(e->i);
+            break;
+        case Ev::Volume:
+            settings::get().volume = e->i;
+            audio::set_volume(e->i);
+            break;
+        case Ev::Brightness:
+            settings::get().brightness = e->i;
+            apply_brightness();
+            break;
+        case Ev::Save:
+            settings::save();
+            update_quick();
+            break;
+        case Ev::Action:
+            on_action((ui::Action)e->i);
+            break;
+        case Ev::Setting:
+            on_setting(e->setting, e->i);
+            break;
+        case Ev::Call:
+            (*e->fn)();
+            xSemaphoreGive(e->done);
+            break;
+        case Ev::NetState:
+            update_levels();
+            update_settings_view();  // the networks in range (the Wi-Fi page), after a scan
+            refresh_notice();
+            if (ext::has_device_controls()) first_wifi_setup();
+            break;
+        case Ev::Ext:
+            ext::on_app_event(e->i);
+            break;
+        case Ev::Tutorial:
+            settings::get().seen |= settings::SEEN_TUTORIAL;
+            settings::save();
+            break;
+    }
+    delete e;
+}
+
+// Retry the first setup QR if another notice was in the way. Start the first bot's tutorial on a free screen.
+void first_minutes() {
+    if (!ext::has_device_controls()) return;
+    Settings& st = settings::get();
+    if (first_wifi_setup()) return;
+    if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim) return;
+    if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active())) {
+        // Who says hello: the bot on the first page, or the assistant behind the HUD or custom scene.
+        const std::string name = jarvis() ? std::string("Jarvis") : open_convo() ? provider::active().name() : s_bot.name;
+        with_ui([&] { ui::start_tutorial(name); });  // seen when it ends (Ev::Tutorial)
+    }
+}
+
+void tick() {
+    const uint32_t now = now_ms();
+    update_rsvp();
+    ext::setup_qr_tick(now, s_page_opened.load());
+    ext::on_tick(now);
+
+    // Answers that landed for a bot while no call with it was up: a dot on its page, a hint when idle on it.
+    static uint32_t news_checked = 0;
+    if (now - news_checked >= 1000) {
+        news_checked = now;
+        std::vector<std::string> n = jarvis() ? std::vector<std::string>() : botlink::news();
+        if (n != s_news) {
+            s_news = std::move(n);
+            const bool idle = s_phase == Phase::Idle && !s_status_hide_at;
+            const std::string hint = idle_hint();
+            with_ui([&] {
+                ui::set_news(s_news);
+                if (idle) ui::set_status(hint);
+            });
+        }
+    }
+
+    // The levels on screen: the battery, the cable, the signal, and connecting turning into lost after
+    // WIFI_GIVE_UP_MS without any network event.
+    static uint32_t levels_checked = 0;
+    if (now - levels_checked >= 1000) {
+        levels_checked = now;
+        update_levels();
+        // A finger the app isn't told of (on the quick panel, paging through the settings) keeps the screen on too.
+        uint32_t idle = 0;
+        with_ui([&] { idle = lv_display_get_inactive_time(nullptr); });
+        if (s_dim == 0 && idle < now - s_last_touch) s_last_touch = now - idle;
+        first_minutes();
+    }
+
+    // Jarvis HUD: ONLINE while the voice call is open, STANDBY once it has hung up (told to the UI on change only).
+    static bool call_shown = false;
+    const bool call = botlink::call_open();
+    s_call_open = call;
+    if (call != call_shown) {
+        call_shown = call;
+        with_ui([call] { ui::set_call_open(call); });
+    }
+
+    // The call's buttons while a conversation is on (told to the UI on change only).
+    static bool buttons_shown = false, muted_shown = false;
+    if ((s_phase != Phase::Idle) != buttons_shown || s_muted != muted_shown) {
+        buttons_shown = s_phase != Phase::Idle;
+        muted_shown = s_muted;
+        with_ui([] { ui::set_call_buttons(buttons_shown, muted_shown); });
+    }
+
+    // Turn completion: the bot is done and the speaker has drained.
+    if ((s_phase == Phase::Speak || s_phase == Phase::Think) && s_turn && s_turn_done && !audio::playing()) {
+        if (s_spoke) {
+            end_turn();
+        } else {
+            std::string done = s_bot.name + " has nothing to say";
+            fail(done.c_str());
+        }
+    }
+    if (s_phase == Phase::Idle && s_pending_roster) {
+        std::vector<Bot>* r = s_pending_roster;
+        s_pending_roster = nullptr;
+        apply_roster(s_pending_prov, r);
+    }
+    // (Not while another sync runs: switching assistants during one would lose the new assistant's.)
+    if (!s_sync_started && !s_syncing.load() && net::connected() && provider::active().linked()) {
+        s_sync_started = true;
+        start_sync();
+    }
+    ext::gate_tick(s_phase == Phase::Idle, s_call_open.load(), net::connected());
+    // The window counts from when the voice call is up and set up: on a slow link setup took longer than the
+    // window, the puck stopped listening before the call could hear anything, and nothing was ever sent.
+    if (s_phase == Phase::Listen && !s_heard && botlink::voice_call() && !botlink::call_ready())
+        s_listen_deadline = now + s_listen_window;
+    // Sending: the puck heard you stop and what you said is still going up (a weak link). The face shows three dots
+    // filling as it does, so you know it's on its way; the server's end of speech then turns them into Think. And
+    // the puck doesn't stop listening while your words are still on their way.
+    if (s_phase == Phase::Listen) {
+        const float p = botlink::send_progress();
+        if ((p < 0) != (s_send_shown < 0) || std::fabs(p - s_send_shown) >= 0.04f) {
+            if (p >= 0 && s_send_shown < 0) ESP_LOGI(TAG, "sending: you stopped talking, %d%% of it is up", (int)(p * 100));
+            if (p >= 1 && s_send_shown >= 0 && s_send_shown < 1) ESP_LOGI(TAG, "sending: all of it is up");
+            s_send_shown = p;
+            with_ui([p] { ui::set_sending(p); });
+        }
+        if (!s_heard && s_send_shown >= 0 && s_send_shown < 1) s_listen_deadline = now + s_listen_window;
+    }
+    if (s_phase == Phase::Listen && !s_heard && now > s_listen_deadline) {
+        go_idle();
+    }
+    if (s_phase == Phase::Think && s_turn && !s_turn_done && now - s_think_at > THINK_QUIET_MS) {
+        stop_turn();
+        fail("No reply, try again");
+    }
+    if (s_phase == Phase::Idle && s_layout_reset_at && now > s_layout_reset_at) reset_view();
+    if (s_status_hide_at && now > s_status_hide_at) {
+        s_status_hide_at = 0;
+        const std::string hint = s_phase == Phase::Idle ? idle_hint() : "";
+        with_ui([&] { ui::set_status(hint); });
+    }
+
+    // Screen dimming, then sleep: dim after 2 min; screen off and light sleep after light_sleep_min (screen off at
+    // 10 min if that's never); deep sleep after deep_sleep_min (0 = never), all counted from the last touch.
+    const uint32_t sleep_now = now_ms();  // first_minutes() may have woken the screen during this tick
+    if (s_phase != Phase::Idle) s_last_touch = sleep_now;
+    const uint32_t inactive = sleep_now - s_last_touch;
+    const Settings& st = settings::get();
+    const uint32_t off_ms = (ext::has_sleep() && st.light_sleep_min > 0) ? (uint32_t)st.light_sleep_min * 60000u : OFF_MS;
+    if (s_dim == 0 && inactive > std::min(DIM_MS, off_ms)) {
+        s_dim = 1;
+        board::set_brightness(std::min(15, st.brightness));
+        with_ui([] { ui::dimmed(); });
+    }
+    if (s_dim == 1 && inactive > off_ms) {
+        s_dim = 2;
+        board::set_brightness(0);
+    }
+    if (ext::has_sleep()) {
+        if (s_dozing) {
+            // Something to show or say (the bot speaks up on its own, a task answer), or a touch: wake up.
+            const bool touched = board::touch_woke();
+            if (touched || s_phase != Phase::Idle || audio::playing()) {
+                if (touched) s_ignore_tap_until = sleep_now + 800;
+                ESP_LOGI(TAG, "light sleep: woken by %s", touched ? "a tap" : "the bot");
+                wake_screen();
+            }
+        } else if (s_dim == 2 && st.light_sleep_min > 0 && can_sleep()) {
+            doze_enter();
+        }
+        if (st.deep_sleep_min > 0 && now_ms() - s_last_touch > (uint32_t)st.deep_sleep_min * 60000u && can_sleep() &&
+            !botlink::work_pending())
+            deep_sleep();
+    }
+
+    // BOOT button, held 5 s: the way to the setup page. On Wi-Fi, its QR (as the quick panel's Setup); offline, setup
+    // mode with the hotspot QR. A short press sleeps or wakes the puck.
+    if (board::boot_button_down()) {
+        if (!s_boot_down_at) s_boot_down_at = now;
+        if (!s_boot_long && now - s_boot_down_at > 5000) {
+            s_boot_long = true;
+            wake_screen();
+            ESP_LOGI(TAG, "BOOT held 5 s: setup page");
+            show_setup_page_qr();
+        }
+    } else if (s_boot_down_at) {
+        if (!s_boot_long && now - s_boot_down_at > 30) boot_press();  // short press
+        s_boot_down_at = 0;
+        s_boot_long = false;
+    }
+}
+
+void app_task(void*) {
+    while (true) {
+        Ev* e = nullptr;
+        // Light sleep: a slower tick, so the processor sleeps between (the BOOT button is still caught: a press
+        // lasts longer than that).
+        if (xQueueReceive(s_q, &e, pdMS_TO_TICKS(s_dozing ? 100 : 20)) == pdTRUE) {
+            handle(e);
+            // Drain bursts (transcript deltas) before the next tick.
+            while (xQueueReceive(s_q, &e, 0) == pdTRUE) handle(e);
+        }
+        tick();
+    }
+}
+
+// --------------------------------------------------- callbacks from others ---
+
+void bl_handler(botlink::Event* ev) {
+    Ev* e = new Ev{Ev::Link};
+    e->bl = ev;
+    post(e);
+}
+
+void run_on_app(const std::function<void()>& fn) {
+    if (xTaskGetCurrentTaskHandle() == s_task) {
+        fn();
+        return;
+    }
+    Ev* e = new Ev{Ev::Call};
+    e->fn = &fn;
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    e->done = done;
+    xQueueSend(s_q, &e, portMAX_DELAY);
+    xSemaphoreTake(done, portMAX_DELAY);
+    vSemaphoreDelete(done);
+}
+
+void on_bots_changed() {
+    stop_turn();
+    audio::set_capture(false);
+    s_phase = Phase::Idle;
+    with_ui([] {
+        ui::set_page_style(provider::active().page_style());
+        ui::set_scene(provider::active().scene(), provider::active().custom_scene());
+        ui::build();
+    });
+    select_bot(ui::page());
+    reset_view();
+    update_settings_view();  // Show words, the voices
+}
+
+std::string s_shown_view, s_shown_provider;  // what the UI was built for (provider::view_key())
+
+// Another provider was picked (setup page, the chooser, the quick panel): hang up the old one's call, swap to the new
+// one's roster (each keeps its own) and screen, and sync its bots if it is signed in.
+void switch_provider() {
+    provider::Provider& p = provider::active();
+    ESP_LOGI(TAG, "assistant: %s", p.name());
+    stop_turn();
+    botlink::hang_up();
+    audio::flush();
+    delete s_pending_roster;
+    s_pending_roster = nullptr;
+    s_pending_prov = nullptr;
+    bots::use(p.roster_key());
+    s_sync_started = false;  // the next tick syncs the new provider once it's signed in and online
+    on_bots_changed();
+}
+
+// Assistant p is the one in use from now on (the setting `provider`), with its own roster and screen.
+void use_assistant(provider::Provider& p) {
+    Settings& st = settings::get();
+    if (st.provider == p.id()) return;
+    st.provider = p.id();
+    settings::save();
+    s_shown_provider = st.provider;
+    s_shown_view = p.view_key();
+    switch_provider();
+}
+
+// An assistant picked (the chooser, the quick panel, the settings' Assistant page): switch to it (the setting
+// `provider`) and, if it isn't signed in, leave the settings for its sign-in, started right away.
+void pick_assistant(int index) {
+    const auto all = provider::by_name();
+    if (index < 0 || index >= (int)all.size()) return;
+    provider::Provider* p = all[index];
+    with_ui([] { ui::hide_assistants(); });
+    if (!allowed(*p)) {
+        with_ui([] { ui::close_settings(); });
+        ext::gate_show_locked(*p);
+        return;
+    }
+    use_assistant(*p);
+    if (linked(*p)) return;
+    with_ui([] { ui::close_settings(); });  // home: "Tap to sign in" there when offline
+    if (net::connected()) {
+        std::string err;
+        link_action(*p, "login", &err);
+    }
+}
+
+void on_settings_changed(bool, bool) {
+    const Settings& st = settings::get();
+    if (st.provider != s_shown_provider) {
+        s_shown_provider = st.provider;
+        s_shown_view = provider::active().view_key();
+        switch_provider();
+    } else if (provider::active().view_key() != s_shown_view) {
+        s_shown_view = provider::active().view_key();
+        on_bots_changed();  // switch between the bot pages and the Jarvis HUD, or to the new chief
+    } else if (jarvis() && have_bot()) {
+        s_bot.voice = provider::active().voice(s_bot);  // next turn speaks with the new voice
+    }
+    apply_brightness();
+    audio::set_volume(st.volume);
+    audio::set_mic_gain(st.mic_gain);
+    audio::set_talk_over(st.talk_over);
+    net::apply_timezone(st.tz);
+    refresh_notice();
+    update_quick();
+    update_settings_view();
+}
+
+void on_net_state() { post(new Ev{Ev::NetState}); }
+
+void hide_login_notice() {
+    if (s_notice != Notice::Login) return;
+    s_notice = Notice::None;
+    with_ui([] { hide_notice(); });
+    apply_brightness();
+}
+
+// What a sign-in runs: a provider's or an external flow's.
+struct SignIn {
+    std::string id, name;  // its key in s_links; "Sign in to <name>"
+    bool confirm;          // its link holds the code already: the person only confirms it is the one the puck shows
+    std::function<bool(provider::Link*)> begin;
+    std::function<provider::LinkResult(provider::Link&, const std::function<bool()>&)> wait;
+    std::function<void(provider::Link&)> done;  // signed in (app task): keeps it, and what follows from it
+};
+
+SignIn sign_in_of(provider::Provider& p) {
+    return {p.id(), p.name(), false,
+            [&p](provider::Link* l) { return p.link_begin(l); },
+            [&p](provider::Link& l, const std::function<bool()>& go) { return p.link_wait(l, go); },
+            [&p](provider::Link& l) {
+                p.link_store(l);
+                if (&p == &provider::active()) s_sync_started = true;
+                start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
+            }};
+}
+
+struct LoginJob {
+    SignIn who;
+    provider::Link link;
+    uint32_t gen;
+};
+
+void login_task(void* arg) {
+    auto* job = static_cast<LoginJob*>(arg);
+    const SignIn& who = job->who;
+    const uint32_t gen = job->gen;
+    const provider::LinkResult r = who.wait(job->link, [gen] { return s_login_gen == gen; });
+    if (s_login_gen == gen) {
+        run_on_app([&] {
+            if (s_login_gen != gen) return;  // cancelled while we waited for the app task
+            hide_login_notice();
+            if (r == provider::LinkResult::Ok) {
+                set_login(who.id, "idle");
+                who.done(job->link);
+                set_status(who.name + " linked", 4000);
+            } else {
+                set_login(who.id, r == provider::LinkResult::Denied ? "denied" : "failed");
+                set_status(who.name + " sign-in failed", 4000);
+            }
+        });
+    }
+    delete job;
+    vTaskDeleteWithCaps(nullptr);  // its stack is in PSRAM
+}
+
+// The sign-in's notice on the puck: who it is for, and its QR once there is one.
+void show_login_notice(const std::string& id, const std::string& name, const std::string& body, const std::string& url) {
+    wake_screen();
+    s_notice = Notice::Login;
+    s_login_id = id;
+    with_ui([&] { show_notice("Sign in to " + name, body, url); });
+    apply_brightness();
+}
+
+// Starts a sign-in (the HTTP task, or the app task for a tap): its notice at once, its code from the service, then
+// login_task follows it.
+bool start_login(SignIn who, std::string* err) {
+    const uint32_t gen = ++s_login_gen;
+    const std::string id = who.id, name = who.name;
+    const bool confirm = who.confirm;
+    auto* job = new LoginJob{std::move(who), {}, gen};
+    // Getting a code takes a few seconds when the radio was dozing (power saving) and the signal is weak: say so
+    // at once, or the tap looks ignored and gets repeated (a second code).
+    net::keep_radio_awake(30);
+    run_on_app([&] { show_login_notice(id, name, "Getting a code\xE2\x80\xA6", ""); });
+    if (!job->who.begin(&job->link)) {
+        delete job;
+        run_on_app([] { hide_login_notice(); });
+        set_login(id, "failed");
+        *err = "couldn't start the sign-in";
+        return false;
+    }
+    const std::string url = job->link.url, code = job->link.code;
+    set_login(id, "waiting", url, code);
+    if (xTaskCreatePinnedToCoreWithCaps(login_task, "login", 10 * 1024, job, 3, nullptr, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        delete job;
+        run_on_app([] { hide_login_notice(); });
+        set_login(id, "failed");
+        *err = "out of memory";
+        return false;
+    }
+    const std::string body = code.empty() ? std::string("Scan to sign in") : (confirm ? "Scan, then confirm\n" : "Scan, then enter ") + code;
+    run_on_app([&] { show_login_notice(id, name, body, url); });
+    return true;
+}
+
+// The sign-in under way is given up: a tap on its notice, the setup page's Cancel.
+void cancel_login(const std::string& id) {
+    ++s_login_gen;
+    set_login(id, "idle");
+    run_on_app([] { hide_login_notice(); });
+}
+
+// Portal actions for provider p (HTTP task, or the app task for a tap): login | cancel | sync | unlink | email | paste.
+bool link_action(provider::Provider& p, const std::string& action, std::string* err, const std::string& value) {
+    if (action == "email") {  // a provider that signs in by email (link_with_email): send it, then paste
+        ++s_login_gen;
+        std::string why;
+        if (!p.link_with_email() || !p.link_email(value, &why)) {  // blocking
+            set_login(p, "failed");
+            *err = why.empty() ? "couldn't send the email" : why;
+            return false;
+        }
+        set_login(p, "email_sent", "", value);  // the page asks for what the email gives (code: the address)
+        return true;
+    }
+    if (action == "paste") {  // something pasted on the setup page (link_with_paste, or after link_email)
+        ++s_login_gen;
+        std::string why;
+        if (!(p.link_with_paste() || p.link_with_email()) || !p.link_paste(value, &why)) {  // blocking: checks it
+            if (!p.link_with_email()) set_login(p, "failed");  // by email: the code step stays, to try again
+            *err = why.empty() ? "sign-in failed" : why;
+            return false;
+        }
+        run_on_app([&] {
+            hide_login_notice();
+            set_login(p, "idle");
+            if (&p == &provider::active()) s_sync_started = true;
+            start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
+            set_status(std::string(p.name()) + " linked", 4000);
+        });
+        return true;
+    }
+    if (action == "login") return start_login(sign_in_of(p), err);
+    if (action == "cancel") {
+        cancel_login(p.id());
+        return true;
+    }
+    if (action == "sync") {
+        bool linked = false;
+        run_on_app([&] { linked = p.linked(); });
+        if (!linked) {
+            *err = std::string("Sign in to ") + p.name() + " first";
+            return false;
+        }
+        start_sync(&p);  // in use or not: each keeps its own roster
+        return true;
+    }
+    if (action == "unlink") {
+        ++s_login_gen;
+        run_on_app([&] {
+            hide_login_notice();
+            const bool on = &p == &provider::active();
+            if (on) stop_turn();
+            p.unlink();
+            if (on) {  // its bots leave the puck
+                bots::replace({});
+                delete s_pending_roster;
+                s_pending_roster = nullptr;
+                s_pending_prov = nullptr;
+                on_bots_changed();
+            }
+        });
+        set_login(p, "idle");
+        set_sync(p, "idle");
+        return true;
+    }
+    *err = "unknown action";
+    return false;
+}
+
+void on_gate_changed() {
+    provider::Provider* to = s_wanted.empty() ? nullptr : provider::find(s_wanted);
+    if (to && !allowed(*to)) to = nullptr;
+    if (!to) to = in_place_of(provider::active());
+    if (to) {
+        s_wanted.clear();
+        use_assistant(*to);
+        if (s_notice == Notice::Locked) {
+            s_notice = Notice::None;
+            with_ui([] { hide_notice(); });
+            apply_brightness();
+        }
+    }
+    update_quick();
+    update_settings_view();
+    if (s_phase == Phase::Idle) reset_view();
+}
+
+// Provider p's sign-in and sync for the setup page. Called on the app task.
+std::string link_state_json(provider::Provider& p) {
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "linked", p.linked());
+    int remote = 0;
+    if (&p == &provider::active())
+        for (const auto& b : bots::all()) remote += !b.remote_id.empty();
+    cJSON_AddNumberToObject(o, "bots", remote);
+    {
+        std::lock_guard<std::mutex> l(s_links_mu);
+        const LinkState& s = s_links[p.id()];
+        cJSON_AddStringToObject(o, "login", s.login.c_str());
+        if (!s.url.empty()) cJSON_AddStringToObject(o, "url", s.url.c_str());
+        if (!s.code.empty()) cJSON_AddStringToObject(o, "code", s.code.c_str());
+        cJSON_AddStringToObject(o, "sync", s.sync.c_str());
+        if (!s.sync_msg.empty()) cJSON_AddStringToObject(o, "sync_msg", s.sync_msg.c_str());
+        cJSON_AddNumberToObject(o, "available", s.synced);
+    }
+    if (cJSON* extra = cJSON_Parse(p.link_extra_json().c_str())) {
+        cJSON* item = extra->child;
+        while (item) {
+            cJSON* next = item->next;
+            cJSON_AddItemToObject(o, item->string, cJSON_DetachItemViaPointer(extra, item));
+            item = next;
+        }
+        cJSON_Delete(extra);
+    }
+    char* txt = cJSON_PrintUnformatted(o);
+    std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(o);
+    return out;
+}
+
+// /api/<provider>: that provider's account card on the setup page.
+std::string portal_link_state(const char* id) {
+    if (std::string out; ext::handle_extra_account_state(id, &out)) return out;
+    provider::Provider* p = provider::find(id);
+    return p ? link_state_json(*p) : std::string("{}");
+}
+bool portal_link_action(const char* id, const std::string& action, const std::string& value, std::string* err) {
+    if (ext::is_extra_account_id(id ? id : "")) return ext::handle_extra_account_action(id, action, value, err);
+    if (ext::gate_blocks_provider_action(id, action, err)) return false;
+    provider::Provider* p = provider::find(id);
+    if (!p) {
+        *err = "not in this build";
+        return false;
+    }
+    return link_action(*p, action, err, value);
+}
+
+}  // namespace
+
+namespace app {
+
+void start(bool setup_mode) {
+    audio::set_mic_gain(settings::get().mic_gain);
+    audio::set_talk_over(settings::get().talk_over);
+    s_q = xQueueCreate(96, sizeof(Ev*));
+    s_shown_view = provider::active().view_key();
+    s_shown_provider = settings::get().provider;
+    bots::use(provider::active().roster_key());  // the active provider's roster (bots::load read the default's)
+    select_bot(0);
+    s_last_touch = now_ms();
+    if (ext::has_sleep() && *board::woke_by()) ESP_LOGI(TAG, "woke from deep sleep (%s)", board::woke_by());
+
+    ui::Callbacks cb{};
+    cb.on_page = [](int i) {
+        Ev* e = new Ev{Ev::Page};
+        e->i = i;
+        post(e);
+    };
+    cb.on_tap = [] { post(new Ev{Ev::Tap}); };
+    cb.on_long_press = [] { post(new Ev{Ev::LongPress}); };
+    cb.on_volume = [](int v) {
+        Ev* e = new Ev{Ev::Volume};
+        e->i = v;
+        post(e);
+    };
+    cb.on_brightness = [](int v) {
+        Ev* e = new Ev{Ev::Brightness};
+        e->i = v;
+        post(e);
+    };
+    cb.on_save = [] { post(new Ev{Ev::Save}); };
+    cb.on_action = [](ui::Action a) {
+        Ev* e = new Ev{Ev::Action};
+        e->i = (int)a;
+        post(e);
+    };
+    cb.on_setting = [](ui::Setting s, int v) {
+        Ev* e = new Ev{Ev::Setting};
+        e->setting = s;
+        e->i = v;
+        post(e);
+    };
+    cb.on_assistant = [](int i) {
+        Ev* e = new Ev{Ev::Assistant};
+        e->i = i;
+        post(e);
+    };
+    cb.on_tutorial = [] { post(new Ev{Ev::Tutorial}); };
+    with_ui([&] {
+        ui::set_page_style(provider::active().page_style());
+        ui::set_scene(provider::active().scene(), provider::active().custom_scene());
+        ui::init(cb);
+    });
+    reset_view();
+    update_levels();  // and what the quick panel shows
+
+    botlink::init(bl_handler);
+    audio::set_mic_sink(mic_sink, nullptr);
+
+    xTaskCreatePinnedToCore(app_task, "app", 12 * 1024, nullptr, 5, &s_task, 0);
+
+    net::Callbacks ncb{};
+    ncb.run_on_app = ::run_on_app;
+    ncb.bots_changed = on_bots_changed;
+    ncb.settings_changed = on_settings_changed;
+    ncb.state_changed = on_net_state;
+    ncb.busy = [] { return s_phase != Phase::Idle; };
+    ncb.radio_busy = [] { return s_phase != Phase::Idle || s_call_open.load(); };
+    ncb.link_state = portal_link_state;
+    ncb.link_action = portal_link_action;
+    ncb.page_opened = [] { s_page_opened = true; };
+    net::start(setup_mode, ncb);
+    ext::on_net_started(ncb);
+}
+
+void run_on_app(const std::function<void()>& fn) { ::run_on_app(fn); }
+
+void post_ext(int code) {
+    Ev* e = new Ev{Ev::Ext};
+    e->i = code;
+    post(e);
+}
+
+bool start_external_login(ExternalSignIn flow, std::string* err) {
+    std::string local_err;
+    if (!err) err = &local_err;
+    return start_login(SignIn{std::move(flow.id), std::move(flow.name), flow.confirm, std::move(flow.begin),
+                              std::move(flow.wait), std::move(flow.done)},
+                       err);
+}
+
+void cancel_external_login(const char* id) { cancel_login(id ? id : ""); }
+
+void set_external_sync(const char* id, const char* state, const char* msg) {
+    set_sync(id ? id : "", state ? state : "idle", msg ? msg : "");
+}
+
+ExternalLinkStatus external_link_status(const char* id) {
+    ExternalLinkStatus out;
+    std::lock_guard<std::mutex> l(s_links_mu);
+    auto it = s_links.find(id ? id : "");
+    if (it != s_links.end()) {
+        out.login = it->second.login;
+        out.url = it->second.url;
+        out.code = it->second.code;
+        out.sync = it->second.sync;
+        out.sync_msg = it->second.sync_msg;
+    }
+    return out;
+}
+
+void notify_gate_changed() {
+    ::run_on_app([] { on_gate_changed(); });
+}
+
+void show_notice_overlay(const std::string& title, const std::string& body, const std::string& qr,
+                         const std::string& reveal, const std::string& chip) {
+    ::run_on_app([&] {
+        wake_screen();
+        with_ui([&] { show_notice(title, body, qr, reveal, chip); });
+        apply_brightness();
+    });
+}
+
+void show_locked_notice(const std::string& wanted_id, const std::string& title, const std::string& body,
+                        const std::string& chip) {
+    ::run_on_app([&] {
+        s_wanted = wanted_id;
+        s_notice = Notice::Locked;
+        wake_screen();
+        with_ui([&] { show_notice(title, body, "", "", chip); });
+        apply_brightness();
+    });
+}
+
+void clear_locked_notice() {
+    ::run_on_app([] {
+        if (s_notice != Notice::Locked) return;
+        s_notice = Notice::None;
+        with_ui([] { hide_notice(); });
+        apply_brightness();
+    });
+}
+
+void hide_notice_overlay() {
+    ::run_on_app([] {
+        if (s_notice == Notice::None) return;
+        s_notice = Notice::None;
+        with_ui([] { hide_notice(); });
+        apply_brightness();
+    });
+}
+
+void show_busy_notice(bool on, const std::string& title, const std::string& body) {
+    ::run_on_app([&] { on_busy_notice(on, title, body); });
+}
+
+void set_status_message(const std::string& text, uint32_t hide_ms) {
+    ::run_on_app([&] { set_status(text, hide_ms); });
+}
+
+void refresh_quick() {
+    ::run_on_app([] { update_quick(); });
+}
+
+void apply_view(const std::string& provider_id, const std::string& mode, const std::vector<Bot>& roster) {
+    ::run_on_app([&] {
+        Settings& st = settings::get();
+        st.provider = provider_id;
+        settings::set_value("mode", mode, false, false);
+        on_settings_changed(false, false);
+        bots::replace(roster);
+        on_bots_changed();
+    });
+}
+
+void trigger_tap() { post(new Ev{Ev::Tap}); }
+
+void trigger_button() {
+    ::run_on_app([] { boot_press(); });
+}
+
+void trigger_sleep() {
+    ::run_on_app([] { go_to_sleep(); });
+}
+
+void trigger_action(ui::Action a) {
+    ::run_on_app([a] { on_action(a); });
+}
+
+void trigger_setup_qr() {
+    ::run_on_app([] { show_setup_page_qr(); });
+}
+
+void trigger_sign_in_preview() {
+    ::run_on_app([] {
+        wake_screen();
+        s_notice = Notice::Login;
+        s_login_id = provider::active().id();
+        const std::string title = std::string("Sign in to ") + provider::active().name();
+        with_ui([&] { show_notice(title, "Scan to sign in", "https://example.invalid/device?code=ABCD-EFGH"); });
+        apply_brightness();
+    });
+}
+
+void trigger_speak_up() {
+    ::run_on_app([] {
+        botlink::Event ev{botlink::Event::Incoming};
+        ev.turn = 0x5133;
+        ev.text = s_bot.remote_id;
+        on_link(&ev);
+    });
+}
+
+void mark_onboarding_seen() {
+    ::run_on_app([] {
+        settings::get().seen |= settings::SEEN_FIRST_WIFI | settings::SEEN_TUTORIAL;
+        settings::save();
+    });
+}
+
+bool apply_settings_json(const std::string& json) {
+    bool ok = false;
+    ::run_on_app([&] {
+        bool added = false, wifi = false, key = false;
+        ok = settings::apply_json(json.c_str(), &added, &wifi, &key);
+        if (ok) on_settings_changed(wifi, key);
+    });
+    return ok;
+}
+
+bool select_bot_by_name(const std::string& name) {
+    bool found = false;
+    ::run_on_app([&] {
+        for (const Bot& b : bots::all()) {
+            if (b.name != name) continue;
+            stop_turn();
+            s_phase = Phase::Idle;
+            audio::set_capture(false);
+            audio::flush();
+            s_bot = b;
+            botlink::set_viewing(b.remote_id);
+            reset_view();
+            found = true;
+            return;
+        }
+    });
+    return found;
+}
+
+StatusSnapshot status_snapshot() {
+    StatusSnapshot out;
+    ::run_on_app([&] {
+        static const char* names[] = {"idle", "listen", "think", "speak"};
+        out.phase = names[(int)s_phase];
+        out.bot = s_bot.name;
+        out.screen = s_dim;
+        out.call_open = botlink::call_open();
+        out.news_count = s_news.size();
+        out.bot_has_news = has_news(s_bot);
+        out.one_chief = jarvis();
+    });
+    return out;
+}
+
+const char* phase_name() {
+    static const char* names[] = {"idle", "listen", "think", "speak"};
+    return names[(int)s_phase];
+}
+
+const char* screen_name() {
+    static const char* names[] = {"on", "dim", "off"};
+    return names[std::clamp(s_dim, 0, 2)];
+}
+
+const char* notice_name() {
+    static const char* names[] = {"none", "setup", "signin", "update", "page", "locked"};
+    return names[(int)s_notice];
+}
+
+}  // namespace app

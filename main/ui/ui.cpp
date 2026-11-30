@@ -1,0 +1,2046 @@
+#include "ui.h"
+
+#include <algorithm>
+#include <cctype>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <vector>
+#include "audio.h"
+#include "board.h"
+#include "photos.h"
+#include "bots.h"
+#include "esp_random.h"
+#include "ext.h"
+#include "paint.h"
+#include "shapes.h"
+#include "src/core/lv_obj_event_private.h"  // lv_cover_check_info_t (set_covered)
+#include "ui_parts.h"
+
+namespace {
+
+constexpr int W = board::LCD_W;
+constexpr int H = board::LCD_H;
+constexpr float PI = 3.14159265f;
+
+// Geometry (466x466 round panel), measured from the reference video.
+constexpr float BRIEF_BODY = 208.0f;
+constexpr float BRIEF_CY = 168.0f;
+constexpr float GROUP_CY = 140.0f;
+constexpr float CONVO_BODY = 112.0f;
+constexpr float CONVO_CX = 92.0f;
+constexpr float CONVO_CY = 233.0f;
+constexpr int STATUS_Y = 302;
+constexpr int PILL_W = 310;
+constexpr int PILL_H = 74;
+constexpr int PILL_Y_BRIEF = 322;
+constexpr int PILL_Y_GROUP = 292;
+constexpr int PILL_Y_CONVO = 122;  // above the face and wave
+constexpr int WAVE_X = 152;
+constexpr int WAVE_W = 276;
+constexpr int WAVE_H = 100;
+constexpr int WAVE_BARS = 31;
+constexpr int BAR_W = 5;
+constexpr int BAR_STEP = 9;
+constexpr uint32_t ORP_COLOR = 0xFF5A7A;  // fallback when no bot page is shown
+constexpr int NEWS_DOT = 22;    // "answer waiting" dot on a bot's page
+
+struct Member {
+    Shape shape;
+    uint32_t color;
+    float tilt;
+    std::string agent;  // Grok Bot agentId: its custom picture (photos::get) replaces the shape and eyes
+};
+
+struct Page {
+    lv_obj_t* tile = nullptr;
+    lv_obj_t* av = nullptr;
+    std::vector<Member> members;  // 1 = single bot; 2 = group (back, front)
+    std::string name;             // drawn under group avatars
+    uint32_t color = 0;
+    std::string id;               // the bot's agent id
+    lv_obj_t* dot = nullptr;      // an answer is waiting (set_news)
+};
+
+struct AnimState {
+    float lay = 0;  // 0 brief .. 1 convo
+    float blink = 0;
+    uint32_t blink_start = 0;
+    uint32_t next_blink = 0;
+    bool double_blink = false;
+    float look_x = 0, look_y = 0, look_tx = 0, look_ty = 0;
+    uint32_t next_look = 0;
+    float level = 0;
+    float think = 0;  // morph progress
+    bool think_exit = false;
+    float send = -1;  // sending: the dots' fill as drawn (follows s_send), -1 when not sending
+    uint32_t t0 = 0;
+    // PageStyle::Custom only: the voices as its page shows them (yours, the agent's) and how much each face shows.
+    float mic = 0, reply = 0;
+    float w[4] = {1, 0, 0, 0};
+};
+
+ui::Callbacks s_cb{};
+std::vector<Page> s_pages;
+std::vector<std::string> s_news;  // agent ids whose page shows the dot
+int s_page = 0;
+ui::Layout s_layout = ui::Layout::Brief;
+ui::Face s_face = ui::Face::Idle;
+// Sending (set_sending): you stopped talking and what you said is still going up, 0..1; -1 otherwise.
+float s_send = -1;
+bool sending() { return s_send >= 0 && s_face == ui::Face::Listen; }
+AnimState s_a;
+bool s_scrolling = false;
+// How the bot pages draw (ui.h PageStyle): built-in avatars, or an extension renderer (ext.h).
+ui::PageStyle s_style = ui::PageStyle::Grok;
+const ext::PageRenderer* custom_page() {
+    return s_style == ui::PageStyle::Custom ? ext::custom_page_renderer() : nullptr;
+}
+float s_override_mic = -1, s_override_out = -1;  // set_level_override; < 0: live audio levels
+bool s_still = false;                            // hold_still: freeze idle motion
+
+lv_obj_t* s_tv = nullptr;
+lv_obj_t* s_status = nullptr;
+lv_obj_t* s_you = nullptr;
+lv_obj_t* s_you_text = nullptr;
+lv_obj_t* s_wave = nullptr;
+lv_obj_t* s_pill = nullptr;
+lv_obj_t* s_pre = nullptr;
+lv_obj_t* s_orp = nullptr;
+lv_obj_t* s_post = nullptr;
+// QR codes in the puck's colours: near-black violet squares on a muted violet tint. Full white on the AMOLED glared
+// and phone cameras struggled to read it; violet squares on white (2.3:1) would not scan. The tint was brighter
+// (0xA596D9, 6.8:1) until it scanned badly in a dark room: the camera exposes for the dark, the code is the brightest
+// thing in view and blows out to white. At about 56% of that light (4.6:1, still dark on light) it glares less.
+constexpr uint32_t QR_DARK = 0x0A0812, QR_LIGHT = 0x7D73A6;
+// Light margin around the code, about two of its squares: at 6 px (under one square) the corner markers nearly
+// touched the black screen, which cameras read as part of the code.
+constexpr int QR_QUIET = 14;
+lv_obj_t* s_notice = nullptr;
+lv_obj_t* s_notice_body = nullptr;
+std::string s_notice_text, s_notice_reveal;  // body, and what holding the notice shows instead
+
+bool s_want_status = false, s_want_pill = false, s_want_you = false;
+std::string s_status_text;  // the app's (set_status); the tutorial's caption shows in its place while there is one
+int s_news_y = 0;          // where the answer dots are (status::news_y)
+bool s_news_shown = true;  // status::news_shown
+// Resting height of a single bot's face: the middle of the screen, raised to BRIEF_CY while a status line
+// shows under it (most of the time there is none, and a raised face looked off-centre).
+float s_brief_cy = 233.0f;
+
+float s_bars[WAVE_BARS] = {};
+uint32_t s_last_bar = 0;
+lv_area_t s_dirty_prev{};
+bool s_dirty_valid = false;
+
+float frand() { return (esp_random() & 0xFFFF) / 65535.0f; }
+// The clock of the bots' idle motion, in seconds: the bob, the tilt, a group's wobble, a photo's ring. Stopped for a
+// picture (hold_still).
+float idle_t() { return s_still ? 0.0f : lv_tick_get() / 1000.0f; }
+float lerp(float a, float b, float t) { return a + (b - a) * t; }
+float approach(float v, float target, float rate) { return v + (target - v) * rate; }
+
+lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
+lv_color_t darken(uint32_t c, float k) {
+    return lv_color_make((uint8_t)(((c >> 16) & 0xFF) * k), (uint8_t)(((c >> 8) & 0xFF) * k), (uint8_t)((c & 0xFF) * k));
+}
+
+bool is_group(int idx) { return idx >= 0 && idx < (int)s_pages.size() && s_pages[idx].members.size() > 1; }
+
+// ---------------------------------------------------------------- avatar ---
+
+struct Pose {
+    float cx, cy, size;
+    float dial;  // how far the quick panel's dial is open round this face (shade::disc), 0 when it isn't
+    float look_x, look_y, blink, level, think, tsec;
+    float send;  // >= 0: the dots are outlines filling up as the upload goes (no pulse)
+    bool think_exit;
+    float lay;
+};
+
+// A bot's custom picture: a round image about the size of a round body, in a ring of its colour. No eyes and no tilt
+// (a turned photo looks off); the ring carries the state instead: it breathes while idle, and grows and brightens
+// with the voice while listening or speaking (level), while the picture itself pulses with the face as shapes do.
+constexpr float PHOTO_K = 0.86f;  // picture diameter / body size
+
+void draw_photo(lv_layer_t* layer, const lv_image_dsc_t* img, float cx, float cy, float size, lv_opa_t opa) {
+    const int n = (int)img->header.w;
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = img;
+    d.scale_x = d.scale_y = (int32_t)(size * PHOTO_K / n * 256.0f + 0.5f);
+    d.pivot.x = n / 2;
+    d.pivot.y = n / 2;
+    d.opa = opa;
+    d.antialias = 1;
+    lv_area_t a;
+    a.x1 = (int32_t)lroundf(cx) - n / 2;
+    a.y1 = (int32_t)lroundf(cy) - n / 2;
+    a.x2 = a.x1 + n - 1;
+    a.y2 = a.y1 + n - 1;
+    lv_draw_image(layer, &d, &a);
+}
+
+void draw_ring(lv_layer_t* layer, uint32_t color, float cx, float cy, float size, float level, float t, lv_opa_t opa) {
+    const float r = size * PHOTO_K * 0.5f + 7.0f + 5.0f * level;
+    const float breathe = 0.5f + 0.5f * std::sin(t * 2 * PI / 3.4f);
+    auto arc = [&](float radius, float width, float o) {
+        lv_draw_arc_dsc_t d;
+        lv_draw_arc_dsc_init(&d);
+        d.color = hex(color);
+        d.width = (int32_t)lroundf(width);
+        d.center.x = (int32_t)lroundf(cx);
+        d.center.y = (int32_t)lroundf(cy);
+        d.radius = (uint16_t)lroundf(radius);
+        d.start_angle = 0;
+        d.end_angle = 360;
+        d.opa = (lv_opa_t)std::clamp(o * opa / 255.0f, 0.0f, 255.0f);
+        lv_draw_arc(layer, &d);
+    };
+    if (level > 0.02f) arc(r + 4.0f + 3.0f * level, 6.0f + 4.0f * level, 70.0f * level);  // soft glow outside
+    arc(r + 2.0f, 4.0f + 2.0f * level, 160.0f + 40.0f * breathe * (1.0f - level) + 95.0f * level);
+}
+
+void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, lv_opa_t opa) {
+    if (const lv_image_dsc_t* ph = photos::get(m.agent)) {
+        if (size >= 1) draw_photo(layer, ph, cx, cy, size, opa);
+        return;
+    }
+    const lv_image_dsc_t* img = shapes::body(m.shape, m.color);
+    if (!img || size < 1) return;
+    const int n = shapes::IMG_SIZE;
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = img;
+    d.scale_x = d.scale_y = (int32_t)(size * shapes::span(m.shape) / n * 256.0f + 0.5f);
+    if (std::fabs(rot) > 0.3f) d.rotation = (int32_t)(rot * 10.0f);
+    d.pivot.x = n / 2;
+    d.pivot.y = n / 2;
+    d.opa = opa;
+    d.antialias = 1;
+    lv_area_t a;
+    a.x1 = (int32_t)lroundf(cx) - n / 2;
+    a.y1 = (int32_t)lroundf(cy) - n / 2;
+    a.x2 = a.x1 + n - 1;
+    a.y2 = a.y1 + n - 1;
+    lv_draw_image(layer, &d, &a);
+}
+
+void draw_oval(lv_layer_t* layer, float cx, float cy, float w, float h, lv_color_t c, lv_opa_t opa) {
+    lv_draw_rect_dsc_t r;
+    lv_draw_rect_dsc_init(&r);
+    r.bg_color = c;
+    r.bg_opa = opa;
+    r.radius = LV_RADIUS_CIRCLE;
+    lv_area_t a;
+    a.x1 = (int32_t)lroundf(cx - w / 2);
+    a.y1 = (int32_t)lroundf(cy - h / 2);
+    a.x2 = std::max(a.x1 + 1, (int32_t)lroundf(cx + w / 2) - 1);
+    a.y2 = std::max(a.y1 + 1, (int32_t)lroundf(cy + h / 2) - 1);
+    lv_draw_rect(layer, &r, &a);
+}
+
+void draw_eyes(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, float look_x, float look_y,
+               float blink, lv_opa_t opa) {
+    if (photos::get(m.agent)) return;  // a picture has its own face
+    shapes::EyeLayout e = shapes::eyes(m.shape);
+    const float ew = e.w * size;
+    const float eh = std::max(2.0f, e.h * size * (1.0f - 0.92f * blink));
+    const float rs = std::sin(rot * PI / 180.0f), rc = std::cos(rot * PI / 180.0f);
+    const lv_color_t col = darken(m.color, 0.16f);
+    for (int side = -1; side <= 1; side += 2) {
+        float ex = side * e.spacing * size * 0.5f + (e.look_x + look_x) * size * 0.5f;
+        float ey = e.y * size + (e.look_y + look_y) * size * 0.5f;
+        float rx = ex * rc - ey * rs, ry = ex * rs + ey * rc;
+        draw_oval(layer, cx + rx, cy + ry, ew, eh, col, opa);
+    }
+}
+
+// A face as the middle of the quick panel's dial: as wide there as a provider's disc is (ui::DISC_DIAL).
+constexpr float DIAL_BODY = 100.0f;
+
+Pose pose_for(int idx) {
+    Pose p{};
+    const bool active = idx == s_page;
+    const AnimState& a = active ? s_a : AnimState{};
+    const float brief_cy = is_group(idx) ? GROUP_CY : s_brief_cy;
+    const float t = idle_t();
+    const ext::PageRenderer* cr = custom_page();
+    p.lay = a.lay;
+    if (cr) {  // custom page renderer draws its own voice motion
+        p.cx = lerp(W / 2.0f, cr->convo_cx, a.lay);
+        p.cy = lerp(brief_cy, cr->convo_cy, a.lay);
+        p.size = lerp(cr->rest_brief, cr->rest_convo, a.lay);
+    } else {
+        p.cx = lerp(W / 2.0f, CONVO_CX, a.lay);
+        p.cy = lerp(brief_cy, CONVO_CY, a.lay);
+        p.size = lerp(BRIEF_BODY, CONVO_BODY, a.lay);
+        if (active) {
+            p.cy += std::sin(t * 2 * PI / 3.4f) * 3.0f * (1.0f - a.lay * 0.6f);
+            p.size *= 1.0f + 0.09f * a.level;
+        }
+    }
+    // Under the quick panel's dial the face is its middle: it shrinks where the dial stands.
+    p.dial = active ? shade::disc() : 0;
+    if (p.dial > 0) {
+        p.cx = lerp(p.cx, W / 2.0f, p.dial);
+        p.cy = lerp(p.cy, H / 2.0f, p.dial);
+        p.size = lerp(p.size, cr ? W * ui::DISC_DIAL / cr->extent : DIAL_BODY, p.dial);
+    }
+    p.look_x = a.look_x;
+    p.look_y = a.look_y;
+    p.blink = a.blink;
+    p.level = a.level;
+    p.think = a.think;
+    p.think_exit = a.think_exit;
+    p.send = active ? a.send : -1;
+    p.tsec = (lv_tick_get() - a.t0) / 1000.0f;
+    return p;
+}
+
+lv_area_t avatar_bounds(int idx, const Pose& p) {
+    if (const ext::PageRenderer* cr = custom_page()) {
+        const float r = p.size * cr->extent;
+        return {(int32_t)(p.cx - r) - 3, (int32_t)(p.cy - r) - 3, (int32_t)(p.cx + r) + 3, (int32_t)(p.cy + r) + 3};
+    }
+    float r = p.size * 0.85f;
+    lv_area_t a;
+    a.x1 = (int32_t)(p.cx - r) - 2;
+    a.x2 = (int32_t)(p.cx + r) + 2;
+    a.y1 = (int32_t)(p.cy - r) - 2;
+    a.y2 = (int32_t)(p.cy + r) + 2;
+    if (is_group(idx)) a.y2 = (int32_t)(p.cy + p.size * 0.62f + 34);
+    if (p.think > 0) {
+        a.x1 = std::min(a.x1, (int32_t)(p.cx - 40));
+        a.x2 = std::max(a.x2, (int32_t)(p.cx + 40));
+    }
+    return a;
+}
+
+void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t) {
+    float rot = m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
+    const bool photo = photos::get(m.agent) != nullptr;
+    if (p.think <= 0.001f) {
+        if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
+        draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER);
+        draw_eyes(layer, m, p.cx, p.cy, p.size, rot, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
+        return;
+    }
+    // Convo "thinking" morph: the body collapses into three pulsing dots.
+    const float k = std::clamp((p.think - 0.4f) / 0.6f, 0.0f, 1.0f);
+    const lv_color_t col = hex(m.color);
+    const float body_size = p.size * (1.0f - 0.86f * k);
+    const lv_opa_t body_opa = (lv_opa_t)(255 * (1.0f - k));
+    if (body_opa > 4) {
+        if (photo) draw_ring(layer, m.color, p.cx, p.cy, body_size, 0, t, body_opa);
+        draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa);
+        if (k < 0.5f) draw_eyes(layer, m, p.cx, p.cy, body_size, 0, 0, 0, 0, (lv_opa_t)(255 * (1.0f - 2 * k)));
+    }
+    const float spacing = 20.0f;
+    const float base[3] = {5.0f, 7.5f, 5.0f};
+    if (p.send >= 0 && k >= 1.0f) {
+        // Sending: three outlines that fill left to right as what you said goes up. Once the server has it all,
+        // the face turns to Think and they pulse as usual.
+        for (int i = 0; i < 3; i++) {
+            const float r = base[1];
+            const float x = p.cx + (i - 1) * spacing;
+            lv_draw_arc_dsc_t d;
+            lv_draw_arc_dsc_init(&d);
+            d.color = col;
+            d.width = 2;
+            d.center.x = (int32_t)lroundf(x);
+            d.center.y = (int32_t)lroundf(p.cy);
+            d.radius = (uint16_t)lroundf(r);
+            d.start_angle = 0;
+            d.end_angle = 360;
+            lv_draw_arc(layer, &d);
+            const float f = std::clamp(p.send * 3.0f - i, 0.0f, 1.0f);
+            if (f > 0.05f) draw_oval(layer, x, p.cy, 2 * r * f, 2 * r * f, col, LV_OPA_COVER);
+        }
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        float r = base[i];
+        if (i != 1) r *= k;  // side dots grow out of nothing
+        else r = lerp(body_size * 0.5f, r, k);
+        if (k >= 1.0f && !p.think_exit) {
+            float ph = p.tsec * 2 * PI * 1.3f - i * 0.9f;
+            r *= 1.0f + 0.35f * std::max(0.0f, std::sin(ph));
+        }
+        if (r < 0.6f) continue;
+        lv_opa_t o = (i == 1) ? (lv_opa_t)(255 * k) : (lv_opa_t)LV_OPA_COVER;
+        draw_oval(layer, p.cx + (i - 1) * spacing, p.cy, r * 2, r * 2, col, o);
+    }
+}
+
+void avatar_draw_cb(lv_event_t* e) {
+    lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
+    lv_layer_t* layer = lv_event_get_layer(e);
+    int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
+    if (idx < 0 || idx >= (int)s_pages.size()) return;
+    const Page& pg = s_pages[idx];
+    Pose p = pose_for(idx);
+    lv_area_t c;
+    lv_obj_get_coords(obj, &c);
+    p.cx += c.x1;
+    p.cy += c.y1;
+    const float t = idle_t();
+
+    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw) {
+        const Member& m = pg.members.back();
+        const bool active = idx == s_page;
+        ext::PagePose q{};
+        q.cx = p.cx;
+        q.cy = p.cy;
+        q.size = p.size;
+        uint32_t h = 2166136261u;  // its own blinks and glances, from its id
+        for (char ch : pg.id) h = (h ^ (uint8_t)ch) * 16777619u;
+        q.seed = h % 997;
+        q.face = active ? s_face : ui::Face::Idle;
+        q.mic = active ? s_a.mic : 0;
+        q.reply = active ? s_a.reply : 0;
+        q.send = p.send;
+        for (int i = 0; i < 4; i++) q.w[i] = active ? s_a.w[i] : i == 0;
+        q.t = lv_tick_get() / 1000.0;
+        q.still = s_still && q.face == ui::Face::Idle;
+        cr->draw(layer, m.shape, m.color, photos::get(m.agent), q, LV_OPA_COVER);
+        return;
+    }
+    if (pg.members.size() == 1) {
+        draw_single(layer, pg.members[0], p, t);
+        return;
+    }
+    // Group: back member up-left with sleepy dash eyes, front member down-right, name below.
+    const Member& back = pg.members[0];
+    const Member& front = pg.members[1];
+    const float bs = p.size * 0.66f, fs = p.size * 0.70f;
+    const float bx = p.cx - p.size * 0.17f, by = p.cy - p.size * 0.15f;
+    const float fx = p.cx + p.size * 0.12f, fy = p.cy + p.size * 0.12f;
+    const float wob = std::sin(t * 2 * PI / 4.1f) * 2.0f;
+    if (p.think > 0.001f) {
+        draw_single(layer, front, p, t);
+        return;
+    }
+    draw_body(layer, back, bx, by + wob * 0.5f, bs, back.tilt + 6, LV_OPA_COVER);
+    draw_eyes(layer, back, bx + bs * 0.08f, by - bs * 0.02f, bs, 20, 0.04f, -0.10f, 0.72f, LV_OPA_COVER);
+    draw_body(layer, front, fx, fy, fs, front.tilt - 4 + wob, LV_OPA_COVER);
+    draw_eyes(layer, front, fx, fy, fs, front.tilt - 4 + wob, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
+    // The name gives way to a conversation, and to the dial's buttons.
+    const lv_opa_t name_opa =
+        (lv_opa_t)(255 * std::clamp(1.0f - p.lay * 2.0f, 0.0f, 1.0f) * std::clamp(1.0f - p.dial * 3.0f, 0.0f, 1.0f));
+    if (name_opa > 4 && !pg.name.empty()) {
+        lv_draw_label_dsc_t l;
+        lv_draw_label_dsc_init(&l);
+        l.text = pg.name.c_str();
+        l.font = &font_ui_24;
+        l.color = lv_color_white();
+        l.opa = name_opa;
+        l.align = LV_TEXT_ALIGN_CENTER;
+        lv_area_t a;
+        a.x1 = (int32_t)p.cx - 150;
+        a.x2 = (int32_t)p.cx + 150;
+        a.y1 = (int32_t)(p.cy + p.size * 0.50f);
+        a.y2 = a.y1 + 32;
+        lv_draw_label(layer, &l, &a);
+    }
+}
+
+// -------------------------------------------------------------- waveform ---
+
+void wave_draw_cb(lv_event_t* e) {
+    lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
+    lv_layer_t* layer = lv_event_get_layer(e);
+    if (s_page >= (int)s_pages.size()) return;
+    lv_area_t c;
+    lv_obj_get_coords(obj, &c);
+    const float vis = s_a.lay;
+    if (vis < 0.02f) return;
+    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw_wave) {
+        cr->draw_wave(layer, c, s_pages[s_page].color, s_face, sending(), vis, s_bars, WAVE_BARS, lv_tick_get());
+        return;
+    }
+    const lv_color_t col = hex(s_pages[s_page].color);
+    const int cy = (c.y1 + c.y2) / 2;
+    const bool dim = s_face == ui::Face::Think || s_face == ui::Face::Idle;
+    lv_draw_rect_dsc_t r;
+    lv_draw_rect_dsc_init(&r);
+    r.bg_color = col;
+    r.radius = 2;
+    for (int i = 0; i < WAVE_BARS; i++) {
+        float v = s_bars[i];
+        int h = std::max(4, (int)(v * (WAVE_H - 6)));
+        h &= ~1;
+        float o = dim ? 0.35f : 0.45f + 0.55f * std::min(1.0f, v * 2.5f);
+        r.bg_opa = (lv_opa_t)(255 * o * vis);
+        lv_area_t a;
+        a.x1 = c.x1 + i * BAR_STEP;
+        a.x2 = a.x1 + (h <= 4 ? 3 : BAR_W) - 1;
+        a.y1 = cy - h / 2;
+        a.y2 = cy + h / 2 - 1;
+        lv_draw_rect(layer, &r, &a);
+    }
+}
+
+// ----------------------------------------------------------------- RSVP ---
+
+std::vector<std::string> split_utf8(const std::string& s) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+        out.push_back(s.substr(i, n));
+        i += n;
+    }
+    return out;
+}
+
+bool is_letter(const std::string& g) {
+    if (g.size() > 1) return true;  // treat non-ASCII as letters (accents etc.)
+    return isalnum((unsigned char)g[0]) != 0;
+}
+
+int text_width(const std::string& s) {
+    if (s.empty()) return 0;
+    lv_point_t sz;
+    lv_text_get_size(&sz, s.c_str(), &font_rsvp_38, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return sz.x;
+}
+
+// The anchor letter takes the current bot's colour, lifted toward white if too dark for the pill.
+uint32_t orp_color() {
+    uint32_t c = s_page < (int)s_pages.size() ? s_pages[s_page].color : ORP_COLOR;
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    const int peak = std::max({r, g, b});
+    if (peak < 0x90) {
+        const float k = (0x90 - peak) / 144.0f;
+        r += (int)((255 - r) * k);
+        g += (int)((255 - g) * k);
+        b += (int)((255 - b) * k);
+    }
+    return (uint32_t)(r << 16 | g << 8 | b);
+}
+
+void set_word(const std::string& word) {
+    if (word.empty()) {
+        lv_label_set_text(s_pre, "");
+        lv_label_set_text(s_orp, "");
+        lv_label_set_text(s_post, "");
+        return;
+    }
+    auto g = split_utf8(word);
+    int first = 0, last = (int)g.size() - 1;
+    while (first < last && !is_letter(g[first])) first++;
+    while (last > first && !is_letter(g[last])) last--;
+    const int len = last - first + 1;
+    int orp = len <= 1 ? 0 : len <= 5 ? 1 : len <= 9 ? 2 : len <= 13 ? 3 : 4;
+    orp = std::min(first + orp, (int)g.size() - 1);
+    std::string pre, mid = g[orp], post;
+    for (int i = 0; i < orp; i++) pre += g[i];
+    for (int i = orp + 1; i < (int)g.size(); i++) post += g[i];
+    lv_label_set_text(s_pre, pre.c_str());
+    lv_obj_set_style_text_color(s_orp, hex(orp_color()), 0);
+    lv_label_set_text(s_orp, mid.c_str());
+    lv_label_set_text(s_post, post.c_str());
+    // The whole word centred in the pill; the highlighted letter just marks where to look.
+    const int wp = text_width(pre), wo = text_width(mid), wq = text_width(post);
+    const int x0 = PILL_W / 2 - (wp + wo + wq) / 2;
+    lv_obj_align(s_pre, LV_ALIGN_LEFT_MID, x0, -1);
+    lv_obj_align(s_orp, LV_ALIGN_LEFT_MID, x0 + wp, -1);
+    lv_obj_align(s_post, LV_ALIGN_LEFT_MID, x0 + wp + wo, -1);
+}
+
+// ---------------------------------------------------------------- jarvis ---
+// Jarvis mode: one HUD ring instead of the avatars, modelled on the J.A.R.V.I.S. ring in the
+// reference video. Idle is sky blue; speaking turns it teal and the core swells and glows with the voice.
+
+constexpr int HUD_CX = W / 2;
+constexpr int HUD_CY = H / 2;
+// Ring and core colours per state, as in the video: idle sky blue, listening cyan, thinking silver,
+// speaking teal with a lit core.
+struct HudPalette {
+    uint32_t ring, core;
+};
+constexpr HudPalette HUD_PAL[] = {
+    {paint::HUD_CYAN, 0x0A1E26},  // Idle
+    {0x3FE2EE, 0x0A2329},  // Listen
+    {0xD6DCE2, 0x16191C},  // Think
+    {0x5CF2C6, 0x1B6E5E},  // Speak
+};
+constexpr int HUD_TICKS = 120;
+constexpr float HUD_TICK_R = 228;  // outer end of the tick ring
+constexpr float HUD_SEG_R = 201;   // centre line of the segmented ring
+constexpr float HUD_THIN_R = 186;
+constexpr float HUD_DOT_R = 176;   // orange dots
+constexpr float HUD_ARC_R = 162;   // orange arc
+constexpr float HUD_RING_R = 150;  // dotted ring
+constexpr float HUD_CORE_R = 66;
+constexpr int HUD_ARC_LEN = 100;   // degrees
+constexpr int HUD_LABEL_Y = 332;   // state word ("LISTENING") between the core and the dotted ring
+constexpr int HUD_ARC_A0 = 205;    // the orange arc stays put (upper left), as decoration
+constexpr int HUD_FRAME_MS = 66;   // the core follows the voice at about 15 fps
+constexpr int HUD_CHASE_MS = 140;  // thinking: the next outer segment lights up
+constexpr const char* HUD_STATE[] = {"ONLINE", "LISTENING", "THINKING", "SPEAKING"};
+// The segmented ring as measured from the video: {start, end} in degrees, 0 = 3 o'clock, clockwise.
+constexpr int HUD_SEGS[][2] = {{192, 226}, {240, 273}, {292, 325}, {344, 377}, {30, 70}, {87, 120}, {140, 173}};
+constexpr const char* HUD_TITLE = "J.A.R.V.I.S.";
+// As the quick panel's dial (shade.cpp): the tick band at this much of itself, and this many degrees of it at the
+// bottom left to the levels' names.
+constexpr float HUD_DIAL_TICKS = 0.47f, HUD_DIAL_GAP = 56;
+
+// Kept cheap for the puck: nothing moves in standby; listening and speaking only resize the core with the voice;
+// thinking lights the outer segments one after another. Each change repaints only what it touches, and a state
+// change switches colours at once (one full repaint, no fade).
+struct HudState {
+    float level = 0;     // smoothed audio level (your voice while listening, the bot's while speaking)
+    int chase = -1;      // thinking: the lit segment
+    uint32_t frame_at = 0, chase_at = 0;
+    float drawn_core = 0;
+    int drawn_face = -1, drawn_wifi = -1, drawn_levels = -1;
+    bool drawn_status = false, drawn_call = false;
+    int drawn_send = -1;  // sending: outer segments lit (-1: not sending)
+};
+
+bool s_jarvis = false;
+bool s_call_open = false;  // a voice call is open (the idle label says ONLINE, else STANDBY)
+bool s_call_on = false, s_call_muted = false;  // the call's buttons show, and Mute is on (ui::set_call_buttons)
+lv_obj_t* s_hud = nullptr;
+HudState s_h;
+
+// -------------------------------------------------------------------------------- custom scene ---
+// A screen the active provider draws itself (ui::CustomScene): one full-screen object whose
+// drawing and timer go to the provider's scene. Everything on top of it stays ui's.
+const ui::CustomScene* s_custom = nullptr;  // showing (nullptr: the bot pages or the HUD)
+const ui::CustomScene* s_custom_last = nullptr;  // the last one shown: its object keeps drawing it while hidden
+lv_obj_t* s_sky = nullptr;
+lv_timer_t* s_custom_timer = nullptr;
+
+void custom_draw_cb(lv_event_t* e) {
+    if (s_custom_last && s_custom_last->draw) s_custom_last->draw(e);
+}
+void custom_cover_cb(lv_event_t* e) {
+    if (s_custom && s_custom->cover) s_custom->cover(e);
+}
+// What the custom scene is told at each of its frames (ui.h SceneView).
+ui::SceneView scene_view() {
+    ui::SceneView v{};
+    v.face = s_face;
+    v.sending = sending();
+    v.hint = s_want_status && !s_call_on;  // the call's buttons have its place (apply_visibility)
+    v.buttons = s_call_on;
+    v.now_ms = lv_tick_get();
+    v.levels = &status::levels();
+    v.panel = shade::disc();
+    v.moving = shade::moving();
+    return v;
+}
+
+lv_color_t hud_color() { return hex(HUD_PAL[(int)s_face].ring); }
+
+// The core grows a little with the voice: more for the bot's voice than for yours.
+float core_radius() { return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Face::Speak ? 0.07f : 0.04f)); }
+
+// An arc centred on radius r (LVGL's radius is the outer edge). Angles: 0 = 3 o'clock, clockwise.
+void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv_opa_t opa, bool rounded = false) {
+    if (opa < 3 || w < 1) return;
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.color = c;
+    d.opa = opa;
+    d.width = w;
+    d.center.x = HUD_CX;
+    d.center.y = HUD_CY;
+    d.radius = (uint16_t)lroundf(r + w / 2.0f);
+    const bool full = a1 - a0 >= 360;
+    a0 = ((a0 % 360) + 360) % 360;
+    a1 = ((a1 % 360) + 360) % 360;
+    d.start_angle = full ? 0 : a0;
+    d.end_angle = full ? 360 : a1;
+    d.rounded = rounded;
+    lv_draw_arc(layer, &d);
+}
+
+void hud_line(lv_layer_t* layer, float r0, float r1, float deg, int w, lv_color_t c, lv_opa_t opa) {
+    const float s = std::sin(deg * PI / 180.0f), k = std::cos(deg * PI / 180.0f);
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.color = c;
+    d.opa = opa;
+    d.width = w;
+    d.p1.x = (lv_value_precise_t)lroundf(HUD_CX + k * r0);
+    d.p1.y = (lv_value_precise_t)lroundf(HUD_CY + s * r0);
+    d.p2.x = (lv_value_precise_t)lroundf(HUD_CX + k * r1);
+    d.p2.y = (lv_value_precise_t)lroundf(HUD_CY + s * r1);
+    lv_draw_line(layer, &d);
+}
+
+// Wi-Fi as the HUD says it: 0 fine, 1 weak, 2 connecting, 3 lost.
+int hud_wifi() {
+    switch (status::levels().wifi) {
+        case ui::Wifi::Lost: return 3;
+        case ui::Wifi::Connecting: return 2;
+        case ui::Wifi::Weak: return 1;
+        default: return 0;
+    }
+}
+
+// The word under the core: the state, or the Wi-Fi problem when there is one.
+const char* hud_label(uint32_t* color) {
+    *color = HUD_PAL[(int)s_face].ring;
+    switch (hud_wifi()) {
+        case 3: *color = 0xFF453A; return "NO WIFI";
+        case 2: *color = 0xFFFFFF; return "CONNECTING";
+        case 1: if (s_face == ui::Face::Idle) { *color = 0xFFB020; return "WEAK WIFI"; } break;
+    }
+    if (sending()) return "SENDING";
+    return s_face == ui::Face::Idle && !s_call_open ? "STANDBY" : HUD_STATE[(int)s_face];
+}
+
+// A hint or error ("Connecting to Wi-Fi…") takes the state word's place, in its lettering and colour: capitals,
+// on one or two lines that stay inside the dotted ring. One too long for that drops to the small HUD size.
+struct HudType {
+    const lv_font_t* font;
+    int letter_space, cap, pitch, lines;  // cap: glyph height (from the top of the line box); pitch: line to line
+};
+const HudType HUD_TYPES[] = {{&font_hud_24, 2, 18, 26, 2}, {&font_hud_14, 1, 10, 17, 3}};
+constexpr float HUD_TEXT_R = 144;     // text stays inside the dots of the dotted ring (r 150)
+constexpr int HUD_STATUS_TOP = 311;   // just under the core's halo
+constexpr int HUD_LABEL_MID = HUD_LABEL_Y - 6;  // middle of the state word's capitals
+
+// The HUD fonts have capitals, digits, space and '.' only.
+std::string hud_text(const std::string& s) {
+    std::string up;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = s[i];
+        if (s.compare(i, 3, "\xE2\x80\xA6") == 0) {  // ellipsis
+            up += "...";
+            i += 3;
+        } else if (s.compare(i, 3, "\xE2\x80\x99") == 0 || c == '\'') {  // apostrophes: "can't" -> "CANT"
+            i += c == '\'' ? 1 : 3;
+        } else if (c >= 0x80) {  // not in the font
+            up += ' ';
+            for (i++; i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80; i++) {}
+        } else {
+            up += (char)toupper(c);
+            i++;
+        }
+    }
+    for (size_t p; (p = up.find("WI-FI")) != std::string::npos;) up.replace(p, 5, "WIFI");  // as in NO WIFI
+    std::string out;
+    for (char c : up) {
+        if (!(isupper((unsigned char)c) || isdigit((unsigned char)c) || c == '.')) c = ' ';
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        out += c;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+int hud_text_width(const std::string& s, const HudType& t) {
+    lv_point_t sz;
+    lv_text_get_size(&sz, s.c_str(), t.font, t.letter_space, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return sz.x;
+}
+
+// Width a line of text can take with its capitals from y top to top + cap, inside HUD_TEXT_R.
+float hud_room(int top, int cap) {
+    const float d = std::max(std::fabs((float)(top - HUD_CY)), std::fabs((float)(top + cap - HUD_CY)));
+    return d >= HUD_TEXT_R ? 0 : 2 * std::sqrt(HUD_TEXT_R * HUD_TEXT_R - d * d);
+}
+
+int hud_status_top(const HudType& t, int n) {
+    return std::max(HUD_STATUS_TOP, HUD_LABEL_MID - ((n - 1) * t.pitch + t.cap) / 2);
+}
+
+// Words on at most n lines of type t, broken so the widest line is as short as possible (even lines, no lone last
+// word); false if they don't fit.
+bool hud_fit(const std::vector<std::string>& words, const HudType& t, int n, std::vector<std::string>* out) {
+    const int top = hud_status_top(t, n);
+    int best = INT_MAX;
+    std::vector<std::string> cur;
+    std::function<void(size_t, int)> go = [&](size_t from, int widest) {
+        if (from == words.size()) {
+            if (widest < best) {
+                best = widest;
+                *out = cur;
+            }
+            return;
+        }
+        if ((int)cur.size() >= n) return;
+        const float room = hud_room(top + (int)cur.size() * t.pitch, t.cap);
+        std::string line;
+        for (size_t k = from; k < words.size(); k++) {
+            line += (k > from ? " " : "") + words[k];
+            const int w = hud_text_width(line, t);
+            if (w > room) break;
+            cur.push_back(line);
+            go(k + 1, std::max(widest, w));
+            cur.pop_back();
+        }
+    };
+    go(0, 0);
+    return best != INT_MAX;
+}
+
+// Words on at most n lines of type t, each line as full as it gets; false (with what fitted) if they don't fit.
+bool hud_wrap(const std::vector<std::string>& words, const HudType& t, int n, std::vector<std::string>* out) {
+    out->assign(1, "");
+    const int top = hud_status_top(t, n);
+    for (const std::string& w : words) {
+        std::string& line = out->back();
+        const float room = hud_room(top + ((int)out->size() - 1) * t.pitch, t.cap);
+        const std::string next = line.empty() ? w : line + " " + w;
+        if (hud_text_width(next, t) <= room) {
+            line = next;
+            continue;
+        }
+        if (line.empty() || (int)out->size() >= n) return false;
+        out->push_back(w);
+        if (hud_text_width(w, t) > hud_room(top + ((int)out->size() - 1) * t.pitch, t.cap)) return false;
+    }
+    return true;
+}
+
+struct HudStatus {
+    std::string text;  // the status as set (layout cache key)
+    const HudType* type = nullptr;
+    int top = 0;
+    std::vector<std::string> lines;
+};
+HudStatus s_hud_status;
+
+const HudStatus& hud_status(const char* text) {
+    HudStatus& st = s_hud_status;
+    if (st.type && st.text == text) return st;
+    st.text = text;
+    std::vector<std::string> words;
+    {
+        const std::string t = hud_text(text);
+        for (size_t a = 0; a < t.size();) {
+            size_t b = t.find(' ', a);
+            if (b == std::string::npos) b = t.size();
+            words.push_back(t.substr(a, b - a));
+            a = b + 1;
+        }
+    }
+    for (const HudType& t : HUD_TYPES)
+        for (int n = 1; n <= t.lines; n++)
+            if (hud_fit(words, t, n, &st.lines)) {
+                st.type = &t;
+                st.top = hud_status_top(t, n);
+                return st;
+            }
+    // Too long even small: what fits, ending in "...".
+    const HudType& t = HUD_TYPES[sizeof(HUD_TYPES) / sizeof(HUD_TYPES[0]) - 1];
+    hud_wrap(words, t, t.lines, &st.lines);
+    st.type = &t;
+    st.top = hud_status_top(t, t.lines);
+    std::string& last = st.lines.back();
+    const float room = hud_room(st.top + ((int)st.lines.size() - 1) * t.pitch, t.cap);
+    while (!last.empty() && hud_text_width(last + "...", t) > room) last.pop_back();
+    last += "...";
+    return st;
+}
+
+// The levels in the HUD's own parts: the outer segments are the battery (lit by its level, green while charging,
+// red when low; thinking and sending keep them for their own use), the orange arc's length is the Wi-Fi signal over
+// a dim track of its full length, and a second line under the state word says CHARGING or LOW POWER, or the percent
+// for a moment after a wake. Without a battery, or without a Wi-Fi link of its own, those parts are decoration.
+constexpr int HUD_NSEG = sizeof(HUD_SEGS) / sizeof(HUD_SEGS[0]);
+constexpr uint32_t HUD_GREEN = paint::GREEN, HUD_RED = paint::RED;
+struct HudLevels {
+    int lit = HUD_NSEG;    // the first segments lit, clockwise from 9 o'clock; the others dim
+    uint32_t lit_col = 0;  // 0: the state's colour
+    int arc = HUD_ARC_LEN;
+    bool track = false;
+    const char* line = nullptr;  // under the state word
+    uint32_t line_col = 0;
+    int key = 0;  // all of the above in one number: a change repaints the HUD
+};
+
+HudLevels hud_levels() {
+    static char pwr[16];
+    const ui::Levels& lv = status::levels();
+    HudLevels h;
+    int line = 0;
+    if (lv.battery >= 0) {
+        h.lit = std::clamp((int)std::lround(lv.battery * HUD_NSEG / 100.0f), 1, HUD_NSEG);
+        h.lit_col = lv.charging ? HUD_GREEN : status::battery_low() ? HUD_RED : 0;
+        if (lv.charging) h.line = "CHARGING", h.line_col = HUD_GREEN, line = 1;
+        else if (status::battery_low()) h.line = "LOW POWER", h.line_col = HUD_RED, line = 2;
+        else if (status::glance()) {
+            snprintf(pwr, sizeof(pwr), "PWR %d", std::clamp(lv.battery, 0, 100));
+            h.line = pwr, h.line_col = 0xFFFFFF, line = 3;
+        }
+    }
+    if (lv.wifi != ui::Wifi::None) {
+        h.track = true;
+        h.arc = lv.wifi == ui::Wifi::Good   ? HUD_ARC_LEN
+                : lv.wifi == ui::Wifi::Fair ? HUD_ARC_LEN * 2 / 3
+                : lv.wifi == ui::Wifi::Weak ? HUD_ARC_LEN / 3
+                                            : 0;
+    }
+    const int lit_col = h.lit_col == HUD_GREEN ? 1 : h.lit_col ? 2 : 0;
+    h.key = ((((h.lit * 4 + lit_col) * 128 + h.arc) * 2 + h.track) * 4 + line) * 128 + (line == 3 ? lv.battery : 0);
+    return h;
+}
+
+void hud_draw_cb(lv_event_t* e) {
+    lv_layer_t* layer = lv_event_get_layer(e);
+    const lv_color_t col = hud_color();
+    const lv_color_t orange = hex(paint::HUD_ORANGE);
+    const bool active = s_face != ui::Face::Idle;
+    // Under the quick panel the HUD is its dial: the tick band stays, dimmer; the core shrinks to the dial's middle;
+    // the rest of it goes ahead of the levels, which the panel draws where the segments were.
+    const float dial = shade::disc(), rest = 1 - paint::seg(dial, 0, 0.35f);
+    auto faded = [rest](float opa) { return (lv_opa_t)(opa * rest); };
+
+    // Tick ring: fine ticks, every fifth one longer, a few extra-long ones like the video.
+    for (int i = 0; i < HUD_TICKS; i++) {
+        const bool major = i % 5 == 0;
+        const bool tall = i % 23 == 7;
+        const float len = tall ? 22.0f : major ? 16.0f : 11.0f;
+        const float deg = i * 360.0f / HUD_TICKS;
+        const float keep = std::fabs(deg - 90) < HUD_DIAL_GAP / 2 ? rest : paint::lerp(1.0f, HUD_DIAL_TICKS, dial);
+        hud_line(layer, HUD_TICK_R - len, HUD_TICK_R, deg, 2, col, (lv_opa_t)((major || tall ? 230 : 150) * keep));
+    }
+    // Segmented ring. Thinking: one segment lit at a time, the rest dimmed. Sending: the segments light up one by
+    // one, clockwise from the top left, as what you said goes up.
+    // Otherwise the battery (hud_levels).
+    const HudLevels lvl = hud_levels();
+    for (int i = 0; i < HUD_NSEG && rest > 0; i++) {
+        const auto& sg = HUD_SEGS[i];
+        const bool chase = s_face == ui::Face::Think || sending();
+        const bool lit = sending() ? i < s_h.drawn_send : chase && i == s_h.chase;
+        if (lit) hud_arc(layer, HUD_SEG_R, 14, sg[0], sg[1], col, faded(60));
+        lv_opa_t opa = chase && !lit ? (lv_opa_t)70 : (lv_opa_t)LV_OPA_COVER;
+        lv_color_t c = col;
+        if (!chase && i >= lvl.lit) opa = 95;
+        else if (!chase && lvl.lit_col) c = hex(lvl.lit_col);
+        hud_arc(layer, HUD_SEG_R, 6, sg[0], sg[1], c, faded(opa));
+    }
+    hud_arc(layer, HUD_THIN_R, 2, 0, 360, col, faded(LV_OPA_20));
+    // Orange dots on the right: decoration. The orange arc: the Wi-Fi signal (hud_levels).
+    for (int i = 0; i < 5 && rest > 0; i++) {
+        const float a = (294 + i * 20) * PI / 180.0f;
+        draw_oval(layer, HUD_CX + std::cos(a) * HUD_DOT_R, HUD_CY + std::sin(a) * HUD_DOT_R, 5, 5, orange, faded(230));
+    }
+    if (lvl.track) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + HUD_ARC_LEN, orange, faded(95), true);
+    if (lvl.arc > 0) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + lvl.arc, orange, faded(255), true);
+    // Dotted ring.
+    for (int i = 0; i < 48 && rest > 0; i++) {
+        const float a = i * 7.5f * PI / 180.0f;
+        draw_oval(layer, HUD_CX + std::cos(a) * HUD_RING_R, HUD_CY + std::sin(a) * HUD_RING_R, 3, 3, col,
+                  faded(active ? 180 : 110));
+    }
+    // Core: a soft halo, the disc, an inner glow that brightens with the voice, a bright rim.
+    const float cr = paint::lerp(core_radius(), W * ui::DISC_DIAL / 2, dial);
+    const float glow = (active ? 0.5f : 0.2f) + 0.5f * s_h.level;
+    hud_arc(layer, cr + 3, 4, 0, 360, col, (lv_opa_t)(70 * glow));
+    hud_arc(layer, cr + 7, 4, 0, 360, col, (lv_opa_t)(35 * glow));
+    draw_oval(layer, HUD_CX, HUD_CY, cr * 2, cr * 2, hex(HUD_PAL[(int)s_face].core), LV_OPA_COVER);
+    draw_oval(layer, HUD_CX, HUD_CY, cr * 1.6f, cr * 1.6f, col,
+              (lv_opa_t)std::clamp(14.0f + 30.0f * active + 90.0f * s_h.level, 0.0f, 255.0f));
+    hud_arc(layer, cr, 3, 0, 360, col, (lv_opa_t)(active ? 255 : 150));
+
+    if (rest <= 0) return;  // the dial's: only the band and the core are the HUD's
+
+    lv_draw_label_dsc_t l;
+    lv_draw_label_dsc_init(&l);
+    l.text = HUD_TITLE;
+    l.opa = faded(255);
+    l.font = &font_hud_24;
+    l.letter_space = 7;
+    l.align = LV_TEXT_ALIGN_CENTER;
+    l.color = lv_color_white();
+    lv_area_t ta;
+    ta.x1 = HUD_CX - 150;
+    ta.x2 = HUD_CX + 150;
+    ta.y1 = HUD_CY - 15;
+    ta.y2 = ta.y1 + 30;
+    lv_draw_label(layer, &l, &ta);
+
+    // The handle of the swipe down: a marker at 12 o'clock, the one place on the bezel where a tick points inward. A
+    // bar over an arrow, as big as a fingertip: a tap on it opens the panel too.
+    {
+        paint::Painter p{layer};
+        p.alpha = rest;
+        p.rect(HUD_CX - 26, 0, 52, 44, 0, 0x000000);
+        p.rect(HUD_CX - 20, 10, 40, 5, 2, HUD_PAL[0].ring);
+        p.tri(HUD_CX - 20, 20, HUD_CX + 20, 20, HUD_CX, 38, HUD_PAL[0].ring);
+    }
+
+    // A hint or error in the state word's place and colour (the status label itself stays hidden).
+    if (s_want_status) {
+        const HudStatus& st = hud_status(lv_label_get_text(s_status));
+        for (size_t i = 0; i < st.lines.size(); i++) {
+            lv_draw_label_dsc_t hl;
+            lv_draw_label_dsc_init(&hl);
+            hl.text = st.lines[i].c_str();
+            hl.text_local = 1;
+            hl.opa = faded(255);
+            hl.font = st.type->font;
+            hl.letter_space = st.type->letter_space;
+            hl.align = LV_TEXT_ALIGN_CENTER;
+            hl.color = hud_color();
+            lv_area_t a;
+            a.x1 = HUD_CX - (int)HUD_TEXT_R;
+            a.x2 = HUD_CX + (int)HUD_TEXT_R;
+            a.y1 = st.top + (int)i * st.type->pitch;
+            a.y2 = a.y1 + lv_font_get_line_height(st.type->font);
+            lv_draw_label(layer, &hl, &a);
+        }
+        return;
+    }
+
+    // State word under the core, and the levels' line under it, placed as a hint's one or two lines.
+    uint32_t lc;
+    const char* label = hud_label(&lc);
+    const HudType& t = HUD_TYPES[0];
+    const int top = hud_status_top(t, lvl.line ? 2 : 1);
+    auto word = [&](const char* text, uint32_t c, int y) {
+        lv_draw_label_dsc_t sl;
+        lv_draw_label_dsc_init(&sl);
+        sl.text = text;
+        sl.opa = faded(255);
+        sl.font = t.font;
+        sl.letter_space = t.letter_space;
+        sl.align = LV_TEXT_ALIGN_CENTER;
+        sl.color = hex(c);
+        lv_area_t la;
+        la.x1 = HUD_CX - (int)HUD_TEXT_R;
+        la.x2 = HUD_CX + (int)HUD_TEXT_R;
+        la.y1 = y;
+        la.y2 = y + lv_font_get_line_height(t.font);
+        lv_draw_label(layer, &sl, &la);
+    };
+    word(label, lc, top);
+    if (lvl.line) word(lvl.line, lvl.line_col, top + t.pitch);
+}
+
+void hud_invalidate_box(float cx, float cy, float r) {
+    lv_area_t a;
+    a.x1 = (int32_t)(cx - r);
+    a.y1 = (int32_t)(cy - r);
+    a.x2 = (int32_t)(cx + r) + 1;
+    a.y2 = (int32_t)(cy + r) + 1;
+    lv_obj_invalidate_area(s_hud, &a);
+}
+
+void hud_invalidate_seg(int i) {
+    if (i < 0) return;
+    lv_area_t a;
+    lv_draw_arc_get_area(HUD_CX, HUD_CY, (uint16_t)(HUD_SEG_R + 7), HUD_SEGS[i][0] % 360, HUD_SEGS[i][1] % 360, 14,
+                         false, &a);
+    lv_area_increase(&a, 3, 3);
+    lv_obj_invalidate_area(s_hud, &a);
+}
+
+void hud_tick() {
+    const uint32_t now = lv_tick_get();
+    // A new state, hint, Wi-Fi state, levels or call state: one full repaint.
+    const int send_segs = sending() ? (int)std::ceil(s_send * HUD_NSEG - 0.001f) : -1;
+    const int levels = hud_levels().key;
+    if ((int)s_face != s_h.drawn_face || s_want_status != s_h.drawn_status || hud_wifi() != s_h.drawn_wifi ||
+        s_call_open != s_h.drawn_call || send_segs != s_h.drawn_send || levels != s_h.drawn_levels) {
+        s_h.drawn_send = send_segs;
+        s_h.drawn_face = (int)s_face;
+        s_h.drawn_status = s_want_status;
+        s_h.drawn_wifi = hud_wifi();
+        s_h.drawn_levels = levels;
+        s_h.drawn_call = s_call_open;
+        s_h.chase = s_face == ui::Face::Think ? 0 : -1;
+        s_h.chase_at = now;
+        if (s_face != ui::Face::Listen && s_face != ui::Face::Speak) s_h.level = 0;
+        s_h.drawn_core = core_radius();
+        lv_obj_invalidate(s_hud);
+        return;
+    }
+    if (s_face == ui::Face::Think) {
+        if (now - s_h.chase_at >= (uint32_t)HUD_CHASE_MS) {
+            s_h.chase_at = now;
+            hud_invalidate_seg(s_h.chase);
+            s_h.chase = (s_h.chase + 1) % HUD_NSEG;
+            hud_invalidate_seg(s_h.chase);
+        }
+        return;
+    }
+    if (s_face != ui::Face::Listen && s_face != ui::Face::Speak) return;  // standby / online: nothing moves
+    if (sending()) return;  // the core holds still while what you said goes up
+    if (now - s_h.frame_at < (uint32_t)HUD_FRAME_MS) return;
+    s_h.frame_at = now;
+    const float lvl = s_face == ui::Face::Listen ? std::min(1.0f, audio::mic_level() * 1.6f)
+                                                 : std::min(1.0f, audio::out_level() * 1.4f);
+    const float before = s_h.level;
+    s_h.level = approach(s_h.level, lvl, lvl > s_h.level ? 0.6f : 0.3f);
+    if (s_h.level < 0.01f) s_h.level = 0;
+    if (std::fabs(s_h.level - before) < 0.02f && s_h.level != 0) return;  // too small to see
+    if (s_h.level == before) return;
+    const float cr = core_radius();
+    hud_invalidate_box(HUD_CX, HUD_CY, std::max(cr, s_h.drawn_core) + 13);
+    s_h.drawn_core = cr;
+}
+
+// ------------------------------------------------------------ call buttons ---
+// While a conversation is on (ui::set_call_buttons): Mute and Hang up at the bottom. Big
+// enough for a thumb: 92 px (about 7 mm) and 10 px more round each that still counts. They take their own taps, so
+// one on them never reaches the home screen under them.
+constexpr int CALL_D = 92, CALL_Y = 392, CALL_DX = 62, CALL_EXT = 10;
+static_assert(CALL_Y - CALL_D / 2 - CALL_EXT == ui::CALL_TOP, "ui.h CALL_TOP is the buttons' top");
+constexpr uint32_t HANG_RED = 0xE5484D, HANG_RED_DOWN = 0xB8343A, MUTE_BG = 0x2A2A2E, MUTE_BG_DOWN = 0x4A4A50;
+lv_obj_t* s_call_btn[2] = {};  // Mute, Hang up
+
+void call_draw_cb(lv_event_t* e) {
+    lv_obj_t* o = lv_event_get_target_obj(e);
+    lv_area_t c;
+    lv_obj_get_coords(o, &c);
+    paint::Painter p{lv_event_get_layer(e)};
+    const float cx = (c.x1 + c.x2) / 2.0f, cy = (c.y1 + c.y2) / 2.0f, r = CALL_D / 2.0f;
+    const bool down = lv_obj_has_state(o, LV_STATE_PRESSED);
+    if (o == s_call_btn[1]) {
+        p.disc(cx, cy, r, down ? HANG_RED_DOWN : HANG_RED);
+        p.hangup(cx, cy, 48, paint::WHITE);
+    } else if (s_jarvis) {  // in the HUD's colours: its cyan outline, filled while muted
+        p.disc(cx, cy, r, s_call_muted ? paint::HUD_CYAN : paint::HUD_SHEET, down ? 200 : 255);
+        p.ring(cx, cy, r - 1.5f, 3, paint::HUD_CYAN);
+        p.mic(cx, cy, 40, s_call_muted ? paint::HUD_SHEET : paint::HUD_CYAN, 255, s_call_muted);
+    } else {  // white while the microphone is off
+        p.disc(cx, cy, r, s_call_muted ? (down ? paint::G1 : paint::WHITE) : (down ? MUTE_BG_DOWN : MUTE_BG));
+        p.mic(cx, cy, 40, s_call_muted ? paint::BLACK : paint::WHITE, 255, s_call_muted);
+    }
+}
+
+void call_event_cb(lv_event_t* e) {
+    lv_obj_t* o = lv_event_get_target_obj(e);
+    switch (lv_event_get_code(e)) {
+        case LV_EVENT_PRESSED:
+        case LV_EVENT_RELEASED:
+        case LV_EVENT_PRESS_LOST:
+            lv_obj_invalidate(o);  // the pressed colour
+            break;
+        case LV_EVENT_CLICKED:  // a held press counts too: these are meant
+            if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::Mute);
+            break;
+        default: break;
+    }
+}
+
+// ------------------------------------------------------------ plumbing ---
+
+void apply_visibility() {
+    status::refresh();  // the levels' parts follow the scene, the layout and hints
+    auto vis = [](lv_obj_t* o, bool on) {
+        if (!o) return;
+        if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    // The quick panel's dial has the place round the home screen's middle, and round a disc the settings have it
+    // too: the words, the wave and the call's buttons give way while they show. (The sheet and, elsewhere, the
+    // settings are drawn over them.)
+    const bool over = (shade::dial() && shade::shown()) || (s_custom && s_custom->disc_r && wizard::shown());
+    for (lv_obj_t* b : s_call_btn) vis(b, s_call_on && !s_scrolling && !over);
+    if (s_custom) {
+        // Only the provider's screen (no swiping): it shows the state itself. Hints and errors and the word pill
+        // (captions) on top of it. Idle: no words. A hint or error goes where the scene says (the scene adjusts
+        // to make room for it), unless the call's buttons have that place.
+        vis(s_tv, false);
+        vis(s_hud, false);
+        vis(s_sky, true);
+        const bool idle = s_face == ui::Face::Idle;
+        // Hints on black, at most two lines wide enough for the round screen there.
+        lv_obj_set_style_text_color(s_status, hex(idle ? 0xB0B0B0 : 0xD0D0D0), 0);
+        lv_obj_set_width(s_status, s_custom->hint_w);
+        lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, s_custom->hint_y);
+        vis(s_status, s_want_status && !over && !s_call_on);
+        vis(s_pill, s_want_pill && !over);
+        vis(s_you, false);
+        vis(s_you_text, false);
+        vis(s_wave, false);
+        lv_obj_set_pos(s_pill, (W - PILL_W) / 2, PILL_Y_BRIEF - PILL_H / 2);
+        return;
+    }
+    vis(s_sky, false);
+    lv_obj_set_style_text_color(s_status, hex(0xD0D0D0), 0);
+    if (s_jarvis) {
+        // Only the HUD: no avatars (so no swiping), no words, no waveform. The HUD draws hints in the state
+        // word's place itself, so the status label stays hidden.
+        vis(s_tv, false);
+        vis(s_hud, true);
+        vis(s_status, false);
+        vis(s_pill, false);
+        vis(s_you, false);
+        vis(s_you_text, false);
+        vis(s_wave, false);
+        return;
+    }
+    vis(s_tv, true);
+    vis(s_hud, false);
+    lv_obj_set_width(s_status, 380);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_font(s_status, &font_ui_24, 0);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - 12);
+    const bool convo = s_layout == ui::Layout::Convo;
+    vis(s_status, s_want_status && !s_scrolling && !convo && !over);
+    vis(s_pill, s_want_pill && !s_scrolling && !over);
+    vis(s_you, s_want_you && !s_scrolling && convo && !over);
+    vis(s_you_text, s_want_you && !s_scrolling && convo && !over);
+    vis(s_wave, convo && !s_scrolling && !over);
+    const int pill_y = convo ? PILL_Y_CONVO : (is_group(s_page) ? PILL_Y_GROUP : PILL_Y_BRIEF);
+    lv_obj_set_pos(s_pill, (W - PILL_W) / 2, pill_y - PILL_H / 2);
+}
+
+// The status line: the tutorial's caption while there is one (a lesson's words outlast the app's hints and a page
+// change), else the app's.
+void show_status() {
+    const char* cap = tutorial::caption();
+    const char* text = cap ? cap : s_status_text.c_str();
+    s_want_status = *text != 0;
+    if (s_want_status && std::strcmp(lv_label_get_text(s_status), text) != 0) lv_label_set_text(s_status, text);
+    if (s_jarvis && s_hud) lv_obj_invalidate(s_hud);  // a new hint replacing another one
+    apply_visibility();
+}
+
+void reset_anim() {
+    s_a = AnimState{};
+    s_a.lay = s_layout == ui::Layout::Convo ? 1.0f : 0.0f;
+    s_a.next_blink = lv_tick_get() + 1500;
+    s_a.next_look = lv_tick_get() + 1200;
+    s_a.t0 = lv_tick_get();
+    memset(s_bars, 0, sizeof(s_bars));
+    s_dirty_valid = false;
+}
+
+void invalidate_avatar() {
+    if (s_page >= (int)s_pages.size()) return;
+    lv_obj_t* av = s_pages[s_page].av;
+    Pose p = pose_for(s_page);
+    lv_area_t a = avatar_bounds(s_page, p);
+    lv_area_t c;
+    lv_obj_get_coords(av, &c);
+    lv_area_move(&a, c.x1, c.y1);
+    lv_area_t u = a;
+    if (s_dirty_valid) {
+        u.x1 = std::min(u.x1, s_dirty_prev.x1);
+        u.y1 = std::min(u.y1, s_dirty_prev.y1);
+        u.x2 = std::max(u.x2, s_dirty_prev.x2);
+        u.y2 = std::max(u.y2, s_dirty_prev.y2);
+    }
+    s_dirty_prev = a;
+    s_dirty_valid = true;
+    lv_obj_invalidate_area(av, &u);
+}
+
+// The answer dots sit under the status tab, which moves as it dims; they give way to the glance and a conversation.
+void place_news_dots() {
+    const int y = status::news_y();
+    const bool shown = status::news_shown() && shade::disc() <= 0;  // the dial's status has their place
+    if (y == s_news_y && shown == s_news_shown) return;
+    s_news_y = y;
+    s_news_shown = shown;
+    for (const Page& pg : s_pages) {
+        if (!pg.dot) continue;
+        lv_obj_set_y(pg.dot, y - NEWS_DOT / 2);
+        lv_obj_set_style_opa(pg.dot, shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+// ------------------------------------------------------------ swipe down ---
+// The quick panel (shade.cpp) comes down with a finger that presses in the upper part of a home screen and moves down,
+// more than sideways, in any phase of a conversation. Measured from the press point, as the sideways swipe is (this
+// touch panel's readings make LVGL's own gesture detection unreliable). Once it is a pull, LVGL waits for the
+// release, so the press can't also end as a tap, a hold or a sideways swipe, and the finger is followed from here
+// every tick. A tap nearer the top does what a pull let go does: the panel comes down by itself.
+constexpr int PULL_BAND = 180;         // a pull starts above this: the upper 40% of the screen, not just by the edge
+constexpr int TAP_BAND = 120;          // a tap opens it above this; below, a tap talks
+constexpr int PULL_START = 10;         // down this far, and more than sideways
+constexpr float TAB_STRETCH = 46;      // normal mode: the tab stretches this far before the sheet comes (status-g-pull)
+constexpr uint32_t WAKE_GUARD_MS = 800;  // the touch that woke the puck from light sleep only wakes it (app.cpp)
+
+struct Pull {
+    lv_indev_t* indev = nullptr;
+    lv_point_t from{};
+    bool armed = false;  // pressed in the band: may become a pull
+    bool on = false;     // it is one: the finger holds the panel
+    bool tap = false;    // pressed in the tap band and not moved off as a swipe: a tap here opens the panel
+};
+Pull s_pull;
+bool s_dimmed = false;  // ui::dimmed() until ui::woke()
+uint32_t s_woke_at = 0;
+
+
+// How far the panel is open with the finger dy px below where it pressed.
+float pull_open(int dy) {
+    const float d = ui::tab_home() ? dy - TAB_STRETCH : (float)dy;
+    return std::max(0.0f, d) / H;
+}
+
+void pull_press(lv_point_t p) {
+    s_pull.indev = lv_indev_active();
+    s_pull.from = p;
+    s_pull.on = false;
+    s_pull.armed = p.y < PULL_BAND && !s_dimmed && lv_tick_elaps(s_woke_at) >= WAKE_GUARD_MS && !shade::shown();
+    s_pull.tap = s_pull.armed && p.y < TAP_BAND;
+}
+
+void pull_move(lv_point_t p) {
+    if (!s_pull.armed || s_pull.on) return;
+    const int dx = p.x - s_pull.from.x, dy = p.y - s_pull.from.y;
+    const ui::PullIs j = ui::pull_judge(s_pull.from.y, dx, dy);
+    if (s_scrolling || j == ui::PullIs::No) {
+        s_pull.armed = false;  // a sideways swipe, or up
+        s_pull.tap = false;
+        status::tab_pull(0);
+        return;
+    }
+    if (ui::tab_home()) status::tab_pull(std::min((float)std::max(dy, 0), TAB_STRETCH));  // from the first pixels
+    if (j == ui::PullIs::Yes) {
+        s_pull.on = true;
+        s_pull.tap = false;
+        lv_indev_wait_release(s_pull.indev);
+        ui::pull_follow(dy);
+    }
+}
+
+void pull_release() {
+    if (s_pull.armed && !s_pull.on) status::tab_pull(0);
+    s_pull.armed = false;
+}
+
+// The panel closes under a pull (the screen dimmed, another screen): the finger, still down, holds nothing.
+void drop_pull() {
+    s_pull = Pull{};
+    status::tab_pull(0);
+}
+
+// Every tick while a pull is on: the finger, read from its input device, until it lifts.
+void pull_tick() {
+    if (!s_pull.on) return;
+    lv_point_t p{};
+    lv_indev_get_point(s_pull.indev, &p);
+    ui::pull_follow(p.y - s_pull.from.y);
+    if (lv_indev_get_state(s_pull.indev) == LV_INDEV_STATE_RELEASED) {
+        s_pull = Pull{};
+        status::tab_pull(0);
+        shade::let_go();
+    }
+}
+
+void tick_cb(lv_timer_t*) {
+    pull_tick();
+    shade::tick();
+    wizard::tick();
+    status::tick();
+    tutorial::tick();
+    if (s_custom) return;  // the provider's scene has its own timer (set_scene)
+    if (shade::covers() || wizard::covers() || tutorial::covers()) return;  // over all of it: nothing under it needs drawing
+    if (s_jarvis) {
+        hud_tick();
+        return;
+    }
+    place_news_dots();
+    if (s_pages.empty() || s_scrolling) return;
+    const uint32_t now = lv_tick_get();
+
+    // Layout morph.
+    const float lay_t = s_layout == ui::Layout::Convo ? 1.0f : 0.0f;
+    const float prev_lay = s_a.lay;
+    s_a.lay = std::fabs(lay_t - s_a.lay) < 0.01f ? lay_t : approach(s_a.lay, lay_t, 0.22f);
+    const float brief_t = s_want_status ? BRIEF_CY : H / 2.0f;
+    const float prev_brief = s_brief_cy;
+    s_brief_cy = std::fabs(brief_t - s_brief_cy) < 0.5f ? brief_t : approach(s_brief_cy, brief_t, 0.22f);
+
+    // Blink (occasionally double).
+    if (now >= s_a.next_blink && s_a.blink_start == 0) s_a.blink_start = now;
+    if (s_a.blink_start) {
+        float bt = (now - s_a.blink_start) / 150.0f;
+        if (bt >= 1.0f) {
+            s_a.blink = 0;
+            s_a.blink_start = 0;
+            if (!s_a.double_blink && frand() < 0.2f) {
+                s_a.double_blink = true;
+                s_a.next_blink = now + 120;
+            } else {
+                s_a.double_blink = false;
+                s_a.next_blink = now + 2500 + (uint32_t)(frand() * 3500);
+            }
+        } else {
+            s_a.blink = std::sin(PI * bt);
+        }
+    }
+
+    // Gaze.
+    if (now >= s_a.next_look) {
+        if (s_face == ui::Face::Listen) {
+            s_a.look_tx = 0.06f;
+            s_a.look_ty = 0.0f;
+        } else if (s_face == ui::Face::Think) {
+            s_a.look_tx = (frand() - 0.5f) * 0.16f;
+            s_a.look_ty = -0.07f;
+        } else {
+            s_a.look_tx = frand() < 0.4f ? 0 : (frand() - 0.5f) * 0.14f;
+            s_a.look_ty = (frand() - 0.5f) * 0.08f;
+        }
+        s_a.next_look = now + 900 + (uint32_t)(frand() * 2800);
+    }
+    s_a.look_x = approach(s_a.look_x, s_a.look_tx, 0.18f);
+    s_a.look_y = approach(s_a.look_y, s_a.look_ty, 0.18f);
+
+    // Audio reactivity.
+    float lvl = 0;
+    if (s_face == ui::Face::Speak) lvl = audio::out_level();
+    else if (s_face == ui::Face::Listen) lvl = audio::mic_level() * 0.5f;
+    s_a.level = approach(s_a.level, lvl, 0.35f);
+    if (custom_page()) {
+        // Yours while listening, and while thinking or speaking too when duplex echo cancellation is active;
+        // without it the mic hears the speaker, so listening only. The reply's while it speaks.
+        const bool yours = s_face == ui::Face::Listen ? !sending()
+                           : (s_face == ui::Face::Speak || s_face == ui::Face::Think) && audio::duplex();
+        const float mic_in = s_override_mic >= 0 ? s_override_mic : audio::mic_level();
+        const float out_in = s_override_out >= 0 ? s_override_out : audio::out_level();
+        const float mic = yours ? std::min(1.0f, mic_in * 1.6f) : 0.0f;
+        const float reply = s_face == ui::Face::Speak ? std::min(1.0f, out_in * 1.4f) : 0.0f;
+        s_a.mic = approach(s_a.mic, mic, mic > s_a.mic ? 0.5f : 0.2f);
+        s_a.reply = approach(s_a.reply, reply, 0.45f);
+        for (int i = 0; i < 4; i++) s_a.w[i] = approach(s_a.w[i], i == (int)s_face ? 1.0f : 0.0f, 0.26f);
+    }
+
+    // Think morph (convo layout only).
+    const bool morph = (s_face == ui::Face::Think || sending()) && s_layout == ui::Layout::Convo && !custom_page();
+    // The fill moves smoothly toward the upload's progress (it arrives in ~1 s steps).
+    if (!sending()) s_a.send = -1;
+    else s_a.send = s_a.send < 0 ? s_send : approach(s_a.send, s_send, 0.25f);
+    if (morph) {
+        if (s_a.think_exit || s_a.think == 0) {
+            if (s_a.think == 0) {
+                s_a.t0 = now;
+                s_a.think = 0.4f;  // the collapse runs from 0.4 to 1
+            }
+            s_a.think_exit = false;
+        }
+        s_a.think = std::min(1.0f, s_a.think + 0.033f / 0.75f);
+    } else if (s_a.think > 0) {
+        if (!s_a.think_exit) {
+            s_a.think_exit = true;
+            s_a.think = std::max(s_a.think, 0.4f);
+        }
+        s_a.think = std::max(0.0f, s_a.think - 0.033f / 0.3f);
+        if (s_a.think <= 0.4f) s_a.think = 0;
+        if (s_a.think == 0) s_a.think_exit = false;
+    }
+
+    if (std::fabs(prev_lay - s_a.lay) > 0.0001f || prev_brief != s_brief_cy) {
+        lv_obj_invalidate(s_pages[s_page].tile);
+        s_dirty_valid = false;
+    } else {
+        invalidate_avatar();
+    }
+
+    // Live waveform: every bar follows the current level (taller in the middle, a little random per bar), so it
+    // stays in place and falls flat as soon as the voice stops. A scrolling history kept moving for 2 s after the
+    // voice had ended, which looked out of sync.
+    if (now - s_last_bar >= 50) {
+        s_last_bar = now;
+        float v = 0;
+        if (s_face == ui::Face::Listen && !sending()) v = s_override_mic >= 0 ? s_override_mic : audio::mic_level();
+        else if (s_face == ui::Face::Speak) v = s_override_out >= 0 ? s_override_out : audio::out_level();
+        if (v <= 0.02f) v = 0;
+        for (int i = 0; i < WAVE_BARS; i++) {
+            const float env = 0.3f + 0.7f * std::sin(PI * (i + 0.5f) / WAVE_BARS);
+            const float target = v > 0 ? std::min(1.0f, v * env * (0.5f + 0.7f * frand())) : 0.0f;
+            s_bars[i] = approach(s_bars[i], target, target > s_bars[i] ? 0.6f : 0.35f);
+            if (s_bars[i] < 0.01f) s_bars[i] = 0;
+        }
+        if (s_layout == ui::Layout::Convo || s_a.lay > 0) lv_obj_invalidate(s_wave);
+    }
+}
+
+// The home screens' touches: tap, press and hold, and the start of a swipe down.
+void tile_event_cb(lv_event_t* e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_SHORT_CLICKED) {
+        if (s_pull.tap && !shade::shown()) {
+            s_pull.tap = false;
+            shade::open();
+        } else if (s_cb.on_tap) s_cb.on_tap();
+        return;
+    }
+    if (code == LV_EVENT_LONG_PRESSED) {
+        pull_release();
+        s_pull.tap = false;
+        if (s_cb.on_long_press) s_cb.on_long_press();
+        return;
+    }
+    lv_point_t p{};
+    lv_indev_get_point(lv_indev_active(), &p);
+    if (code == LV_EVENT_PRESSED) pull_press(p);
+    else if (code == LV_EVENT_PRESSING) pull_move(p);
+    else pull_release();  // released or lost
+}
+
+void home_events(lv_obj_t* o) {
+    for (lv_event_code_t c : {LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_PRESSED, LV_EVENT_PRESSING,
+                              LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(o, tile_event_cb, c, nullptr);
+}
+
+// A swipe between bots: past this many pixels sideways, the finger lifting moves to the next page.
+constexpr int SWIPE_PX = 40;
+
+void tv_event_cb(lv_event_t* e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_SCROLL_THROW_BEGIN) {
+        // The finger lifted mid-drag. LVGL turns the page only past half the screen (233 px) or on a flick it
+        // predicts from the last few touch readings, and this panel tends to report the finger standing still just
+        // before it lifts: a short, normal swipe snapped back and took several tries. Decide here from the
+        // distance alone.
+        const int drag = lv_obj_get_scroll_x(s_tv) - s_page * W;
+        const int n = (int)s_pages.size();
+        const int to = drag >= SWIPE_PX ? s_page + 1 : drag <= -SWIPE_PX ? s_page - 1 : s_page;
+        if (to != s_page && to >= 0 && to < n) {
+            lv_indev_reset(lv_indev_active(), s_tv);  // no throw or snap back from LVGL
+            lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
+        }
+    } else if (code == LV_EVENT_SCROLL_BEGIN) {
+        s_scrolling = true;
+        apply_visibility();
+    } else if (code == LV_EVENT_SCROLL_END) {
+        s_scrolling = false;
+        lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
+        int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
+        if (idx != s_page) {
+            s_page = idx;
+            reset_anim();
+            s_want_pill = s_want_you = false;
+            s_status_text.clear();
+            show_status();
+            if (s_cb.on_page) s_cb.on_page(idx);
+        }
+        apply_visibility();
+    }
+}
+
+void style_plain(lv_obj_t* o) {
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, uint32_t color) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, hex(color), 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+
+void notice_event_cb(lv_event_t* e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_SHORT_CLICKED && s_cb.on_tap) s_cb.on_tap();
+    // Shown only while a finger is on the screen (e.g. the setup password for a laptop that can't scan).
+    if (s_notice_reveal.empty() || !s_notice_body) return;
+    if (code == LV_EVENT_LONG_PRESSED) lv_label_set_text(s_notice_body, s_notice_reveal.c_str());
+    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) lv_label_set_text(s_notice_body, s_notice_text.c_str());
+}
+
+// A notice's chip: a tap of its own, not the notice's.
+constexpr int CHIP_H = 44;
+constexpr uint32_t CHIP_BG = 0x2A2A2E, CHIP_BG_DOWN = 0x4A4A50;
+// What a notice's rows may take of the round screen's height: past it, the first and last rows' ends would be off its
+// edge.
+constexpr int NOTICE_MAX_H = 396;
+constexpr int NOTICE_QR = 240, NOTICE_QR_MIN = 180;
+void chip_event_cb(lv_event_t*) {
+    if (s_cb.on_action) s_cb.on_action(ui::Action::Chip);
+}
+
+}  // namespace
+
+namespace ui {
+
+Face face() { return s_face; }
+const CustomScene* custom_scene() { return s_custom; }
+const CustomScene* disc_scene() { return s_custom && s_custom->disc_r ? s_custom : nullptr; }
+bool tab_home() { return !s_jarvis && !disc_scene(); }
+bool hint_shown() { return s_want_status; }
+const Callbacks& callbacks() { return s_cb; }
+void panel_changed() { apply_visibility(); }
+std::string hud_letters(const std::string& s) { return hud_text(s); }
+void caption_changed() { show_status(); }
+
+void set_covered(lv_event_t* e) {
+    auto* info = static_cast<lv_cover_check_info_t*>(lv_event_get_param(e));
+    if (info->res != LV_COVER_RES_MASKED) info->res = LV_COVER_RES_COVER;  // masked: the corners clipped, LVGL's call
+}
+
+PullIs pull_judge(int y0, int dx, int dy) {
+    // A thumb's swipe down arcs: only one more sideways than down is a sideways swipe (as LVGL takes it, for the bots).
+    if (y0 >= PULL_BAND || dy <= -PULL_START || (std::abs(dx) >= PULL_START && std::abs(dx) > dy)) return PullIs::No;
+    return dy >= PULL_START && dy > std::abs(dx) ? PullIs::Yes : PullIs::Maybe;
+}
+
+float pull_follow(int dy) {
+    if (ui::tab_home()) status::tab_pull(std::clamp((float)dy, 0.0f, TAB_STRETCH));
+    const float open = pull_open(dy);
+    shade::follow(open);
+    return open;
+}
+
+bool make_way() {
+    if (s_notice) return false;
+    drop_pull();
+    shade::close(false);
+    wizard::close();
+    tutorial::end();
+    hide_assistants();
+    return true;
+}
+
+bool screen_free() {
+    return !shade::shown() && !wizard::shown() && !tutorial::shown() && !s_notice &&
+           !s_scrolling;
+}
+
+void draw_face(lv_layer_t* layer, int idx, float cx, float cy, float size, lv_opa_t opa) {
+    if (idx < 0 || idx >= (int)s_pages.size()) return;
+    const Member& m = s_pages[idx].members.back();
+    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw) {
+        ext::PagePose q{};
+        q.cx = cx;
+        q.cy = cy;
+        q.size = size;
+        q.send = -1;
+        q.face = ui::Face::Idle;
+        q.w[0] = 1;
+        q.still = true;
+        cr->draw(layer, m.shape, m.color, photos::get(m.agent), q, opa);
+        return;
+    }
+    if (photos::get(m.agent)) draw_ring(layer, m.color, cx, cy, size, 0, idle_t(), opa);
+    draw_body(layer, m, cx, cy, size, m.tilt, opa);
+    draw_eyes(layer, m, cx, cy, size, m.tilt, 0, 0, 0, opa);
+}
+
+uint32_t page_color() { return s_page < (int)s_pages.size() ? s_pages[s_page].color : ORP_COLOR; }
+float face_y() { return is_group(s_page) ? GROUP_CY : BRIEF_CY; }
+
+void nudge_pages(float px) {
+    if (!s_scrolling) lv_obj_scroll_to_x(s_tv, s_page * W + (int32_t)lroundf(px), LV_ANIM_OFF);
+}
+
+void init(const Callbacks& cb) {
+    s_cb = cb;
+    lv_obj_t* scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_tv = lv_tileview_create(scr);
+    lv_obj_set_size(s_tv, W, H);
+    lv_obj_set_style_bg_opa(s_tv, LV_OPA_TRANSP, 0);
+    lv_obj_set_scrollbar_mode(s_tv, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_BEGIN, nullptr);
+    lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_END, nullptr);
+    lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_THROW_BEGIN, nullptr);
+
+    s_hud = lv_obj_create(scr);
+    style_plain(s_hud);
+    lv_obj_set_size(s_hud, W, H);
+    lv_obj_add_flag(s_hud, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_hud, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_hud, hud_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+    home_events(s_hud);
+
+    s_sky = lv_obj_create(scr);
+    style_plain(s_sky);
+    lv_obj_set_size(s_sky, W, H);
+    lv_obj_add_flag(s_sky, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_sky, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_sky, custom_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_add_event_cb(s_sky, custom_cover_cb, LV_EVENT_COVER_CHECK, nullptr);
+    home_events(s_sky);
+    // Labels aren't clickable: a tap on them still reaches the sky object under them.
+
+    s_status = make_label(scr, &font_ui_24, 0xD0D0D0);
+    lv_obj_set_width(s_status, 380);
+    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - 12);
+
+    // What you said: centred across the top, up to two lines.
+    s_you = make_label(scr, &font_ui_24, 0x9A9A9A);
+    lv_label_set_text(s_you, "You");
+    lv_obj_align(s_you, LV_ALIGN_TOP_MID, 0, 58);
+    s_you_text = make_label(scr, &font_ui_24, 0xFFFFFF);
+    lv_obj_set_width(s_you_text, 330);
+    lv_obj_set_style_text_align(s_you_text, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_you_text, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(s_you_text, 64);
+    lv_obj_align(s_you_text, LV_ALIGN_TOP_MID, 0, 88);
+
+    s_wave = lv_obj_create(scr);
+    style_plain(s_wave);
+    lv_obj_set_size(s_wave, WAVE_W, WAVE_H);
+    lv_obj_set_pos(s_wave, WAVE_X, (int)CONVO_CY - WAVE_H / 2);
+    lv_obj_add_event_cb(s_wave, wave_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+
+    s_pill = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_pill);
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_pill, PILL_W, PILL_H);
+    lv_obj_set_style_radius(s_pill, PILL_H / 2, 0);
+    lv_obj_set_style_bg_color(s_pill, hex(0x141414), 0);
+    lv_obj_set_style_bg_opa(s_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_pill, hex(0x3A3A3A), 0);
+    lv_obj_set_style_border_width(s_pill, 2, 0);
+    lv_obj_set_style_clip_corner(s_pill, true, 0);
+    s_pre = make_label(s_pill, &font_rsvp_38, 0xFFFFFF);
+    s_orp = make_label(s_pill, &font_rsvp_38, ORP_COLOR);
+    s_post = make_label(s_pill, &font_rsvp_38, 0xFFFFFF);
+
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t* b = s_call_btn[i] = lv_obj_create(scr);
+        style_plain(b);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(b, CALL_D, CALL_D);
+        lv_obj_set_pos(b, W / 2 + (i ? CALL_DX : -CALL_DX) - CALL_D / 2, CALL_Y - CALL_D / 2);
+        lv_obj_set_ext_click_area(b, CALL_EXT);
+        lv_obj_add_event_cb(b, call_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+        for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED})
+            lv_obj_add_event_cb(b, call_event_cb, c, nullptr);
+    }
+
+    status::init(scr);    // over the home screens
+    tutorial::init(scr);  // over them and the status
+    shade::init(scr);     // over all of those: a lesson pulls it down
+    wizard::init(scr);  // over all of it
+    s_news_y = status::news_y();
+    build();
+    lv_timer_create(tick_cb, 33, nullptr);
+}
+
+void build() {
+    lv_obj_clean(s_tv);
+    s_pages.clear();
+    // With no Grok Bot roster yet, show one grey placeholder so taps (sign in) still land.
+    static const Bot placeholder = [] {
+        Bot b;
+        b.color = 0x777777;
+        return b;
+    }();
+    std::vector<const Bot*> roster = bots::visible();
+    if (roster.empty()) roster.push_back(&placeholder);
+    int col = 0;
+    for (const Bot* bp : roster) {
+        const Bot& b = *bp;
+        Page pg;
+        pg.color = shapes::body_color(b.shape, b.color);
+        if (!b.members.empty()) {
+            for (const auto& id : b.members) {
+                const Bot* m = bots::find(id);
+                if (m && pg.members.size() < 2)
+                    pg.members.push_back({m->shape, shapes::body_color(m->shape, m->color), m->tilt, m->remote_id});
+            }
+            if (pg.members.size() < 2) pg.members = {{b.shape, pg.color, b.tilt, b.remote_id}};
+            else pg.name = b.name;
+        } else {
+            pg.members.push_back({b.shape, pg.color, b.tilt, b.remote_id});
+        }
+        pg.tile = lv_tileview_add_tile(s_tv, col, 0, (lv_dir_t)(LV_DIR_LEFT | LV_DIR_RIGHT));
+        lv_obj_set_user_data(pg.tile, (void*)(intptr_t)col);
+        lv_obj_set_style_bg_opa(pg.tile, LV_OPA_TRANSP, 0);
+        home_events(pg.tile);
+        pg.av = lv_obj_create(pg.tile);
+        style_plain(pg.av);
+        lv_obj_set_size(pg.av, W, H);
+        lv_obj_set_user_data(pg.av, (void*)(intptr_t)col);
+        lv_obj_add_event_cb(pg.av, avatar_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+        // Above the face (raised by the status hint that comes with it), in the bot's colour; moves with the page.
+        pg.id = b.remote_id;
+        pg.dot = lv_obj_create(pg.tile);
+        style_plain(pg.dot);
+        lv_obj_set_size(pg.dot, NEWS_DOT, NEWS_DOT);
+        lv_obj_set_pos(pg.dot, (W - NEWS_DOT) / 2, s_news_y - NEWS_DOT / 2);
+        lv_obj_set_style_opa(pg.dot, s_news_shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_radius(pg.dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(pg.dot, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(pg.dot, hex(pg.color), 0);
+        if (pg.id.empty() || std::find(s_news.begin(), s_news.end(), pg.id) == s_news.end())
+            lv_obj_add_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
+        s_pages.push_back(pg);
+        col++;
+    }
+    if (s_page >= (int)s_pages.size()) s_page = 0;
+    if (!s_pages.empty()) lv_tileview_set_tile_by_index(s_tv, s_page, 0, LV_ANIM_OFF);
+    reset_anim();
+    apply_visibility();
+}
+
+int page() { return s_page; }
+int page_count() { return (int)s_pages.size(); }
+
+void set_news(const std::vector<std::string>& agent_ids) {
+    s_news = agent_ids;
+    for (auto& pg : s_pages) {
+        if (!pg.dot) continue;
+        const bool on = !pg.id.empty() && std::find(s_news.begin(), s_news.end(), pg.id) != s_news.end();
+        if (on) lv_obj_remove_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void go_to(int index, bool animate) {
+    if (index < 0 || index >= (int)s_pages.size()) return;
+    lv_tileview_set_tile_by_index(s_tv, index, 0, animate ? LV_ANIM_ON : LV_ANIM_OFF);
+    if (!animate && index != s_page) {
+        s_page = index;
+        reset_anim();
+        apply_visibility();
+    }
+}
+
+void set_jarvis(bool on) {
+    if (on == s_jarvis) return;
+    s_jarvis = on;
+    s_h = HudState{};
+    if (!s_hud) return;  // before init()
+    if (on) lv_obj_invalidate(s_hud);
+    else reset_anim();
+    apply_visibility();
+}
+bool jarvis() { return s_jarvis; }
+
+void set_scene(Scene s, const CustomScene* custom) {
+    if (s != scene() || (s == Scene::Custom && custom != s_custom)) {  // another assistant's screen: its panel is another
+        drop_pull();
+        shade::close(false);
+    }
+    s_custom = s == Scene::Custom ? custom : nullptr;
+    if (s_custom) {
+        s_custom_last = s_custom;
+        // Its own timer, made the first time a provider's scene shows (a build or puck that never shows one has
+        // none), driving frame updates at the scene's requested cadence.
+        if (!s_custom_timer)
+            s_custom_timer = lv_timer_create([](lv_timer_t*) {
+                if (!s_custom || !s_sky) return;
+                s_custom->tick(s_sky, scene_view());
+            }, s_custom->frame_ms, nullptr);
+        else lv_timer_set_period(s_custom_timer, s_custom->frame_ms);
+    }
+    set_jarvis(s == Scene::Jarvis);
+    if (!s_hud) return;  // before init()
+    apply_visibility();
+}
+Scene scene() { return s_custom ? Scene::Custom : (s_jarvis ? Scene::Jarvis : Scene::Bots); }
+
+void set_call_open(bool open) {
+    if (open == s_call_open) return;
+    s_call_open = open;
+    if (s_hud && s_jarvis) lv_obj_invalidate(s_hud);
+}
+
+void set_call_buttons(bool on, bool muted) {
+    if (on == s_call_on && muted == s_call_muted) return;
+    const bool shown = on != s_call_on;
+    s_call_on = on;
+    s_call_muted = muted;
+    lv_obj_invalidate(s_call_btn[0]);
+    if (shown) show_status();  // the buttons, and a provider's screen's hint giving them its place
+}
+
+void set_layout(Layout l) {
+    if (l == s_layout) return;
+    s_layout = l;
+    apply_visibility();
+}
+Layout layout() { return s_layout; }
+
+void set_sending(float progress) {
+    s_send = progress < 0 ? -1 : std::clamp(progress, 0.0f, 1.0f);
+}
+
+void set_face(Face f) {
+    if (f == s_face) return;
+    s_face = f;
+    if (s_custom) apply_visibility();  // the custom scene's hint placement
+    else status::refresh();
+    s_a.next_look = 0;
+    std::fill(std::begin(s_bars), std::end(s_bars), 0.0f);  // the old voice's wave doesn't trail into the new state
+    lv_obj_invalidate(s_wave);
+}
+
+void set_status(const std::string& text) {
+    s_status_text = text;
+    show_status();
+}
+
+void set_user_text(const std::string& text, bool dim) {
+    s_want_you = !text.empty();
+    if (s_want_you) {
+        std::string q = "\xE2\x80\x9C" + text + "\xE2\x80\x9D";
+        lv_label_set_text(s_you_text, q.c_str());
+        lv_obj_set_style_text_opa(s_you_text, dim ? LV_OPA_30 : LV_OPA_COVER, 0);
+        lv_obj_set_style_text_opa(s_you, dim ? LV_OPA_30 : LV_OPA_COVER, 0);
+    }
+    apply_visibility();
+}
+
+void pill_show(bool on) {
+    if (on != s_want_pill) {
+        s_want_pill = on;
+        if (!on) set_word("");
+        apply_visibility();
+    }
+}
+
+void pill_word(const std::string& word) { set_word(word); }
+
+void set_quick(const Quick& q) { shade::set(q); }
+void close_panel() { shade::close(false); }
+
+void woke() {
+    s_dimmed = false;
+    s_woke_at = lv_tick_get();
+    status::woke();
+}
+
+void dimmed() {
+    s_dimmed = true;
+    drop_pull();
+    shade::close(false);
+    wizard::close();
+    tutorial::dimmed();
+}
+
+void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,
+                 const std::string& chip) {
+    if (s_notice) lv_obj_delete(s_notice);
+    s_notice_text = body;
+    s_notice_reveal = reveal;
+    s_notice = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_notice);
+    lv_obj_set_size(s_notice, W, H);
+    lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);
+    for (lv_event_code_t c : {LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(s_notice, notice_event_cb, c, nullptr);
+    lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_notice, chip.empty() ? 12 : 8, 0);
+
+    lv_obj_t* row = s_notice;
+    if (title.find("the puk") != std::string::npos) {
+        // Brand mark from the setup page: dark disc with a violet ring and five voice-wave bars, left of the title.
+        row = lv_obj_create(s_notice);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 10, 0);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t* logo = lv_obj_create(row);
+        lv_obj_remove_style_all(logo);
+        lv_obj_set_size(logo, 32, 32);
+        lv_obj_set_style_radius(logo, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(logo, lv_color_hex(0x0E0C17), 0);
+        lv_obj_set_style_bg_opa(logo, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(logo, lv_color_hex(0x9B7CFF), 0);
+        lv_obj_set_style_border_width(logo, 2, 0);
+        lv_obj_set_style_border_opa(logo, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(logo, LV_OBJ_FLAG_CLICKABLE);
+        struct Bar { int x, h; uint32_t color; };
+        for (const Bar& bar : {Bar{5, 6, 0xF2F0F8}, Bar{9, 10, 0xF2F0F8}, Bar{13, 16, 0x5CF2C6},
+                               Bar{17, 10, 0xF2F0F8}, Bar{21, 6, 0xF2F0F8}}) {
+            lv_obj_t* r = lv_obj_create(logo);
+            lv_obj_remove_style_all(r);
+            lv_obj_set_size(r, 2, bar.h);
+            lv_obj_set_pos(r, bar.x, (28 - bar.h) / 2);
+            lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(r, lv_color_hex(bar.color), 0);
+            lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+        }
+    }
+    lv_obj_t* t = make_label(row, &font_ui_24, 0xFFFFFF);
+    lv_label_set_text(t, title.c_str());
+    lv_obj_t* q = nullptr;
+#if LV_USE_QRCODE
+    if (!qr.empty()) {
+        q = lv_qrcode_create(s_notice);
+        lv_qrcode_set_size(q, NOTICE_QR);  // about 18 mm on the puck; 132 px was too small for a phone camera
+        lv_qrcode_set_dark_color(q, lv_color_hex(QR_DARK));
+        lv_qrcode_set_light_color(q, lv_color_hex(QR_LIGHT));
+        lv_obj_set_style_border_color(q, lv_color_hex(QR_LIGHT), 0);  // the quiet zone, in the background colour
+        lv_obj_set_style_border_width(q, QR_QUIET, 0);
+        lv_qrcode_update(q, qr.data(), qr.size());
+    }
+#endif
+    // Same size as the title: the line under a QR is the instruction, and 16 px grey was too small to read.
+    lv_obj_t* b = make_label(s_notice, &font_ui_24, 0xFFFFFF);
+    lv_obj_set_width(b, 330);
+    lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(b, 4, 0);
+    lv_label_set_text(b, body.c_str());
+    s_notice_body = b;
+    if (chip.empty()) return;
+
+    lv_obj_t* c = lv_obj_create(s_notice);
+    lv_obj_remove_style_all(c);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, CHIP_H);
+    lv_obj_set_style_pad_hor(c, 20, 0);
+    lv_obj_set_style_radius(c, CHIP_H / 2, 0);
+    lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG), 0);
+    lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG_DOWN), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_ext_click_area(c, 8);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(c, chip_event_cb, LV_EVENT_SHORT_CLICKED, nullptr);
+    lv_obj_t* cl = make_label(c, &font_ui_24, 0xFFFFFF);
+    lv_label_set_text(cl, chip.c_str());
+    lv_obj_center(cl);
+    // The rows are centred on a round screen: a body of two lines with a chip under it would put the chip's ends
+    // off the edge, so the QR gives up what they need.
+    lv_obj_update_layout(s_notice);
+    const int over = lv_obj_get_y2(c) - lv_obj_get_y(lv_obj_get_child(s_notice, 0)) - NOTICE_MAX_H;
+    if (q && over > 0) lv_qrcode_set_size(q, std::max(NOTICE_QR_MIN, NOTICE_QR - over));
+    if (q && over > 0) lv_qrcode_update(q, qr.data(), qr.size());
+}
+
+void hide_notice() {
+    if (s_notice) {
+        lv_obj_delete(s_notice);
+        s_notice = nullptr;
+        s_notice_body = nullptr;
+        s_notice_reveal.clear();
+    }
+}
+
+bool notice_visible() { return s_notice != nullptr; }
+
+}  // namespace ui
+
+namespace ui {
+void set_page_style(PageStyle st) {
+    if (st == s_style) return;
+    s_style = st;
+    if (!s_tv) return;  // before init()
+    reset_anim();
+    apply_visibility();
+    lv_obj_invalidate(s_tv);
+}
+PageStyle page_style() { return s_style; }
+void set_level_override(float mic, float out) {
+    s_override_mic = mic;
+    s_override_out = out;
+}
+void hold_still() {
+    s_still = true;
+    s_a.blink = 0, s_a.blink_start = 0;
+    s_a.look_x = s_a.look_y = s_a.look_tx = s_a.look_ty = 0;
+    s_a.lay = s_layout == Layout::Convo ? 1.0f : 0.0f;
+    s_brief_cy = s_want_status ? BRIEF_CY : H / 2.0f;
+}
+}  // namespace ui

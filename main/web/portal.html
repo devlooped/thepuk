@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<title>the puk</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='43' fill='%230e0c17' stroke='%239b7cff' stroke-width='7'/%3E%3Crect x='22' y='42' width='7.5' height='16' rx='3.75' fill='%23f2f0f8'/%3E%3Crect x='34.1' y='34' width='7.5' height='32' rx='3.75' fill='%23f2f0f8'/%3E%3Crect x='46.25' y='26.5' width='7.5' height='47' rx='3.75' fill='%235cf2c6'/%3E%3Crect x='58.4' y='34' width='7.5' height='32' rx='3.75' fill='%23f2f0f8'/%3E%3Crect x='70.5' y='42' width='7.5' height='16' rx='3.75' fill='%23f2f0f8'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b0b0c;--surface:#151517;--raised:#1e1e22;--line:#26262a;--text:#f2f2f2;--dim:#9a9aa1;--faint:#7d7d85;--accent:#9b7cff;--ok:#5cf2c6;--warn:#ffb547;--danger:#ff7b7b;--r:14px;color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scrollbar-color:#3a3a40 var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;caret-color:var(--accent)}
+::selection{background:rgba(155,124,255,.35)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent);text-underline-offset:3px}
+.ic{width:24px;height:24px;flex:none}
+.hidden{display:none!important}
+.code{font:700 30px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;color:var(--text)}
+
+.top{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px 12px}
+.brand{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:650;letter-spacing:-.015em;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;min-height:30px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:99px;background:var(--surface);color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip .ic{width:16px;height:16px}
+.chip.ok{color:var(--ok)}.chip.warn{color:var(--warn)}
+.chip.note{height:auto;min-height:30px;padding:6px 12px;border-radius:16px;white-space:normal}
+.banner{margin-top:12px;padding:12px 14px;border-radius:12px;background:#2a1f10;color:#ffd79a;font-size:15.5px}
+
+.tabs{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs .in{max-width:640px;margin:0 auto;display:flex;gap:4px;padding:6px 12px}
+.tab{flex:1;position:relative;display:flex;align-items:center;justify-content:center;gap:8px;height:46px;border:0;border-radius:10px;background:none;color:var(--dim);font:inherit;font-weight:600;cursor:pointer}
+.tab:hover{color:var(--text)}
+.tab[aria-selected=true]{color:var(--text);background:var(--surface)}
+.tab .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+
+main{max-width:640px;margin:0 auto;padding:4px 16px 56px}
+.group{margin-top:24px}
+.group>h2{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:15px;font-weight:600;color:var(--dim);margin:0 4px 8px}
+.group>h2 .aside{font-weight:500;color:var(--faint);font-variant-numeric:tabular-nums}
+.list{background:var(--surface);border-radius:var(--r)}
+.item{padding:14px}
+.item+.item{border-top:1px solid var(--line)}
+.foot{font-size:14px;color:var(--dim);margin:8px 4px 0;line-height:1.5}
+
+label.f{display:block;font-size:17px;color:var(--text);margin:0 0 8px}
+.field+.field{margin-top:14px}
+input[type=text],input[type=password],input[type=email],select{width:100%;height:52px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0 14px;font:inherit;font-size:17px}
+input:focus,select:focus{border-color:#4a4a52;outline:none}
+input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input::placeholder{color:var(--faint)}
+.dd{position:relative}
+.dd>select{position:absolute;top:0;right:0;bottom:0;left:0;opacity:0;pointer-events:none}
+.ddbtn{display:flex;align-items:center;width:100%;height:52px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0 38px 0 14px;font:inherit;font-size:17px;text-align:left;cursor:pointer;position:relative}
+.ddbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ddbtn::after{content:"";position:absolute;right:14px;top:50%;width:12px;height:8px;margin-top:-4px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%239a9aa1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat;transition:transform .2s}
+.ddbtn[aria-expanded=true]{border-color:#4a4a52}
+.ddbtn[aria-expanded=true]::after{transform:rotate(180deg)}
+.ddbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ddbtn:disabled{opacity:.55;cursor:default}
+.ddlist{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--raised);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 30px rgba(0,0,0,.6);max-height:min(320px,60vh);overflow:auto}
+.ddlist li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 12px;border-radius:8px;cursor:pointer;font-size:17px}
+.ddlist li.act{background:#2a2a30}
+.ddlist li[aria-selected=true]{color:var(--accent);font-weight:600}
+.ddlist li[aria-selected=true]::after{content:"";width:14px;height:10px;flex:none;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='10' fill='none' stroke='%239b7cff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 5l4 3.5 7-7'/%3E%3C/svg%3E") no-repeat}
+select{-webkit-appearance:none;appearance:none;padding-right:36px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%239a9aa1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center}
+.pw{position:relative}
+.pw input{padding-right:54px}
+.pw button{position:absolute;right:2px;top:2px;width:48px;height:48px;border:0;background:none;color:var(--dim);display:grid;place-items:center;cursor:pointer;border-radius:8px}
+.pw button[aria-pressed=true]{color:var(--accent)}
+
+.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:50px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:var(--text);font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#3a3a40}
+.btn.primary{background:var(--text);color:#0b0b0c;border-color:transparent}
+.btn.primary:hover{background:#fff}
+.btn.danger{color:var(--danger)}
+.btn.sm{height:40px;padding:0 14px;font-size:15px}
+.btn:disabled{opacity:.55;cursor:default}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+
+.prow{display:flex;align-items:center;gap:12px;width:100%;margin:0;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.prow+.prow{border-top:1px solid var(--line)}
+.prow .state{flex:none;font-size:14px;color:var(--dim)}
+.prow .state.ok{color:var(--ok)}
+.prow .state.need{color:var(--accent)}
+.prow .inuse{flex:none;font-size:13px;font-weight:600;color:var(--accent);background:rgba(155,135,245,.14);border-radius:99px;padding:3px 9px}
+.prow .chev{flex:none;color:var(--faint);width:18px;height:18px}
+#p-bots.listmode .pg{display:none!important}
+#p-bots:not(.listmode) #provGroup{display:none}
+.back{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin:0 0 8px -8px;padding:6px 10px 6px 4px;background:none;border:0;color:var(--accent);font:inherit;font-size:19px;font-weight:600;cursor:pointer}
+.back .ic{width:26px;height:26px}
+.phead{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.phead h2{margin:0;font-size:26px}
+.phead .inuse{font-size:14px;font-weight:600;color:var(--accent)}
+
+.slider .lab{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.slider .val{color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:32px;margin:4px 0 0;background:transparent;cursor:pointer;--p:50%}
+input[type=range]:focus-visible{outline-offset:4px;border-radius:6px}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--p),#2e2e34 var(--p))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-11px;border:0;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:#2e2e34}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+
+.scanhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 6px 6px 14px;min-height:58px}
+.scanhead .t{font-weight:600}
+.picked{font-weight:600;font-size:19px;overflow-wrap:anywhere}
+.notlisted{display:block;width:100%;padding:15px 14px;border:0;border-top:1px solid var(--line);background:none;color:var(--dim);font:inherit;font-size:16px;text-align:left;cursor:pointer}
+.net{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:0 14px;background:none;border:0;border-top:1px solid var(--line);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.net:hover{background:#19191c}
+.net .ssid{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.net .ic{width:22px;height:22px;color:var(--dim)}
+.net[aria-checked=true] .ssid{color:var(--accent);font-weight:600}
+.empty{padding:14px;border-top:1px solid var(--line);color:var(--dim);font-size:16px}
+.saved{list-style:none;margin:0;padding:0;background:var(--surface);border-radius:var(--r)}
+.saved li{display:flex;align-items:center;gap:12px;min-height:70px;padding:8px 6px 8px 14px}
+.saved li+li{border-top:1px solid var(--line)}
+.saved li>.ic{flex:none;width:24px;height:24px;color:var(--dim)}
+.saved li.on>.ic{color:var(--ok)}
+.saved .empty{border-top:0}
+.saved .hs{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--dim)}
+.saved .x{flex:none;width:46px;height:46px;display:grid;place-items:center;border:0;border-radius:10px;background:none;color:var(--dim);cursor:pointer}
+.saved .x:hover{color:var(--danger);background:#19191c}
+.saved .x .ic{width:22px;height:22px}
+.saved .role .now{color:var(--ok);font-weight:600}
+.hsrow{display:flex;align-items:center;gap:12px}
+.hsrow .who .name{font-weight:400;font-size:17px}
+.hsrow .who{flex:1;min-width:0}
+.hsrow .who .role{white-space:normal;overflow:visible}
+.spin{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.gstate{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gstate:empty{display:none}
+.gstate .wait{font-size:15px;color:var(--dim)}
+.code.copy{display:inline-flex;align-items:center;gap:12px;background:none;border:0;padding:4px 8px;margin:-4px -8px;border-radius:10px;cursor:pointer}
+.code.copy:hover{background:var(--raised)}
+.code.copy .ic{width:22px;height:22px;color:var(--dim)}
+.badge{display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:99px;background:#232327;color:var(--dim);font-size:14px;font-weight:600}
+.badge.ok{color:var(--ok);background:rgba(92,242,198,.12)}
+.dropbox{flex-basis:100%;border:2px dashed var(--faint);border-radius:12px;padding:10px;transition:border-color .15s}
+.dropbox.over{border-color:var(--accent);background:rgba(155,124,255,.08)}
+.facts{flex-basis:100%;display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;margin:4px 0 0;font-size:15px}
+.facts dt{color:var(--dim)}.facts dd{margin:0;overflow-wrap:anywhere}
+.err{color:var(--danger)}
+.wstat{font-size:15px;color:var(--dim);margin:0 2px 12px}
+
+#p-bots:not([hidden]){display:flex;flex-direction:column}
+#p-bots.unlinked #provGroup,#p-bots.unlinked #provHead{order:-2}
+#p-bots.unlinked #acctGroup{order:-1}
+.bots{list-style:none;margin:0;padding:0;background:var(--surface);border-radius:var(--r)}
+.bot{position:relative;display:flex;align-items:center;gap:10px;min-height:72px;padding:8px 14px 8px 2px;background:var(--surface)}
+.bot+.bot::before{content:"";position:absolute;top:0;left:108px;right:0;border-top:1px solid var(--line)}
+.bot:first-child{border-radius:var(--r) var(--r) 0 0}
+.bot:last-child{border-radius:0 0 var(--r) var(--r)}
+.bot:only-child{border-radius:var(--r)}
+.grip{flex:none;width:44px;height:52px;display:grid;place-items:center;border:0;background:none;color:#6c6c73;cursor:grab;touch-action:none;border-radius:10px}
+.grip:hover{color:var(--text)}
+.av{flex:none;width:52px;height:52px;display:grid;place-items:center;transition:opacity .2s}
+.who{flex:1;min-width:0}
+.who .name{display:block;font-weight:600;font-size:17.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .2s}
+.who .role{display:block;color:var(--dim);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.switch{flex:none;position:relative;width:54px;height:32px;border:0;border-radius:16px;background:#3a3a40;cursor:pointer;transition:background .2s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.switch[aria-checked=true]{background:var(--accent)}
+.switch[aria-checked=true]::after{transform:translateX(22px)}
+.bots.sorting .bot{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.bots.sorting .bot::before{display:none}
+.bots .bot.lift{transition:none;z-index:5;border-radius:14px;background:var(--raised);box-shadow:0 14px 30px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.4)}
+.bots .bot.lift .grip{color:var(--accent);cursor:grabbing}
+.hidhead{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:58px;padding:0 14px;border:0;border-radius:var(--r);background:var(--surface);color:var(--text);font:inherit;font-weight:600;font-size:17px;cursor:pointer;text-align:left}
+.hidhead .aside{font-weight:500;color:var(--faint);margin-left:6px;font-variant-numeric:tabular-nums}
+.hidhead .chev{color:var(--dim);transition:transform .2s}
+.hidhead[aria-expanded=true]{border-radius:var(--r) var(--r) 0 0}
+.hidhead[aria-expanded=true] .chev{transform:rotate(90deg)}
+#hidBody{background:var(--surface);border-radius:0 0 var(--r) var(--r);padding:0 0 4px}
+.hidfind{display:block;width:calc(100% - 28px)!important;margin:0 14px 6px}
+.bots.hid{border-radius:0}
+.bots .btn.sm.hide,.bots .btn.sm.add{min-width:84px}
+.bots .btn.sm.hide{color:var(--dim)}
+.bots.hid .bot{min-height:58px;padding:4px 14px;border-radius:0}
+.bots.hid .bot+.bot::before{left:66px}
+.bots.hid .av{width:40px;height:40px}
+.bots.hid .name{font-weight:500;font-size:17px;color:var(--dim)}
+.bots.sorting,.bots.sorting *{cursor:grabbing;user-select:none;-webkit-user-select:none}
+.bots.hid .sec{padding:16px 14px 6px;font-size:14px;font-weight:600;color:var(--faint);letter-spacing:.02em}
+.bots.hid .sec.first{padding-top:6px}
+.chief{display:flex;flex-direction:column;align-items:center;gap:6px;padding:4px 0 18px;text-align:center}
+.chief .av{position:relative;width:76px;height:76px}
+.chief .av svg{width:76px;height:76px}
+.chief .star{position:absolute;right:-2px;bottom:-2px;width:24px;height:24px;border-radius:50%;background:#F5A425;border:3px solid var(--bg);display:flex;align-items:center;justify-content:center}
+.chief .star svg{width:13px;height:13px}
+.chief .name{font-weight:600;font-size:17px}
+.chief .role{font-size:14px;color:var(--faint)}
+
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,8px);background:#fff;color:#0b0b0c;padding:12px 18px;border-radius:99px;font-weight:600;font-size:16px;opacity:0;transition:opacity .2s,transform .25s cubic-bezier(.2,.8,.2,1);pointer-events:none;z-index:20;max-width:calc(100% - 32px);box-shadow:0 8px 24px rgba(0,0,0,.5)}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:640px){
+ .tabs{position:fixed;top:auto;left:0;right:0;bottom:0;border-bottom:0;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+ .tabs .in{padding:2px 8px}
+ .tab{flex-direction:column;gap:4px;height:64px;font-size:13px;font-weight:600}
+ .tab[aria-selected=true]{background:none;color:var(--accent)}
+ .tab .ic{width:28px;height:28px}
+ .tab .dot{position:absolute;top:9px;left:calc(50% + 9px)}
+ main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+ #toast{bottom:calc(88px + env(safe-area-inset-bottom))}
+ .actions .btn.primary:only-child{flex:1 1 100%}
+ .actions .btn{flex:1}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.8 16a5 5 0 0 1 6.4 0"/><circle cx="12" cy="19.3" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-puck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M7.2 10.7v2.6M9.6 9.1v5.8M12 7.5v9M14.4 9.1v5.8M16.8 10.7v2.6" stroke-width="1.5"/></symbol>
+  <symbol id="i-bots" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 14.5a6 6 0 0 1 6-6h0a6 6 0 0 1 6 6v0a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><path d="M12.5 6.2A5 5 0 0 1 21 9.8V13a4 4 0 0 1-3.3 3.9"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="11" width="14" height="9.5" rx="2.2"/><path d="M8.2 11V8a3.8 3.8 0 0 1 7.6 0v3"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5v4.6h-4.6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2 4.5 13.4h6.3L9.9 22l8.6-11.6h-6.2z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.2h3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 5.5v-.5a2 2 0 0 0-2-2H6a2.5 2.5 0 0 0-2.5 2.5v7.5a2 2 0 0 0 2 2h.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+ </defs>
+</svg>
+
+<header class="top">
+ <h1 class="brand"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#0e0c17" stroke="#9b7cff" stroke-width="7"/><rect x="22" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/><rect x="34.1" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="46.25" y="26.5" width="7.5" height="47" rx="3.75" fill="#5cf2c6"/><rect x="58.4" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="70.5" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/></svg>the puk</h1>
+ <div class="chips" id="status" aria-live="polite"><span class="chip">Connecting to the puck…</span></div>
+ <div class="banner hidden" id="banner" role="status"></div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+ <div class="in" role="tablist">
+  <button class="tab" role="tab" id="t-network" aria-controls="p-network" aria-selected="false"><svg class="ic"><use href="#i-wifi"/></svg><span>Network</span><span class="dot hidden"></span></button>
+  <button class="tab" role="tab" id="t-device" aria-controls="p-device" aria-selected="false"><svg class="ic"><use href="#i-puck"/></svg><span>Device</span><span class="dot hidden"></span></button>
+  <button class="tab" role="tab" id="t-bots" aria-controls="p-bots" aria-selected="false"><svg class="ic"><use href="#i-bots"/></svg><span>Assistant</span><span class="dot hidden"></span></button>
+ </div>
+</nav>
+
+<main>
+ <!-- Network -->
+ <section id="p-network" role="tabpanel" aria-labelledby="t-network" hidden>
+  <div class="group">
+   <h2>Saved networks</h2>
+   <ul class="saved" id="saved"></ul>
+  </div>
+  <div class="group">
+   <h2>Add a network</h2>
+   <p class="empty hidden" id="addFull" style="border:0;padding:0 2px">Up to 5. Forget one to add another.</p>
+   <div class="list" id="addList">
+    <div class="scanhead"><span class="t">Nearby</span><button class="btn sm" id="scanBtn"><svg class="ic" style="width:18px;height:18px"><use href="#i-scan"/></svg><span>Scan</span></button></div>
+    <div id="nets" role="radiogroup" aria-label="Networks nearby"><div class="empty">Looking for networks…</div></div>
+    <button type="button" class="notlisted" id="typeBtn">Not listed?</button>
+   </div>
+   <div class="list hidden" id="joinForm" style="margin-top:10px">
+    <div class="item">
+     <div class="field"><label class="f" for="typeName">Network</label><div class="picked" id="joinName"></div><input id="typeName" class="hidden" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Exact name"></div>
+     <div class="field" id="passField"><label class="f" for="wifi_pass">Password</label><div class="pw"><input id="wifi_pass" type="password" autocomplete="off" placeholder="Password"><button type="button" class="reveal" data-for="wifi_pass" aria-label="Show password" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button></div></div>
+     <div class="field hsrow"><span class="who"><span class="name" id="hsLabel">Mobile</span></span><button type="button" class="switch" role="switch" id="hsNew" aria-checked="false" aria-labelledby="hsLabel"></button></div>
+     <p class="wstat hidden" id="joinStatus" role="status" aria-live="polite"></p>
+     <div class="actions"><button class="btn" id="joinCancel">Cancel</button><button class="btn hidden" id="joinAnyway">Save anyway</button><button class="btn primary" id="joinBtn">Save network</button></div>
+    </div>
+   </div>
+  </div>
+ </section>
+
+ <!-- Device -->
+ <section id="p-device" role="tabpanel" aria-labelledby="t-device" hidden>
+  <div class="group">
+   <div class="list">
+    <div class="item slider"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="0" max="100" step="1"></div>
+    <div class="item slider"><div class="lab"><label for="mic_gain">Mic sensitivity</label><span class="val" id="mic_gainV"></span></div><input id="mic_gain" type="range" min="0" max="42" step="3"></div>
+    <div class="item slider"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
+    <div class="item slider"><div class="lab"><label for="speed">Speech speed</label><span class="val" id="speedV"></span></div><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></div>
+    <div class="item hsrow"><span class="who"><span class="name" id="toLabel">Interrupt by voice</span><span class="role" id="toHint">Talk over the bot to interrupt it, or tap</span></span><button type="button" class="switch" role="switch" id="talk_over" aria-checked="true" aria-labelledby="toLabel"></button></div>
+    <div class="item"><label class="f" for="light_sleep_min">Light sleep after</label><select id="light_sleep_min"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="0">Never</option></select></div>
+    <div class="item"><label class="f" for="deep_sleep_min">Deep sleep after</label><select id="deep_sleep_min"><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="0">Never</option></select></div>
+   </div>
+  </div>
+  <div class="group">
+   <button class="btn" id="rebootBtn" style="width:100%">Restart puck</button>
+  </div>
+ </section>
+
+ <!-- Assistant -->
+ <section id="p-bots" role="tabpanel" aria-labelledby="t-bots" hidden>
+  <div class="group" id="provGroup">
+   <div class="list" id="provList" aria-label="Assistants"></div>
+   <p class="foot">Tap one to sign in or change its settings. The puck talks to one at a time; the others stay signed in. Long press the puck to switch there too.</p>
+  </div>
+  <div class="group pg hidden" id="provHead">
+   <button type="button" class="back" id="provBack"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>Assistants</button>
+   <div class="phead"><h2 id="provName"></h2><span class="inuse" id="provInUse">In use on the puck</span><button class="btn primary sm" id="useBtn">Use on the puck</button></div>
+  </div>
+  <div class="group pg">
+   <div class="list" id="setList">
+    <!-- the assistant's own settings go here (renderFields: /api/state providers[].fields) -->
+    <div class="item hsrow" id="swItem"><span class="who"><span class="name" id="swLabel">Show words</span><span class="role">The bot's words on screen as it talks</span></span><button type="button" class="switch" role="switch" id="show_words" aria-checked="false" aria-labelledby="swLabel"></button></div>
+   </div>
+  </div>
+  <div class="group pg" id="botsGroup">
+   <div class="chief hidden" id="chiefHero"></div>
+   <h2>On the puck</h2>
+   <ul class="bots" id="bots"></ul>
+   <p class="foot" id="botFoot">Drag <svg class="ic" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-grip"/></svg> to reorder. Remove only takes a bot off the puck.</p>
+  </div>
+  <div class="group pg hidden" id="hidGroup">
+   <button class="hidhead" id="hidHead" aria-expanded="false" aria-controls="hidBody"><span>Other bots <span class="aside" id="hidCount"></span></span><svg class="ic chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+   <div id="hidBody" class="hidden">
+    <input type="text" id="hidFind" class="hidfind hidden" placeholder="Find a bot" autocomplete="off" aria-label="Find a bot to add">
+    <ul class="bots hid" id="hidBots"></ul>
+    <p class="foot hidden" id="hidNone">No bot matches.</p>
+   </div>
+  </div>
+  <div class="group pg" id="acctGroup">
+   <h2 id="acctTitle">Account</h2>
+   <div class="list"><div class="item">
+    <div class="gstate" id="acctStatus">…</div>
+    <div class="actions" id="acctActions"></div>
+   </div></div>
+   <p class="foot hidden" id="acctHint"></p>
+  </div>
+  <div class="group pg hidden" id="keyGroup">
+   <h2>xAI API key</h2>
+   <div class="list"><div class="item">
+    <div class="pw"><input id="api_key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xai-…" aria-label="xAI API key"><button type="button" class="reveal" data-for="api_key" aria-label="Show key" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button></div>
+    <div class="actions"><button class="btn" id="keyBtn">Save key</button></div>
+   </div></div>
+   <p class="foot">Optional. If a voice call fails, the puck uses this key to keep talking (billed by xAI). Get one at <a href="https://console.x.ai" target="_blank" rel="noopener">console.x.ai</a>.</p>
+  </div>
+ </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let S={},BOTS=[],PHOTOS={},SIDE=null,NET={},PROVS=[],ACC={},accTimer={},booted=false,scanned=false,pick=null,botTimer=0,hsTouched=false;
+const TABS=["network","device","bots"];
+const SLIDERS={volume:v=>v+"%",brightness:v=>v+"%",speed:v=>(+v).toFixed(2)+"×",mic_gain:v=>v+" dB"};
+const SLEEPS=["light_sleep_min","deep_sleep_min"];
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const webUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
+const icon=(id,st="")=>`<svg class="ic"${st?` style="${st}"`:""}><use href="#i-${id}"/></svg>`;
+function toast(t,ms=2400){const e=$("toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),ms)}
+function banner(t){const b=$("banner");b.textContent=t;b.classList.remove("hidden")}
+async function api(path,body){
+ const data=body===undefined||typeof body==="string"?body:JSON.stringify(body);
+ const r=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:data});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(j.error||r.statusText);
+ return j;
+}
+
+/* ---------- tabs ---------- */
+function showTab(t){
+ if(!TABS.includes(t))t="bots";
+ for(const k of TABS){const on=k===t;$("t-"+k).setAttribute("aria-selected",on);$("t-"+k).tabIndex=on?0:-1;$("p-"+k).hidden=!on}
+ history.replaceState(null,"","#"+t);
+ if(t==="network"&&!scanned&&WIFIS().length<5)scan();
+}
+for(const k of TABS){$("t-"+k).onclick=()=>{showTab(k);window.scrollTo({top:0})}}
+addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(TABS.includes(h))showTab(h)});
+document.querySelector("[role=tablist]").onkeydown=e=>{
+ const i=TABS.findIndex(k=>$("t-"+k).getAttribute("aria-selected")==="true");let j=-1;
+ const n=TABS.length;
+ if(e.key==="ArrowRight")j=(i+1)%n;else if(e.key==="ArrowLeft")j=(i+n-1)%n;else if(e.key==="Home")j=0;else if(e.key==="End")j=n-1;
+ if(j>=0){e.preventDefault();showTab(TABS[j]);$("t-"+TABS[j]).focus()}};
+function attention(){
+ $("t-network").querySelector(".dot").classList.toggle("hidden",!(NET.setup||!NET.connected));
+ $("t-bots").querySelector(".dot").classList.toggle("hidden",(ACC[prov()]||{}).linked!==false);
+}
+
+/* ---------- avatars: same geometry as the Grok Bot app and the puck (from /api/avatars) ---------- */
+let AV=null;
+api("/api/avatars").then(j=>{if(j.shapes){AV=j;renderBots()}}).catch(()=>{});
+function darken(hex,k){const n=parseInt(hex.slice(1),16);const r=((n>>16)&255)*k|0,g=((n>>8)&255)*k|0,b=(n&255)*k|0;return`rgb(${r},${g},${b})`}
+function shapePath(s){switch(s){
+ case"square":return'<rect x="-86" y="-86" width="172" height="172" rx="68"/>';
+ case"triangle":return'<path d="M0-76C12-76 20-68 26-56L76 44C86 64 74 80 52 80L-52 80C-74 80-86 64-76 44L-26-56C-20-68-12-76 0-76Z"/>';
+ case"hexagon":return'<path d="M0-84L72-42L72 42L0 84L-72 42L-72-42Z" stroke-linejoin="round" stroke-width="28"/>';
+ case"pill":return'<rect x="-58" y="-84" width="116" height="168" rx="58"/>';
+ case"diamond":return'<rect x="-56" y="-56" width="112" height="112" rx="24" transform="rotate(45)"/>';
+ default:return'<circle r="92"/>'}}
+const EYES={circle:[27,12,-13,40,30],square:[25,14,-2,26,50],triangle:[23,40,0,24,42],pill:[24,0,0,26,40]};
+function botGlyph(m,sleepy){
+ const k=m.remote&&PHOTOS[m.remote],src=k?`/api/photo/${encodeURIComponent(String(m.remote))}?v=${encodeURIComponent(k)}`:"";
+ if(src){const id="ph"+String(m.remote||m.id||"").replace(/[^0-9a-z]/gi,""),c=esc(m.color||"#888");
+  return`<clipPath id="${id}"><circle r="80"/></clipPath><circle r="89" fill="none" stroke="${c}" stroke-width="7"/><image href="${esc(src)}" x="-80" y="-80" width="160" height="160" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`}
+ const app=AV&&AV.shapes[m.avatar];
+ const c=String((app&&app.pin)||m.color||"#888"),eye=darken(c,.16),ce=esc(c);
+ const body=app?app.p.map(([f,d])=>`<path d="${esc(d)}" fill="${f?esc(f):ce}" fill-rule="evenodd"/>`).join(""):`<g fill="${ce}" stroke="${ce}">${shapePath(m.shape)}</g>`;
+ const e=(app?app.e:(EYES[m.shape]||[26,10,0,26,44])).map(Number),h=sleepy?e[4]*.28:e[4];
+ return body+[-1,1].map(s=>`<ellipse cx="${s*e[0]+e[2]}" cy="${e[1]}" rx="${e[3]/2}" ry="${h/2}" fill="${eye}"/>`).join("")}
+function avatarSVG(b,size){
+ let inner;
+ const ms=(b.members||[]).map(id=>BOTS.find(x=>x.id===id)).filter(Boolean);
+ if(ms.length>1)inner=`<g transform="translate(-34 -30) scale(.62) rotate(20)">${botGlyph(ms[0],true)}</g><g transform="translate(26 26) scale(.7) rotate(${(ms[1].tilt||0)-4})">${botGlyph(ms[1],false)}</g>`;
+ else inner=`<g transform="rotate(${+b.tilt||0})">${botGlyph(b,false)}</g>`;
+ return`<svg width="${size}" height="${size}" viewBox="-112 -112 224 224" overflow="visible" aria-hidden="true">${inner}</svg>`}
+
+/* ---------- state ---------- */
+function batteryChip(n){
+ if(!(n.battery>=0))return"";
+ const w=Math.max(1,Math.round(n.battery/100*13));
+ const svg=`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="17" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="20.5" y="10" width="2" height="4" rx="1" fill="currentColor"/><rect x="4.5" y="9" width="${w}" height="6" rx="1.2" fill="currentColor"/></svg>`;
+ return`<span class="chip${n.battery<=15&&!n.charging?" warn":""}">${svg}${n.battery}%${n.charging?icon("bolt"):""}</span>`}
+function renderStatus(){
+ const n=NET,c=[];
+ if(n.setup)c.push(`<span class="chip warn note">Welcome to the puk!<br>Please select the network the puk will use:</span>`);
+ c.push(n.connected?`<span class="chip ok">${icon("wifi")}${esc(n.ssid||"Online")}</span>`:`<span class="chip">Offline</span>`);
+ if(n.connected&&n.ip)c.push(`<span class="chip">${esc(n.ip)}</span>`);
+ c.push(batteryChip(n));
+ $("status").innerHTML=c.join("");
+}
+function setFill(el){const p=(el.value-el.min)/(el.max-el.min)*100;el.style.setProperty("--p",p+"%")}
+function fillSettings(){
+ for(const k in SLIDERS){const el=$(k);if(document.activeElement===el)continue;el.value=S[k];setFill(el);$(k+"V").textContent=SLIDERS[k](el.value)}
+ $("show_words").setAttribute("aria-checked",S.show_words===true);
+ renderFields();
+ $("talk_over").setAttribute("aria-checked",S.talk_over!==false);toHint(S.talk_over!==false);
+ for(const k of SLEEPS){const el=$(k);if(S[k]===undefined||document.activeElement===el)continue;const v=String(S[k]);
+  if(![...el.options].some(o=>o.value===v))el.add(new Option(v+" min",v),el.options.length-1);el.value=v}
+ renderSaved();formState();
+ $("api_key").placeholder=S.api_key_set?"Saved. Paste a new one to replace it":"xai-…";
+}
+async function load(){
+ try{
+  const st=await api("/api/state");
+  S=st.settings;NET=st.net;SIDE=st.sidebar||null;PHOTOS=st.photos||{};PROVS=st.providers||[];
+  if(!document.querySelector(".bots.sorting")){LIVE=st.bots;BOTS=shownBots()}
+  renderStatus();fillSettings();renderProviders();renderBots();attention();
+  if(!booted){booted=true;const h=location.hash.slice(1);
+   showTab(TABS.includes(h)?h:(NET.setup||!NET.connected)?"network":"bots")}
+  for(const p of PROVS)loadAccount(p.id);
+  if(!inUse())loadRoster(P().id);
+ }catch(e){
+  $("status").innerHTML=`<span class="chip warn">Can't reach the puck</span>`;
+  if(!booted)showTab("network");
+ }
+}
+
+/* ---------- network ---------- */
+function bars(rssi){const lv=rssi>-55?4:rssi>-67?3:rssi>-75?2:1;
+ return`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${[0,1,2,3].map(i=>`<rect x="${3+i*5}" y="${17-i*4}" width="3" height="${4+i*4}" rx="1" fill="currentColor" opacity="${i<lv?1:.22}"/>`).join("")}</svg>`}
+let NETS=[];
+function renderNets(){
+ const cur=pick?pick.ssid:"";
+ $("nets").innerHTML=NETS.map((a,i)=>`<button class="net" role="radio" aria-checked="${a.ssid===cur}" data-i="${i}">${bars(a.rssi)}<span class="ssid">${esc(a.ssid)}</span>${a.secure?icon("lock"):""}<span class="hidden">${a.secure?"secured":"open"}</span></button>`).join("")||`<div class="empty">None found</div>`}
+async function scan(){
+ scanned=true;const b=$("scanBtn");b.disabled=true;b.querySelector("span").textContent="Scanning…";b.querySelector("svg").classList.add("spin");
+ if(!NETS.length)$("nets").innerHTML=`<div class="empty">Looking for networks…</div>`;
+ try{NETS=await api("/api/scan");NETS.sort((a,b)=>b.rssi-a.rssi);renderNets()}
+ catch(e){$("nets").innerHTML=`<div class="empty">Couldn't scan. Try again.</div>`}
+ finally{b.disabled=false;b.querySelector("span").textContent="Scan";b.querySelector("svg").classList.remove("spin")}}
+$("scanBtn").onclick=scan;
+const WIFIS=()=>S.wifis||[];
+const looksHotspot=n=>/iphone|android|galaxy|pixel|redmi|xiaomi|oneplus|huawei|motorola|moto |nokia|oppo|vivo|realme|hotspot|'s |’s /i.test(n);
+function setHs(on){$("hsNew").setAttribute("aria-checked",on)}
+function formState(){
+ $("joinForm").classList.toggle("hidden",!pick);if(!pick)return;
+ const ssid=pick.typed?$("typeName").value.trim():pick.ssid,w=WIFIS().find(x=>x.ssid===ssid);
+ $("joinName").textContent=ssid;$("joinName").classList.toggle("hidden",!!pick.typed);
+ $("typeName").classList.toggle("hidden",!pick.typed);$("passField").classList.toggle("hidden",!pick.secure);
+ $("wifi_pass").placeholder=w&&w.pass_set?"Saved password (leave empty to keep)":"Password";
+ if(!hsTouched)setHs(w?w.hotspot:looksHotspot(ssid));
+ $("joinBtn").textContent=w?"Update network":NET.setup?"Save and join":"Save network"}
+function renderSaved(){
+ const L=WIFIS(),cur=NET.connected?NET.ssid:"";
+ const full=L.length>=5;$("addFull").classList.toggle("hidden",!full);$("addList").classList.toggle("hidden",full);
+ if(full){pick=null;formState()}else if(!scanned&&!$("p-network").hidden)scan();
+ $("saved").innerHTML=L.map((w,i)=>{const on=w.ssid===cur;
+  return`<li class="${on?"on":""}">${icon(w.hotspot?"phone":"wifi")}<span class="who"><span class="name">${esc(w.ssid)}</span><span class="role">${on?`<span class="now">Connected</span> · `:""}${w.hotspot?"Phone hotspot":"Home network"}</span></span>
+  <span class="hs" aria-hidden="true">Mobile</span><button class="switch" role="switch" data-i="${i}" aria-checked="${!!w.hotspot}" aria-label="${esc(w.ssid)} is a phone hotspot"></button>
+  <button class="x" data-i="${i}" aria-label="Forget ${esc(w.ssid)}" title="Forget">${icon("x")}</button></li>`}).join("")
+  ||`<li class="empty">None yet</li>`}
+$("saved").onclick=async e=>{
+ const sw=e.target.closest(".switch"),x=e.target.closest(".x");if(!sw&&!x)return;
+ const w=WIFIS()[+(sw||x).dataset.i];if(!w)return;
+ if(x){const on=NET.connected&&NET.ssid===w.ssid;
+  if(!confirm(`Forget ${w.ssid}?`+(on?" The puck is using it now and will switch to another saved network.":"")))return;
+  try{await api("/api/settings",{wifi_forget:w.ssid});toast(`Forgot ${w.ssid}`);load()}catch(err){toast("Couldn't forget: "+err.message)}
+  return}
+ w.hotspot=!w.hotspot;renderSaved();$("saved").querySelector(`.switch[data-i="${sw.dataset.i}"]`).focus();
+ try{await api("/api/settings",{wifi_ssid:w.ssid,hotspot:w.hotspot});toast(w.hotspot?`${w.ssid} is a backup hotspot`:`${w.ssid} is a home network`)}
+ catch(err){w.hotspot=!w.hotspot;renderSaved();toast("Couldn't save: "+err.message)}};
+$("hsNew").onclick=()=>{hsTouched=true;setHs($("hsNew").getAttribute("aria-checked")!=="true")};
+$("typeBtn").onclick=()=>{pick=pick&&pick.typed?null:{ssid:"",secure:true,typed:true};$("typeName").value="";$("wifi_pass").value="";
+ hsTouched=false;joinMsg("");renderNets();formState();if(pick)$("typeName").focus()};
+$("typeName").oninput=()=>{joinMsg("");formState()};
+$("wifi_pass").oninput=()=>joinMsg("");
+$("nets").onclick=e=>{const n=e.target.closest(".net");if(!n)return;const a=NETS[+n.dataset.i];
+ pick=pick&&pick.ssid===a.ssid?null:a;$("wifi_pass").value="";hsTouched=false;joinMsg("");renderNets();formState();
+ if(pick)(pick.secure?$("wifi_pass"):$("joinBtn")).focus()};
+for(const b of document.querySelectorAll(".reveal"))b.onclick=()=>{const i=$(b.dataset.for),on=i.type==="password";i.type=on?"text":"password";b.setAttribute("aria-pressed",on)};
+function joinMsg(t,bad){const e=$("joinStatus");e.textContent=t||"";e.classList.toggle("hidden",!t);e.classList.toggle("err",!!bad);$("joinAnyway").classList.toggle("hidden",!bad||!joinPending)}
+let joinPending=null,joinGen=0;
+function passProblem(p){
+ if(!p||/^[0-9a-fA-F]{64}$/.test(p))return"";
+ if(/[^\x20-\x7e]/.test(p))return"The puck can only use Wi-Fi passwords made of plain letters, digits, spaces and symbols (no accents or emoji).";
+ return p.length<8||p.length>63?"Wi-Fi passwords have 8 to 63 characters.":""}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function checkWifi(ssid,pass){
+ const r=await api("/api/wifi/test",{ssid,pass});
+ joinMsg(r.leaves?`Checking the password… The puck leaves ${NET.ssid||"its network"} for a few seconds; this page carries on by itself.`:"Checking the password…");
+ const end=Date.now()+60000;
+ while(Date.now()<end){await sleep(1500);
+  try{const t=(await api("/api/state")).net.wifi_test;if(t&&t.ssid===ssid&&t.state!=="testing")return t}catch(e){}}
+ return{state:"failed",reason:"the puck didn't answer"}}
+async function saveWifi({ssid,pass,hotspot,known}){
+ const body={wifi_ssid:ssid,hotspot};if(pass)body.wifi_pass=pass;else if(pick&&!pick.secure)body.wifi_pass_clear=true;
+ const r=await api("/api/settings",body);$("wifi_pass").value="";joinPending=null;joinMsg("");
+ if(r.reboot){banner(`Restarting to join ${ssid}. Reconnect your phone to that Wi-Fi, then open http://thepuk.local or scan the setup QR from the puck.`);toast("Saved. The puck is restarting…",4000)}
+ else{toast(known?`Updated ${ssid}`:`Saved ${ssid}. The puck uses it whenever it's the best network in range.`,3500);
+  pick=null;hsTouched=false;renderNets();formState();load()}}
+$("joinBtn").onclick=async()=>{
+ if(!pick)return;
+ const ssid=pick.typed?$("typeName").value.trim():pick.ssid,pass=pick.secure?$("wifi_pass").value:"";
+ if(!ssid){toast("Type the network name");$("typeName").focus();return}
+ const known=WIFIS().some(w=>w.ssid===ssid);
+ if(!known&&WIFIS().length>=5){toast("You can save up to 5 networks. Forget one first.",3500);return}
+ joinPending=null;
+ const bad=passProblem(pass);if(bad){joinMsg(bad,true);$("wifi_pass").focus();return}
+ if(pick.secure&&!pass&&!WIFIS().some(w=>w.ssid===ssid&&w.pass_set)){joinMsg("Type the network's password.",true);$("wifi_pass").focus();return}
+ const job={ssid,pass,hotspot:$("hsNew").getAttribute("aria-checked")==="true",known},gen=++joinGen;
+ const btn=$("joinBtn");btn.disabled=true;$("joinAnyway").classList.add("hidden");
+ try{
+  if(pass){const t=await checkWifi(ssid,pass);
+   if(gen!==joinGen)return;
+   if(t.state!=="ok"){joinPending=job;
+    joinMsg(t.state==="wrong_password"?`The puck couldn't join ${ssid}: the password looks wrong. Check it and try again (on a very weak signal this can also happen).`
+     :t.state==="not_found"?`The puck can't see ${ssid} from where it is. If it's hidden, or a phone hotspot that's off right now, save it anyway.`
+     :`The puck couldn't join ${ssid}${t.reason?` (${t.reason})`:""}.`,true);
+    return}}
+  await saveWifi(job)}
+ catch(e){joinPending=job;joinMsg((pass?"Couldn't check the password: ":"Couldn't save: ")+e.message,true)}
+ finally{btn.disabled=false}};
+$("joinCancel").onclick=()=>{joinGen++;pick=null;joinPending=null;hsTouched=false;$("wifi_pass").value="";joinMsg("");$("joinBtn").disabled=false;renderNets();formState()};
+$("joinAnyway").onclick=async()=>{if(!joinPending)return;const b=$("joinAnyway");b.disabled=true;
+ try{await saveWifi(joinPending)}catch(e){joinMsg("Couldn't save: "+e.message,true)}finally{b.disabled=false}};
+$("keyBtn").onclick=async()=>{
+ const k=$("api_key").value.trim();if(!k){toast("Paste your xAI key first");$("api_key").focus();return}
+ if(!/^xai-/.test(k)&&!confirm("xAI keys usually start with “xai-”. Save it anyway?"))return;
+ try{await api("/api/settings",{api_key:k});$("api_key").value="";toast("Key saved");load()}catch(e){toast("Couldn't save: "+e.message)}};
+
+/* ---------- device (saves on change) ---------- */
+async function saveSetting(b){try{await api("/api/settings",b);Object.assign(S,b);toast("Saved",1200)}catch(e){toast("Couldn't save: "+e.message)}}
+for(const k in SLIDERS){const el=$(k);
+ el.oninput=()=>{setFill(el);$(k+"V").textContent=SLIDERS[k](el.value)};
+ el.onchange=()=>saveSetting({[k]:+el.value})}
+$("show_words").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);saveSetting({show_words:on})};
+for(const k of SLEEPS)$(k).onchange=e=>saveSetting({[k]:+e.target.value});
+function toHint(on){$("toHint").textContent=on?"Talk over the bot to interrupt it, or tap":"Tap to interrupt the bot and say something else"}
+$("talk_over").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);toHint(on);saveSetting({talk_over:on})};
+$("rebootBtn").onclick=async()=>{if(!confirm("Restart the puck?"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
+
+/* ---------- assistants (providers): each describes its own settings and account (/api/state providers[]) ---------- */
+let VIEW=sessionStorage.getItem("assistant")||"";
+const active=()=>PROVS.find(p=>p.active)||PROVS[0]||{};
+const prov=()=>S.provider||active().id||"";
+const viewed=()=>PROVS.length<2?active():PROVS.find(p=>p.id===VIEW)||null;
+const P=()=>viewed()||active();
+const acc=()=>ACC[P().id]||{};
+const inUse=()=>P().id===prov();
+let LIVE=[],ROSTER={};
+const shownBots=()=>inUse()?LIVE:(ROSTER[P().id]||[]);
+async function loadRoster(id){try{const r=await api("/api/bots/"+encodeURIComponent(id));ROSTER[id]=Array.isArray(r)?r:[]}catch(e){return}
+ if(id===P().id&&!inUse()&&!document.querySelector(".bots.sorting")){BOTS=ROSTER[id];renderBots()}}
+function viewProv(id){VIEW=id||"";if(VIEW)sessionStorage.setItem("assistant",VIEW);else sessionStorage.removeItem("assistant");
+ BOTS=shownBots();renderProviders();renderBots();if(!inUse())loadRoster(P().id);window.scrollTo({top:0})}
+function provState(p){const A=ACC[p.id]||{};
+ if(p.needs_account===false)return`<span class="state ok">Ready</span>`;
+ if(A.login==="waiting"||A.login==="email_sent")return`<span class="state need">Signing in…</span>`;
+ return p.linked?`<span class="state ok">Signed in</span>`:`<span class="state need">Sign in</span>`}
+function renderProviders(){
+ const list=PROVS.length>=2&&!viewed(),p=P(),on=inUse();
+ $("p-bots").classList.toggle("listmode",list);
+ const chev=`<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
+ $("provList").innerHTML=PROVS.map(x=>`<button type="button" class="item prow" data-act="view" data-id="${esc(x.id)}" aria-label="${esc(x.name)}${x.id===prov()?", in use on the puck":""}"><span class="who"><span class="name">${esc(x.name)}</span></span>${x.id===prov()?`<span class="inuse">In use</span>`:provState(x)}${chev}</button>`).join("");
+ $("provHead").classList.toggle("hidden",PROVS.length<2);
+ $("provName").textContent=p.name||"";
+ $("provInUse").classList.toggle("hidden",!on);
+ $("useBtn").classList.toggle("hidden",on);
+ renderGroups();renderAccount();
+}
+$("provBack").onclick=()=>viewProv("");
+$("useBtn").onclick=async()=>{const id=P().id;if(!id||id===prov())return;await saveSetting({provider:id});load()};
+function renderGroups(){
+ const p=P(),caps=p.caps||{},one=!!p.one_chief,many=!!caps.many_assistants,out=!acc().linked;
+ $("acctGroup").classList.toggle("hidden",p.needs_account===false);
+ $("swItem").classList.toggle("hidden",one||!caps.word_pill);
+ $("botsGroup").classList.toggle("hidden",!many||one||out);
+ $("hidGroup").classList.toggle("hidden",!many||one||out||!BOTS.some(b=>b.hidden));
+ $("keyGroup").classList.toggle("hidden",!caps.classic_fallback);
+}
+
+function fieldShown(f){return !f.show_key||String(S[f.show_key]||"")===f.show_value}
+function fieldOptions(f){
+ let o=(f.options||[]).map(x=>({value:x.value,label:x.label}));
+ const from=f.options_from||"";
+ let list=[];
+ if(from==="bots")list=BOTS.map(b=>({value:b.id,label:b.name+(b.role?" · "+b.role:"")+(b.hidden?" (hidden)":"")}));
+ else if(from.indexOf("account:")===0)list=(acc()[from.slice(8)]||[]).map(v=>({value:v.id,label:v.name+(v.description?" · "+v.description:"")}));
+ let def="";
+ if(f.default_from==="chief"){const b=BOTS.find(x=>x.id===P().default_chief);if(b)def=b.name}
+ else if((f.default_from||"").indexOf("account:")===0){const id=acc()[f.default_from.slice(8)],v=(acc()[from.slice(8)]||[]).find(x=>x.id===id);if(v)def=v.name}
+ o=o.map(x=>x.value!==""?x:{value:"",label:def&&f.empty_label?f.empty_label.replace("{name}",def):x.label.replace("{first}",list.length?list[0].label.split(" · ")[0]:"")});
+ return o.concat(list)}
+function renderFields(){
+ const box=$("setList"),a=document.activeElement,inUseEl=box.contains(a)&&a.closest(".pf")?a:null;
+ if(inUseEl&&inUseEl.tagName!=="BUTTON")return;
+ box.querySelectorAll(".pf").forEach(e=>e.remove());
+ const html=(P().fields||[]).filter(fieldShown).map(f=>{const k=esc(f.key),v=String(S[f.key]==null?"":S[f.key]),help=f.help?`<span class="role">${esc(f.help)}</span>`:"";
+  if(f.type==="switch")return`<div class="item hsrow pf"><span class="who"><span class="name" id="pfl-${k}">${esc(f.label)}</span>${help}</span><button type="button" class="switch" role="switch" data-key="${k}" aria-checked="${v===f.on}" aria-labelledby="pfl-${k}"></button></div>`;
+  if(f.type==="select"){const o=fieldOptions(f),bots=f.options_from==="bots"&&!BOTS.length;
+   const opts=bots?`<option value="">No bots yet</option>`:o.map(x=>`<option value="${esc(x.value)}"${x.value===v?" selected":""}>${esc(x.label)}</option>`).join("")+(o.some(x=>x.value===v)?"":`<option value="${esc(v)}" selected>${esc(v)}</option>`);
+   return`<div class="item pf"><label class="f" for="pf-${k}">${esc(f.label)}</label><select id="pf-${k}" data-key="${k}"${bots?" disabled":""}>${opts}</select>${f.help?`<p class="foot">${esc(f.help)}</p>`:""}</div>`}
+  return`<div class="item pf"><label class="f" for="pf-${k}">${esc(f.label)}</label><input type="text" id="pf-${k}" data-key="${k}" value="${esc(v)}" autocomplete="off">${f.help?`<p class="foot">${esc(f.help)}</p>`:""}</div>`}).join("");
+ $("swItem").insertAdjacentHTML("beforebegin",html);
+ if(inUseEl){const again=box.querySelector(`.pf .switch[data-key="${inUseEl.dataset.key}"]`);if(again)again.focus()}
+}
+$("setList").addEventListener("click",e=>{const sw=e.target.closest(".pf .switch");if(!sw)return;
+ const f=(P().fields||[]).find(x=>x.key===sw.dataset.key);if(!f)return;
+ const on=sw.getAttribute("aria-checked")!=="true";sw.setAttribute("aria-checked",on);
+ saveSetting({[f.key]:on?f.on:""}).then(load)});
+$("setList").addEventListener("change",e=>{const el=e.target.closest(".pf [data-key]");if(!el)return;
+ el.blur();saveSetting({[el.dataset.key]:el.value}).then(load)});
+
+function renderAccount(){
+ const p=P(),A=acc(),id=p.id||"";
+ $("acctTitle").textContent=(p.name||"")+" account";
+ const help=webUrl(p.help_url),hint=[p.hint?esc(p.hint):"",help?`<a href="${esc(help)}" target="_blank" rel="noopener">Read more</a>`:""].filter(Boolean).join(" ");
+ $("acctHint").innerHTML=hint;$("acctHint").classList.toggle("hidden",!hint);
+ $("p-bots").classList.toggle("unlinked",A.linked===false);
+ let s,b="";
+ const err=A.sync==="error"?` <span class="err">${esc(A.sync_msg||"Sync failed")}</span>`:"";
+ if(A.login==="waiting"){const url=webUrl(A.url),host=url.replace(/^https?:\/\//,"");
+  if(A.code){s=`<span class="wait" style="flex-basis:100%">Sign in at ${esc(host.split("/")[0])} and enter this code:</span><button type="button" class="code copy" data-act="copy" title="Copy the code" aria-label="Copy the code ${esc(A.code)}">${esc(A.code)}<svg class="ic"><use href="#i-copy"/></svg></button>`}
+  else s=`<span class="wait">Waiting for you to sign in…</span>`;
+  b=(url?`<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"${A.code?` data-act="copy-quiet"`:""}>Open the sign-in page</a>`:"")+
+   `<button class="btn" data-act="acct" data-a="cancel">Cancel</button>`}
+ else if(A.linked){s=`<span class="badge ok">Signed in</span>`+(A.sync==="syncing"?`<span style="color:var(--dim)">Syncing…</span>`:"")+err+facts(p,A);
+  b=((p.caps||{}).many_assistants?`<button class="btn" data-act="acct" data-a="sync"${A.sync==="syncing"?" disabled":""}>Sync bots</button>`:"")+
+   (/expired/.test(A.sync_msg||"")?`<button class="btn" data-act="acct" data-a="login">Sign in again</button>`:"")+`<button class="btn danger" data-act="unlink">Sign out</button>`}
+ else{s=A.login==="denied"?`<span class="err">Sign-in was denied</span>`:A.login==="failed"?`<span class="err">Sign-in failed or timed out</span>`:"";
+  if(!NET.connected)b=`<span style="color:var(--dim);font-size:16px">Connect the puck to Wi-Fi first (Network tab).</span>`;
+  else if(p.link_kind==="paste")b=`<div class="pw" style="flex-basis:100%"><input id="pasteIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here" aria-label="What to paste for ${esc(p.name||"")}"></div><button class="btn primary" data-act="paste">Sign in</button>`;
+  else if(p.link_kind==="email"&&A.login==="email_sent"){
+   s+=`<span>We emailed <b>${esc(A.code||"you")}</b>. Enter the 6-digit code below.</span>`;
+   b=`<div class="dropbox" id="dropBox"><input id="pasteIn" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="6-digit code" aria-label="The 6-digit code"></div><button class="btn" data-act="acct" data-a="cancel">Use another email</button>`}
+  else if(p.link_kind==="email")b=`<input id="emailIn" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-label="Your ${esc(p.name||"")} email" style="flex-basis:100%" value="${esc(A.email_hint||localStorage.getItem("signin_email_"+id)||"")}"><button class="btn primary" data-act="email">Email me a sign-in code</button>`;
+  else b=`<button class="btn primary" data-act="acct" data-a="login">Sign in to ${esc(p.name||"")}</button>`}
+ $("acctStatus").innerHTML=s;$("acctActions").innerHTML=b;attention();
+ $("setList").closest(".group").classList.toggle("hidden",A.linked===false);
+}
+function copyCode(quiet){const c=(acc()||{}).code;if(!c)return;
+ const done=()=>toast(quiet?"Code copied: paste it in the sign-in page":"Code copied");
+ const old=()=>{const t=document.createElement("textarea");t.value=c;t.setAttribute("readonly","");t.style.cssText="position:fixed;opacity:0";
+  document.body.appendChild(t);t.select();let ok=false;try{ok=document.execCommand("copy")}catch(e){}t.remove();if(ok)done()};
+ if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(c).then(done,old);else old()}
+async function emailSignIn(){const p=P(),id=p.id,v=(($("emailIn")||{}).value||"").trim();if(!v)return;
+ localStorage.setItem("signin_email_"+id,v);
+ try{ACC[id]=await api("/api/account/"+encodeURIComponent(id),{action:"email",value:v})}catch(e){toast(e.message)}
+ renderAccount();const f=$("pasteIn");if(f)f.focus()}
+async function pasteSignIn(){const p=P(),id=p.id,v=($("pasteIn")||{}).value||"";if(!v.trim())return;
+ try{ACC[id]=await api("/api/account/"+encodeURIComponent(id),{action:"paste",value:v.trim()});toast("Signed in to "+p.name)}
+ catch(e){toast(e.message)}
+ renderAccount();loadAccount(id);load()}
+async function loadAccount(id){const was=ACC[id]||{};let A;try{A=await api("/api/account/"+encodeURIComponent(id))}catch(e){return}
+ ACC[id]=A;
+ if(id===P().id){renderAccount();renderFields();if(was.sync==="syncing"&&A.sync!=="syncing"&&!inUse())loadRoster(id)}
+ if(PROVS.length>=2&&!viewed())renderProviders();
+ clearTimeout(accTimer[id]);if(A.login==="waiting"||A.sync==="syncing")accTimer[id]=setTimeout(()=>loadAccount(id),2000);
+ if((was.sync==="syncing"&&A.sync!=="syncing")||(was.linked!==undefined&&was.linked!==A.linked))load();else if(id===prov())renderBots()}
+async function acct(a){const p=P(),id=p.id;
+ const w=a==="login"&&p.link_kind==="page"?window.open("about:blank","_blank"):null;
+ try{ACC[id]=await api("/api/account/"+encodeURIComponent(id),{action:a});const A=ACC[id],u=webUrl(A.url);if(w){if(u)w.location=u;else w.close()}}
+ catch(e){if(w)w.close();toast(e.message)}
+ renderAccount();loadAccount(id);if(a==="unlink")load()}
+function facts(p,A){
+ const rows=(Array.isArray(A.summary)?A.summary:[]).filter(r=>Array.isArray(r)&&r[1]);
+ if((p.caps||{}).many_assistants&&A.bots)rows.push(["Bots",String(A.bots)]);
+ return rows.length?`<dl class="facts">${rows.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl>`:""}
+function unlinkAcct(){const p=P();if(confirm(p.unlink_confirm||`Sign out of ${p.name} on the puck?`))acct("unlink")}
+const ACTS={view:b=>viewProv(b.dataset.id),copy:()=>copyCode(),"copy-quiet":()=>copyCode(1),acct:b=>acct(b.dataset.a),
+ unlink:()=>unlinkAcct(),paste:()=>pasteSignIn(),email:()=>emailSignIn()};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(b&&ACTS[b.dataset.act])ACTS[b.dataset.act](b)});
+const acts=$("acctActions");
+acts.addEventListener("keydown",e=>{if(e.target.id==="emailIn"&&e.key==="Enter")emailSignIn()});
+
+/* ---------- bots: show/hide + drag to reorder ---------- */
+const appChief=()=>{const id=P().default_chief;return id?BOTS.find(b=>b.id===id):null};
+function renderBots(){
+ renderGroups();renderFields();
+ const list=$("bots");
+ if(list.classList.contains("sorting"))return;
+ const vis=shownIdx(),shown=vis.length,nh=BOTS.length-shown;
+ $("botFoot").classList.toggle("hidden",BOTS.length<1);
+ if(!BOTS.length){const p=P();$("chiefHero").classList.add("hidden");list.innerHTML=`<li class="empty" style="border:0">${!acc().linked?`Sign in to ${esc(p.name||"")} to load your bots.`:`No bots yet. ${esc(p.no_assistant_hint||"")}, then Sync bots.`}</li>`;$("hidBots").innerHTML="";return}
+ const role=b=>[b.role||"",b.members&&b.members.length?"Room":""].filter(Boolean).join(" · ");
+ list.innerHTML=vis.map((i,p)=>{const b=BOTS[i],r=role(b);
+  return`<li class="bot" data-i="${i}">
+  <button class="grip" data-p="${p}" aria-label="Reorder ${esc(b.name)}, position ${p+1} of ${shown}. Use the arrow keys.">${icon("grip")}</button>
+  <span class="av">${avatarSVG(b,40)}</span>
+  <span class="who"><span class="name">${esc(b.name)}</span>${r?`<span class="role">${esc(r)}</span>`:""}</span>
+  <button class="btn sm hide" data-i="${i}" aria-label="Remove ${esc(b.name)} from the puck">Remove</button></li>`}).join("");
+ $("hidCount").textContent=`· ${nh}`;
+ $("hidFind").classList.toggle("hidden",nh<7);
+ const ch=appChief(),hero=$("chiefHero");
+ hero.classList.toggle("hidden",!ch);
+ if(ch){const ci=BOTS.indexOf(ch);
+  hero.innerHTML=`<span class="av">${avatarSVG(ch,76)}<span class="star" title="${esc(P().chief_label||"Chief")}"><svg viewBox="0 0 24 24"><path fill="#fff" d="M12 2.8l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 16.8l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></span></span>
+  <span class="name">${esc(ch.name)}</span><span class="role">${esc(P().chief_label||"Chief")}${ch.hidden?"":" · on the puck"}</span>
+  ${ch.hidden?`<button class="btn sm add" data-i="${ci}" aria-label="Add ${esc(ch.name)} to the puck">Add to the puck</button>`:""}`}
+ const row=([b,i])=>{const r=role(b);
+  return`<li class="bot" data-i="${i}" data-q="${esc((b.name+" "+r).toLowerCase())}">
+  <span class="av">${avatarSVG(b,32)}</span>
+  <span class="who"><span class="name">${esc(b.name)}</span>${r?`<span class="role">${esc(r)}</span>`:""}</span>
+  <button class="btn sm add" data-i="${i}" aria-label="Add ${esc(b.name)} to the puck">Add</button></li>`};
+ const hidden=BOTS.map((b,i)=>[b,i]).filter(x=>x[0].hidden),az=(x,y)=>x[0].name.localeCompare(y[0].name);
+ if(!SIDE||!SIDE.sections||!SIDE.sections.length){$("hidBots").innerHTML=hidden.sort(az).map(row).join("")}
+ else{
+  const inApp=new Set(SIDE.hidden||[]),placed=new Set(hidden.filter(x=>inApp.has(x[0].id)).map(x=>x[0].id)),groups=[];let rest="Unassigned";
+  const group=(name,ids)=>{const g=(ids||[]).map(id=>hidden.find(x=>x[0].id===id&&!placed.has(id))).filter(Boolean);
+   g.forEach(x=>placed.add(x[0].id));if(g.length)groups.push([name,g])};
+  group("Pinned Bots",SIDE.pinned);
+  for(const s of SIDE.sections){
+   if(!s.ids||!s.ids.length){rest=s.name||rest;continue}
+   group(s.name,s.ids)}
+  const left=hidden.filter(x=>!placed.has(x[0].id)).sort(az);if(left.length)groups.push([rest,left]);
+  const hid=hidden.filter(x=>inApp.has(x[0].id)).sort(az);if(hid.length)groups.push(["Hidden in the Grok Bot app",hid]);
+  $("hidBots").innerHTML=groups.map(([name,g],k)=>`<li class="sec${k?"":" first"}" role="presentation">${esc(name)}</li>`+g.map(row).join("")).join("")}
+ findHidden();
+}
+function shownIdx(){return BOTS.map((b,i)=>b.hidden?-1:i).filter(i=>i>=0)}
+function moveShown(from,to){const idx=shownIdx(),v=idx.map(i=>BOTS[i]);const [b]=v.splice(from,1);v.splice(to,0,b);idx.forEach((i,k)=>BOTS[i]=v[k])}
+let hidOpen=false;try{hidOpen=localStorage.getItem("hidOpen")==="1"}catch(e){}
+function showHidden(open){hidOpen=open;try{localStorage.setItem("hidOpen",open?"1":"0")}catch(e){}
+ $("hidHead").setAttribute("aria-expanded",open);$("hidBody").classList.toggle("hidden",!open)}
+showHidden(hidOpen);
+$("hidHead").onclick=()=>showHidden(!hidOpen);
+function findHidden(){const q=$("hidFind").classList.contains("hidden")?"":$("hidFind").value.trim().toLowerCase();let n=0;
+ $("hidBots").querySelectorAll(".bot").forEach(li=>{const ok=!q||li.dataset.q.includes(q);li.classList.toggle("hidden",!ok);n+=ok});
+ $("hidBots").querySelectorAll(".sec").forEach(h=>{let x=h.nextElementSibling,any=false;
+  for(;x&&!x.classList.contains("sec");x=x.nextElementSibling)any=any||!x.classList.contains("hidden");h.classList.toggle("hidden",!any)});
+ $("hidNone").classList.toggle("hidden",n>0)}
+$("hidFind").oninput=findHidden;
+$("chiefHero").onclick=e=>{const a=e.target.closest(".add");if(!a)return;BOTS[+a.dataset.i].hidden=false;renderBots();saveBots()};
+$("hidBots").onclick=e=>{const a=e.target.closest(".add");if(!a)return;const b=BOTS[+a.dataset.i];
+ b.hidden=false;renderBots();saveBots();
+ const next=$("hidBots").querySelector(".bot:not(.hidden) .add");if(next)next.focus()};
+function saveBots(){clearTimeout(botTimer);botTimer=setTimeout(async()=>{
+ const id=P().id,on=inUse();if(!on)ROSTER[id]=BOTS;
+ try{await api(on?"/api/bots":"/api/bots/"+encodeURIComponent(id),BOTS);toast("Saved to the puck",1400)}catch(e){toast("Couldn't save: "+e.message);load()}},250)}
+$("bots").onclick=e=>{
+ const sw=e.target.closest(".hide");if(!sw)return;const b=BOTS[+sw.dataset.i];
+ if(!b.hidden&&BOTS.filter(x=>!x.hidden).length<=1){toast("Keep at least one bot on the puck");return}
+ const p=shownIdx().indexOf(+sw.dataset.i);b.hidden=true;renderBots();saveBots();
+ const hs=[...$("bots").querySelectorAll(".hide")];(hs[Math.min(p,hs.length-1)]||$("hidHead")).focus()};
+$("bots").onkeydown=e=>{const g=e.target.closest(".grip");if(!g||(e.key!=="ArrowUp"&&e.key!=="ArrowDown"))return;
+ e.preventDefault();const i=+g.dataset.p,j=i+(e.key==="ArrowUp"?-1:1);if(j<0||j>=shownIdx().length)return;
+ moveShown(i,j);renderBots();saveBots();$("bots").querySelector(`.grip[data-p="${j}"]`).focus()};
+$("bots").onpointerdown=e=>{const g=e.target.closest(".grip");if(!g||e.button>0)return;e.preventDefault();drag(g,e)};
+function drag(grip,e){
+ const list=$("bots"),li=grip.closest(".bot"),items=[...list.children],from=items.indexOf(li),others=items.filter(x=>x!==li);
+ const sy=()=>window.scrollY,h=li.offsetHeight;
+ const centers=others.map(x=>{const r=x.getBoundingClientRect();return r.top+sy()+r.height/2});
+ const top0=li.getBoundingClientRect().top+sy(),y0=e.clientY+sy();
+ let y=e.clientY,to=from,raf=0,live=true;
+ grip.setPointerCapture(e.pointerId);
+ list.classList.add("sorting");li.classList.add("lift");
+ const frame=()=>{if(!live)return;
+  if(y<70)window.scrollBy(0,-8);else if(y>innerHeight-110)window.scrollBy(0,8);
+  const dy=y+sy()-y0;li.style.transform=`translateY(${dy}px) scale(1.02)`;
+  const c=top0+dy+h/2;to=centers.filter(v=>v<c).length;
+  others.forEach((x,k)=>{const s=k>=from&&k<to?-h:k<from&&k>=to?h:0;x.style.transform=s?`translateY(${s}px)`:""});
+  raf=requestAnimationFrame(frame)};
+ raf=requestAnimationFrame(frame);
+ const move=ev=>{y=ev.clientY};
+ const end=()=>{live=false;cancelAnimationFrame(raf);grip.removeEventListener("pointermove",move);grip.removeEventListener("pointerup",end);grip.removeEventListener("pointercancel",end);
+  list.classList.remove("sorting");li.classList.remove("lift");items.forEach(x=>x.style.transform="");
+  if(to!==from){moveShown(from,to);renderBots();saveBots()}};
+ grip.addEventListener("pointermove",move);grip.addEventListener("pointerup",end);grip.addEventListener("pointercancel",end);
+}
+function dropdown(sel){
+ const wrap=document.createElement("div");wrap.className="dd";sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(sel);
+ sel.tabIndex=-1;sel.setAttribute("aria-hidden","true");
+ const btn=document.createElement("button");btn.type="button";btn.className="ddbtn";btn.setAttribute("aria-haspopup","listbox");btn.setAttribute("aria-expanded","false");
+ const lab=document.querySelector(`label[for="${sel.id}"]`);
+ btn.setAttribute("aria-label",lab?lab.textContent:(sel.getAttribute("aria-label")||""));
+ if(lab)lab.onclick=e=>{e.preventDefault();btn.focus()};
+ btn.innerHTML="<span></span>";wrap.appendChild(btn);
+ let list=null,act=-1;
+ const opts=()=>[...sel.options];
+ const sync=()=>{const o=sel.options[sel.selectedIndex];btn.firstChild.textContent=o?o.text:"";btn.disabled=sel.disabled;if(list){if(sel.disabled)close();else fill()}};
+ const mark=()=>{[...list.children].forEach((li,i)=>li.classList.toggle("act",i===act));const li=list.children[act];if(li)li.scrollIntoView({block:"nearest"})};
+ const pick=i=>{const o=opts()[i];close();btn.focus();if(!o||o.value===sel.value)return;sel.value=o.value;sel.dispatchEvent(new Event("change",{bubbles:true}))};
+ const outside=e=>{if(!wrap.contains(e.target))close()};
+ function open(){if(list||sel.disabled)return;
+  list=document.createElement("ul");list.className="ddlist";list.setAttribute("role","listbox");fill();
+  list.onclick=e=>{const li=e.target.closest("li");if(li)pick(+li.dataset.i)};
+  list.onpointermove=e=>{const li=e.target.closest("li");if(li&&+li.dataset.i!==act){act=+li.dataset.i;mark()}};
+  wrap.appendChild(list);btn.setAttribute("aria-expanded","true");act=Math.max(0,sel.selectedIndex);mark();
+  document.addEventListener("pointerdown",outside,true)}
+ function fill(){list.innerHTML=opts().map((o,i)=>`<li role="option" data-i="${i}" aria-selected="${i===sel.selectedIndex}"${i===act?' class="act"':""}>${esc(o.text)}</li>`).join("")}
+ function close(){if(!list)return;list.remove();list=null;btn.setAttribute("aria-expanded","false");document.removeEventListener("pointerdown",outside,true)}
+ btn.onclick=()=>list?close():open();
+ btn.onkeydown=e=>{const n=sel.options.length;
+  if(!list){if(["ArrowDown","ArrowUp","Enter"," "].includes(e.key)){e.preventDefault();open()}return}
+  if(e.key==="ArrowDown"){e.preventDefault();act=Math.min(n-1,act+1);mark()}
+  else if(e.key==="ArrowUp"){e.preventDefault();act=Math.max(0,act-1);mark()}
+  else if(e.key==="Home"||e.key==="End"){e.preventDefault();act=e.key==="Home"?0:n-1;mark()}
+  else if(e.key==="Enter"||e.key===" "){e.preventDefault();pick(act)}
+  else if(e.key==="Escape"||e.key==="Tab"){close()}};
+ for(const k of ["value","disabled","selectedIndex"]){const d=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,k);
+  Object.defineProperty(sel,k,{get(){return d.get.call(this)},set(v){d.set.call(this,v);sync()},configurable:true})}
+ sel.addEventListener("change",sync);
+ new MutationObserver(sync).observe(sel,{childList:true,subtree:true,characterData:true,attributes:true});
+ sync()}
+document.querySelectorAll("select").forEach(dropdown);
+load();
+</script>
+</body>
+</html>

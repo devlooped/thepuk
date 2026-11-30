@@ -1,0 +1,83 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+#include "provider.h"
+#include "ui.h"
+
+struct Bot;
+
+namespace app {
+
+void start(bool setup_mode);  // builds the UI, starts networking and the app task
+
+// Executes fn synchronously on the app task (which owns settings and UI state).
+void run_on_app(const std::function<void()>& fn);
+
+// Posts an extension event code to the app task (delivered to ext::on_app_event).
+void post_ext(int code);
+
+// External sign-in flow driven through the same notice and polling machinery as providers.
+struct ExternalSignIn {
+    std::string id, name;
+    bool confirm = false;
+    std::function<bool(provider::Link*)> begin;
+    std::function<provider::LinkResult(provider::Link&, const std::function<bool()>&)> wait;
+    std::function<void(provider::Link&)> done;
+};
+
+struct ExternalLinkStatus {
+    std::string login = "idle";
+    std::string url, code;
+    std::string sync = "idle";
+    std::string sync_msg;
+};
+
+bool start_external_login(ExternalSignIn flow, std::string* err = nullptr);
+void cancel_external_login(const char* id);
+void set_external_sync(const char* id, const char* state, const char* msg = "");
+ExternalLinkStatus external_link_status(const char* id);
+
+// Notifications and overlay control for extensions.
+void notify_gate_changed();
+void show_notice_overlay(const std::string& title, const std::string& body, const std::string& qr,
+                         const std::string& reveal = "", const std::string& chip = "");
+void show_locked_notice(const std::string& wanted_id, const std::string& title, const std::string& body,
+                        const std::string& chip);
+void clear_locked_notice();
+void hide_notice_overlay();
+void show_busy_notice(bool on, const std::string& title = "", const std::string& body = "");
+void set_status_message(const std::string& text, uint32_t hide_ms = 0);
+void refresh_quick();
+
+// Programmatic control & inspection.
+struct StatusSnapshot {
+    const char* phase = "idle";
+    std::string bot;
+    int screen = 0;
+    bool call_open = false;
+    size_t news_count = 0;
+    bool bot_has_news = false;
+    bool one_chief = false;
+};
+
+void apply_view(const std::string& provider_id, const std::string& mode, const std::vector<Bot>& roster);
+void trigger_tap();
+void trigger_button();
+void trigger_sleep();
+void trigger_action(ui::Action a);
+void trigger_setup_qr();
+void trigger_sign_in_preview();
+void trigger_speak_up();
+void mark_onboarding_seen();
+bool apply_settings_json(const std::string& json);
+bool select_bot_by_name(const std::string& name);
+StatusSnapshot status_snapshot();
+const char* phase_name();   // "idle", "listen", "think", "speak"
+const char* screen_name();  // "on", "dim", "off"
+const char* notice_name();  // "none", "setup", "signin", "update", "page", "locked"
+
+}  // namespace app

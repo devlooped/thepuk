@@ -1,0 +1,49 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+// Mono PCM16 @ 24 kHz in both directions.
+namespace audio {
+
+constexpr int RATE = 24000;
+
+using MicSink = void (*)(const int16_t* pcm, size_t samples, void* ctx);
+
+esp_err_t start(int volume);
+void set_volume(int volume);  // 0..100
+int volume();
+
+void set_mic_sink(MicSink sink, void* ctx);
+void set_capture(bool on);   // forward mic frames to the sink
+bool capturing();
+float mic_level();            // 0..1, smoothed: of what is captured (nothing while capture is off: muted)
+// Talk-over: the mic comes with the puck's own voice taken out of it (an echo canceller), so it can stay open while
+// the bot speaks and talking over the bot interrupts it, as in the Grok Bot app (voicecall.h). False where there is
+// no echo canceller: the mic then closes while the bot talks, and a tap interrupts.
+bool duplex();
+void set_talk_over(bool on);  // the setting: off, the mic closes while the bot talks even with an echo canceller
+// The mic sensitivity setting (0..42 dB). With talk-over on the puck part of it is applied after the echo canceller
+// instead of at the mic (audio.cpp DUCK_DB), so the puck's own voice doesn't clip the mic.
+void set_mic_gain(int db);
+
+// Speaker queue. Writer: network task. Reader: speaker task.
+size_t play(const int16_t* pcm, size_t samples, int timeout_ms);
+void flush();                 // drop everything queued
+bool playing();               // queued or in-flight audio
+uint32_t written();           // total samples ever queued
+uint32_t played();            // total samples consumed (flushed samples count as consumed)
+float out_level();            // 0..1, smoothed
+
+// Sleep (the puck's light sleep, app.cpp): the speaker and mic tasks park and the chips go off (board::audio_power),
+// so nothing runs; resume() turns them on again with the volume and gains. Call from one task (the app). pause()
+// returns false (and leaves audio running) if the tasks didn't park within a second.
+bool pause();
+void resume();
+bool paused();
+
+// Short UI earcon (generated tone), mixed into the speaker queue.
+void chime(bool rising);
+
+}  // namespace audio

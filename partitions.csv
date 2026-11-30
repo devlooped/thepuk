@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,   Size
+# Single factory app layout for USB flashing (8 MB flash): ~6 MB for firmware + future providers (e.g. Muse).
+nvs,      data, nvs,     0x9000,   0x10000,
+phy_init, data, phy,     0x19000,  0x1000,
+factory,  app,  factory, 0x20000,  0x600000,
+# Bots' custom pictures (main/ui/photos.cpp), SPIFFS: the rest of the 8 MB flash.
+photos,   data, spiffs,  0x620000, 0x1E0000,
