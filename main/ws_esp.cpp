@@ -1,12 +1,23 @@
 #include <algorithm>
+#include <atomic>
 #include <mutex>
+#include <vector>
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
+#include "ext.h"
+#include "esp_transport.h"
+#include "esp_transport_ssl.h"
+#include "esp_transport_ws.h"
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
 #include "ws.h"
+#ifdef THEPUK_PROFILE
+#include "profile.h"
+#endif
 
 static const char* TAG = "ws";
 
@@ -26,11 +37,105 @@ struct Client {
     bool msg_binary = false;  // msg is a binary message (on_binary)
     int close_code = 0;
     std::string headers;  // must outlive the config
+    struct Tls* tls = nullptr;             // the TLS transport under this socket, kept from one socket to the next
+    esp_transport_handle_t wss = nullptr;  // and the websocket transport over it, this socket's own
+    bool tls_drop = false;                 // don't keep `tls` after this socket (it failed, or left no session)
+};
+
+// A full TLS handshake can stall the screen while the socket task runs at the network task's priority.
+// A server that gave a session ticket takes the session back on the next connection: no certificates,
+// no key exchange, one round trip less. The ticket lives in the TLS transport, so the transport is built here, one
+// a host, and handed to the websocket client (which makes a new one with every socket otherwise). A server that
+// doesn't know the ticket any more does the full handshake, as before.
+struct Tls {
+    std::string key;  // host:port
+    esp_transport_handle_t ssl = nullptr;
+    bool busy = false;     // under a socket now (a transport is one connection)
+    bool session = false;  // holds a session to offer
+    uint32_t used = 0;     // s_tls_clock at its last socket: the one unused longest goes first
 };
 
 namespace {
 
 constexpr EventBits_t CONNECTED = 1, FAILED = 2;
+
+#if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
+constexpr size_t TLS_KEPT = 4;  // hosts: a few KB each, in PSRAM (the session holds the server's certificate)
+std::mutex s_tls_mu;
+std::vector<Tls*> s_tls;  // the ones kept, busy or not
+uint32_t s_tls_clock = 0;
+
+void tls_destroy(Tls* t) {
+    esp_transport_destroy(t->ssl);  // with its session
+    delete t;
+}
+
+// The kept transport for this host if it is free, a new one otherwise (kept later, if it gets a session).
+Tls* tls_take(const std::string& key) {
+    std::lock_guard<std::mutex> lk(s_tls_mu);
+    for (Tls* t : s_tls)
+        if (t->key == key && !t->busy) {
+            t->busy = true;
+            t->used = ++s_tls_clock;
+            return t;
+        }
+    Tls* t = new Tls;
+    t->key = key;
+    t->ssl = esp_transport_ssl_init();
+    if (!t->ssl) {
+        delete t;
+        return nullptr;
+    }
+    esp_transport_set_default_port(t->ssl, 443);
+    esp_transport_ssl_crt_bundle_attach(t->ssl, esp_crt_bundle_attach);
+    t->busy = true;
+    t->used = ++s_tls_clock;
+    return t;
+}
+
+// Its socket is gone (and closed it). Kept when it holds a session, one a host, TLS_KEPT in all.
+void tls_release(Tls* t, bool keep) {
+    std::lock_guard<std::mutex> lk(s_tls_mu);
+    const auto at = std::find(s_tls.begin(), s_tls.end(), t);
+    if (!keep || !t->session) {
+        if (at != s_tls.end()) s_tls.erase(at);
+        tls_destroy(t);
+        return;
+    }
+    t->busy = false;
+    if (at != s_tls.end()) return;
+    for (auto it = s_tls.begin(); it != s_tls.end();) {  // an older one of this host: this session is the newer
+        if ((*it)->key == t->key && !(*it)->busy) {
+            tls_destroy(*it);
+            it = s_tls.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    s_tls.push_back(t);
+    while (s_tls.size() > TLS_KEPT) {
+        auto old = s_tls.end();
+        for (auto it = s_tls.begin(); it != s_tls.end(); ++it)
+            if (!(*it)->busy && *it != t && (old == s_tls.end() || (*it)->used < (*old)->used)) old = it;
+        if (old == s_tls.end()) break;
+        tls_destroy(*old);
+        s_tls.erase(old);
+    }
+}
+
+// wss://host[:port][/path?query] in parts. False for anything else (ws://: no TLS, the client's own transport).
+bool split_wss(const std::string& url, std::string* key, std::string* path) {
+    if (url.compare(0, 6, "wss://") != 0) return false;
+    const size_t slash = url.find_first_of("/?", 6);
+    std::string host = url.substr(6, slash == std::string::npos ? std::string::npos : slash - 6);
+    if (host.empty() || host.find('@') != std::string::npos) return false;
+    if (host.find(':') == std::string::npos) host += ":443";
+    *key = host;
+    *path = slash == std::string::npos ? "/" : url.substr(slash);
+    if ((*path)[0] == '?') *path = "/" + *path;
+    return true;
+}
+#endif
 
 void notify_closed(Client* c, const char* why) {
     {
@@ -45,7 +150,33 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
     Client* c = static_cast<Client*>(arg);
     auto* d = static_cast<esp_websocket_event_data_t*>(data);
     switch (id) {
+#ifdef THEPUK_PROFILE
+        case WEBSOCKET_EVENT_BEFORE_CONNECT:
+            profile::watch(xTaskGetCurrentTaskHandle());
+            break;
+#endif
         case WEBSOCKET_EVENT_CONNECTED:
+#if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
+            if (c->tls) {  // this connection's session, for the next socket to this host
+                const bool offered = c->tls->session;
+                esp_transport_ssl_session_ticket_operation(c->tls->ssl, ESP_TRANSPORT_SESSION_TICKET_SAVE);
+                c->tls->session =
+                    esp_transport_ssl_session_ticket_operation(c->tls->ssl, ESP_TRANSPORT_SESSION_TICKET_USE) == ESP_OK;
+                if (!c->tls->session) c->tls_drop = true;  // none saved: the transport still points at the old one
+                ESP_LOGI(TAG, "connected to %s%s", c->tls->key.c_str(), offered ? ", a kept TLS session offered" : "");
+            }
+#endif
+            if (uxTaskPriorityGet(nullptr) < 4) vTaskPrioritySet(nullptr, 4);
+#if defined(THEPUK_PROFILE) && configGENERATE_RUN_TIME_STATS
+            {  // the processor time the connection took (this task is new with each socket): mostly the TLS handshake
+                TaskStatus_t st;
+                vTaskGetInfo(nullptr, &st, pdFALSE, eRunning);
+                int on1 = 0;
+                const int lifted = profile::watch(nullptr, &on1);
+                ESP_LOGI(TAG, "prof: connected, the socket's task ran %u ms for it: %d ms of the time above its priority, %d ms seen on core 1",
+                         (unsigned)(st.ulRunTimeCounter / 1000), lifted, on1);
+            }
+#endif
             xEventGroupSetBits(c->eg, CONNECTED);
             break;
         case WEBSOCKET_EVENT_DATA: {
@@ -84,9 +215,15 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
             break;
         }
         case WEBSOCKET_EVENT_ERROR:
+#ifdef THEPUK_PROFILE
+            profile::watch(nullptr);
+#endif
             xEventGroupSetBits(c->eg, FAILED);
             break;
         case WEBSOCKET_EVENT_DISCONNECTED:
+#ifdef THEPUK_PROFILE
+            profile::watch(nullptr);
+#endif
             xEventGroupSetBits(c->eg, FAILED);
             notify_closed(c, "disconnected");
             break;
@@ -100,6 +237,17 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
 }
 
 }  // namespace
+
+// The transports made here for a socket, once its client is gone: the websocket one, and the TLS one kept or not.
+static void free_transports(Client* c, bool keep) {
+#if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
+    if (c->wss) esp_transport_destroy(c->wss);
+    c->wss = nullptr;
+    if (c->tls) tls_release(c->tls, keep);
+    c->tls = nullptr;
+#endif
+}
+
 
 Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* err) {
     Client* c = new Client;
@@ -119,6 +267,40 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
     cfg.task_stack = 8 * 1024;
     cfg.task_prio = 4;  // below the call task (5): above it, the socket task took its lock back between frames while a
                         // reply streamed in, and the call's sends (a cancel) timed out after 5 s
+    // Without core affinity, while the socket connects its task can be lifted to the network task's priority (18) in most calls (lwIP's short locks pass priority on, and the
+    // client holds its own lock through the connect, so FreeRTOS keeps it there), and runs the TLS handshake's 0.7 s
+    // of arithmetic at that. Where it starts (core 1) that stops the screen for the while; on core 0 it would stop
+    // the microphone's and the speaker's tasks.
+    const auto tuning = ext::socket_tuning();
+    if (tuning.core >= 0) {
+        cfg.task_core_id_set = true;
+        cfg.task_core_id = tuning.core;
+    }
+    cfg.task_prio = tuning.connect_priority;
+#if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
+    std::string key, path;
+    const bool kept = tuning.resume_tls && split_wss(opt.url, &key, &path);
+    if (kept && (c->tls = tls_take(key))) {
+        if (c->tls->session) esp_transport_ssl_session_ticket_operation(c->tls->ssl, ESP_TRANSPORT_SESSION_TICKET_USE);
+        c->wss = esp_transport_ws_init(c->tls->ssl);
+        if (c->wss) {
+            // What the client sets on a transport of its own (it leaves one it is handed as it is).
+            esp_transport_ws_config_t wcfg = {};
+            wcfg.ws_path = path.c_str();
+            wcfg.sub_protocol = cfg.subprotocol;
+            wcfg.headers = cfg.headers;
+            wcfg.propagate_control_frames = true;
+            esp_transport_set_default_port(c->wss, 443);
+            if (esp_transport_ws_set_config(c->wss, &wcfg) == ESP_OK) cfg.ext_transport = c->wss;
+        }
+        if (!cfg.ext_transport) {  // out of memory: the client's own transports
+            if (c->wss) esp_transport_destroy(c->wss);
+            c->wss = nullptr;
+            tls_release(c->tls, false);
+            c->tls = nullptr;
+        }
+    }
+#endif
     cfg.network_timeout_ms = std::max(opt.timeout_ms, opt.io_timeout_ms);  // also the socket's receive/send timeout
                                                                          // (open() still gives up after timeout_ms)
     cfg.ping_interval_sec = 15;
@@ -132,6 +314,7 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
     c->h = esp_websocket_client_init(&cfg);
     if (!c->h) {
         *err = "init failed";
+        free_transports(c, false);
         vEventGroupDelete(c->eg);
         delete c;
         return nullptr;
@@ -140,6 +323,7 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
     if (esp_websocket_client_start(c->h) != ESP_OK) {
         *err = "start failed";
         esp_websocket_client_destroy(c->h);
+        free_transports(c, false);
         vEventGroupDelete(c->eg);
         delete c;
         return nullptr;
@@ -147,7 +331,8 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
     EventBits_t bits = xEventGroupWaitBits(c->eg, CONNECTED | FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(opt.timeout_ms));
     if (!(bits & CONNECTED)) {
         *err = bits & FAILED ? "handshake failed" : "timeout";
-        // Strip query string in logs so signed URLs or tokens are never printed.
+        c->tls_drop = true;  // whatever it was, the next try starts from nothing
+        // Strip the query because it can carry a short-lived signature.
     ESP_LOGW(TAG, "open %s: %s", opt.url.substr(0, opt.url.find('?')).c_str(), err->c_str());
         close(c);
         return nullptr;
@@ -177,7 +362,8 @@ void close(Client* c, bool graceful) {
         c->closing = true;
     }
     if (graceful && esp_websocket_client_is_connected(c->h)) esp_websocket_client_close(c->h, pdMS_TO_TICKS(1000));
-    esp_websocket_client_destroy(c->h);
+    esp_websocket_client_destroy(c->h);  // stops its task, which closes the transports
+    free_transports(c, !c->tls_drop);
     vEventGroupDelete(c->eg);
     delete c;
 }

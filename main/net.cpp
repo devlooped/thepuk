@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
@@ -793,7 +794,8 @@ void start(bool setup, const Callbacks& cb) {
     s_setup = setup || s.wifis.empty();
     ESP_ERROR_CHECK(esp_wifi_set_mode(s_setup ? WIFI_MODE_APSTA : WIFI_MODE_STA));
     if (s_setup) configure_ap();
-    xTaskCreate(wifi_task, "wifi_mgr", 4096, nullptr, 5, &s_task);
+    // Its stack in PSRAM (internal RAM is what runs out: app.cpp's app task).
+    xTaskCreatePinnedToCoreWithCaps(wifi_task, "wifi_mgr", 4096, nullptr, 5, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     {
         // Signal every 5 s while joined (logged every 10 s): a weak link (around -80 dBm) explains slow or broken
         // calls, and the screen shows it.

@@ -1771,7 +1771,11 @@ void init(const Hooks& h) {
     s_mic.reserve(SEND_MIN * 2);
     s_mint_q = xQueueCreate(1, sizeof(uint8_t));
     s_mint_done = xSemaphoreCreateBinary();
-    xTaskCreatePinnedToCoreWithCaps(mint_task, "vc_mint", 10 * 1024, nullptr, 5, nullptr, 1, STACK_CAPS);
+    // The key request on core 0: it and the bot's request go side by side (connect), each a TLS handshake of some
+    // 0.7 s of arithmetic. Both on core 1 they took turns there, above the screen's task, which stood still for
+    // half a second after a tap; one on each core, a call is up 0.5 s sooner on the bot pages and the screen keeps
+    // more of its core (doc/testing.md, "Profiling on the board").
+    xTaskCreatePinnedToCoreWithCaps(mint_task, "vc_mint", 10 * 1024, nullptr, 5, nullptr, 0, STACK_CAPS);
     xTaskCreatePinnedToCoreWithCaps(call_task, "vc_call", 10 * 1024, nullptr, 5, nullptr, 1, STACK_CAPS);
     xTaskCreatePinnedToCoreWithCaps(tool_task, "vc_tool", 8 * 1024, nullptr, 4, nullptr, 1, STACK_CAPS);
     xTaskCreatePinnedToCoreWithCaps(relay_task, "vc_relay", 10 * 1024, nullptr, 3, nullptr, 1, STACK_CAPS);

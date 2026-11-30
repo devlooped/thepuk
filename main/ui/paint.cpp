@@ -13,6 +13,14 @@ namespace {
 int iround(float v) { return (int)std::lround(v); }
 lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
 lv_opa_t opa8(int o) { return (lv_opa_t)std::clamp(o, 0, 255); }
+// Nothing of the box x0..x1, y0..y1 is in the part of the screen being drawn. The screen is drawn a strip of 20
+// lines at a time, and a draw callback runs for every strip: a shape LVGL is handed costs an allocation and a
+// place in its list even when the strip doesn't show it (on the puck about 30 us each, 10,000 of them for one
+// frame of the Jarvis HUD). So what is outside the strip isn't handed over. 2 px of margin for soft edges.
+bool off(const lv_layer_t* L, float x0, float y0, float x1, float y1) {
+    const lv_area_t& c = L->_clip_area;
+    return x1 < c.x1 - 2 || x0 > c.x2 + 2 || y1 < c.y1 - 2 || y0 > c.y2 + 2;
+}
 }  // namespace
 
 float ease(float t) {
@@ -44,6 +52,7 @@ void Painter::unclip(const lv_area_t& old) {
 void Painter::rect(float x, float y, float w, float h, float radius, uint32_t c, int opa) {
     if (mute) return;
     x += ox, y += oy, opa = (int)(opa * alpha);
+    if (off(L, x, y, x + w, y + h)) return;
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
     d.bg_color = hex(c);
@@ -56,6 +65,7 @@ void Painter::rect(float x, float y, float w, float h, float radius, uint32_t c,
 void Painter::frame(float x, float y, float w, float h, float radius, float border, uint32_t c, int opa) {
     if (mute) return;
     x += ox, y += oy, opa = (int)(opa * alpha);
+    if (off(L, x, y, x + w, y + h)) return;
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
     d.bg_opa = LV_OPA_TRANSP;
@@ -76,6 +86,7 @@ void Painter::disc(float cx, float cy, float r, uint32_t c, int opa) {
 void Painter::arc(float cx, float cy, float r, float w, float a0, float a1, uint32_t c, int opa, bool round) {
     cx += ox, cy += oy, opa = (int)(opa * alpha);
     if (a1 <= a0 || opa <= 0 || mute) return;
+    if (const float R = r + w / 2 + 1; off(L, cx - R, cy - R, cx + R, cy + R)) return;  // the whole circle's box
     // LVGL brings an angle of 360 or more back into the circle, but takes one below 0 as 0: an arc from -42 to 42 (the
     // speaker's waves) came out as its lower half. So a start below 0 goes round once, with its end.
     while (a0 < 0) a0 += 360, a1 += 360;
@@ -89,7 +100,20 @@ void Painter::arc(float cx, float cy, float r, float w, float a0, float a1, uint
     d.start_angle = iround(a0);
     d.end_angle = iround(a1);
     d.rounded = round && a1 - a0 < 359;
+    if (a1 - a0 >= 359) {
+        lv_draw_arc(L, &d);
+        return;
+    }
+    // A part of a circle is drawn inside its own box only: LVGL works an arc out across the whole circle's width, row
+    // by row, whatever part of it the arc is.
+    lv_area_t box, both;
+    lv_draw_arc_get_area(d.center.x, d.center.y, d.radius, d.start_angle % 360, d.end_angle % 360, d.width, d.rounded, &box);
+    lv_area_increase(&box, 2, 2);
+    const lv_area_t strip = L->_clip_area;
+    if (!lv_area_intersect(&both, &strip, &box)) return;
+    L->_clip_area = both;
     lv_draw_arc(L, &d);
+    L->_clip_area = strip;
 }
 
 void Painter::ring(float cx, float cy, float r, float w, uint32_t c, int opa) { arc(cx, cy, r, w, 0, 360, c, opa, false); }
@@ -97,6 +121,8 @@ void Painter::ring(float cx, float cy, float r, float w, uint32_t c, int opa) { 
 void Painter::line(float x0, float y0, float x1, float y1, float w, uint32_t c, int opa, bool round) {
     if (mute) return;
     x0 += ox, x1 += ox, y0 += oy, y1 += oy, opa = (int)(opa * alpha);
+    if (const float m = w / 2 + 1; off(L, std::min(x0, x1) - m, std::min(y0, y1) - m, std::max(x0, x1) + m, std::max(y0, y1) + m))
+        return;
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
     d.color = hex(c);
@@ -111,6 +137,7 @@ void Painter::line(float x0, float y0, float x1, float y1, float w, uint32_t c, 
 void Painter::tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c, int opa) {
     if (mute) return;
     x0 += ox, x1 += ox, x2 += ox, y0 += oy, y1 += oy, y2 += oy, opa = (int)(opa * alpha);
+    if (off(L, std::min({x0, x1, x2}), std::min({y0, y1, y2}), std::max({x0, x1, x2}), std::max({y0, y1, y2}))) return;
     lv_draw_triangle_dsc_t d;
     lv_draw_triangle_dsc_init(&d);
     d.color = hex(c);
@@ -130,6 +157,12 @@ int Painter::text_w(const char* s, const lv_font_t* f, int space) {
 void Painter::text(float cx, float cy, const char* s, uint32_t c, const lv_font_t* f, int opa, int align, int space) {
     if (mute) return;
     cx += ox, cy += oy, opa = (int)(opa * alpha);
+    {   // before measuring it: a strip its lines can't reach
+        int lines = 1;
+        for (const char* q = s; *q; q++) lines += *q == '\n';
+        const float half = lines * (lv_font_get_line_height(f) + 4) / 2.0f + 2;
+        if (off(L, -1e6f, cy - half, 1e6f, cy + half)) return;
+    }
     lv_point_t sz;
     lv_text_get_size(&sz, s, f, space, 4, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     lv_draw_label_dsc_t d;
@@ -175,6 +208,8 @@ void Painter::arc_text(float r, float angle, const char* s, uint32_t c, const lv
         d.unicode = cps[i];
         d.rotation = iround((a + (inside ? 90 : -90)) * 10);
         lv_point_t pt = {iround(CX + ox + std::cos(a * PI / 180) * r), iround(CY + oy + std::sin(a * PI / 180) * r)};
+        // A turned letter reaches at most its own height and width from its place: twice the line's height is ample.
+        if (const float m = 2.0f * lv_font_get_line_height(f); off(L, pt.x - m, pt.y - m, pt.x + m, pt.y + m)) continue;
         lv_draw_letter(L, &d, &pt);
     }
 }

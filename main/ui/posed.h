@@ -1,0 +1,27 @@
+#pragma once
+
+// Cache a bot's drawn shape or photo in its current pose so LVGL can copy it without redoing the transform.
+// Here the picture is resampled into a buffer of its own only when its pose has changed enough to see (0.4 degrees,
+// 0.6 px of size); between those, and all through a swipe (the poses hold still), a frame only copies it.
+//
+// A few buffers, the least recently used one remade for a new picture: the page on screen and the one sliding in.
+
+#include "lvgl.h"
+
+namespace posed {
+
+// `src` (RGB565A8 or ARGB8888) scaled by sx, sy and turned `rot` degrees about its pivot (pvx, pvy, in its own pixels), from the
+// buffer kept under `slot` (any number that names this picture's place on screen: a page and a member of it).
+// Returns the image to draw as it is, and in *ox, *oy where its top-left corner goes from the pivot's place on
+// screen. nullptr: none to give (no memory, or every buffer is in this frame already): draw src LVGL's way.
+// Call from a draw callback only (LVGL's task).
+const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,
+                          int* ox, int* oy);
+
+// Once before each frame (ui's tick): from now a pose may be remade. Not during a frame: its strips would show two.
+void next_frame();
+
+// Forgets every pose (the pages were rebuilt, a picture was replaced). The buffers stay for the next ones.
+void clear();
+
+}  // namespace posed

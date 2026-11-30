@@ -202,6 +202,40 @@ float span(Shape shape) {
     return 1.0f;
 }
 
+void reach(Shape shape, float* top, float* bottom) {
+    *top = -1.0f;
+    *bottom = 1.0f;
+#ifdef THEPUK_AVATARS
+    if (!is_app_shape(shape)) return;
+    static float s_reach[APP_SHAPE_COUNT][2];
+    static bool s_done = false;
+    if (!s_done) {
+        for (int si = 0; si < APP_SHAPE_COUNT; si++) {
+            const av::ShapeDef& sd = av::SHAPES[si];
+            float lo = 0, hi = 0;
+            for (int i = 0; i < sd.nparts; i++) {
+                const av::Part& part = av::PARTS[sd.part0 + i];
+                for (int ri = 0; ri < part.nrings; ri++) {
+                    const av::Ring& ring = av::RINGS[part.ring0 + ri];
+                    for (int j = 0; j < ring.n; j++) {
+                        const float y = av::PTS[(ring.off + j) * 2 + 1];
+                        lo = std::min(lo, y);
+                        hi = std::max(hi, y);
+                    }
+                }
+            }
+            s_reach[si][0] = lo;
+            s_reach[si][1] = hi;
+        }
+        s_done = true;
+    }
+    *top = s_reach[app_shape_index(shape)][0];
+    *bottom = s_reach[app_shape_index(shape)][1];
+#else
+    (void)shape;
+#endif
+}
+
 uint32_t body_color(Shape shape, uint32_t rgb) {
 #ifdef THEPUK_AVATARS
     if (is_app_shape(shape) && av::SHAPES[app_shape_index(shape)].pinned >= 0)

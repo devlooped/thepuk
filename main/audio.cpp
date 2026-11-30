@@ -100,6 +100,7 @@ void speaker_task(void*) {
                 s_tail.store(tail + n, std::memory_order_release);
             }
         } else {
+            if (started) ext::on_speaker_underrun();
             started = false;
             waited = 0;
         }

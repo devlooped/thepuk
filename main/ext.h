@@ -25,6 +25,7 @@ bool has_device_controls();
 bool can_sleep();
 int wifi_signal_override();  // -1 = use hardware RSSI; 0..5 = ui::Wifi index
 bool force_all_linked();
+bool full_swipe_repaint();
 
 // ---- Lifecycle ----
 void on_early_boot();
@@ -42,6 +43,13 @@ void on_reply_audio(uint32_t ms);
 
 // ---- Input & audio hooks ----
 bool touch_override(int32_t* x, int32_t* y, bool* pressed);
+struct SocketTuning {
+    int core = -1;
+    int connect_priority = 4;
+    bool resume_tls = true;
+};
+SocketTuning socket_tuning();
+void on_speaker_underrun();
 void on_speaker_frame(const int16_t* pcm, size_t samples, bool active);
 void on_mic_frame(int16_t* mic, int16_t* ref, size_t samples, float makeup, bool speaker_active);
 
@@ -88,6 +96,7 @@ struct PagePose {
     float w[4];
     double t;
     bool still;
+    int slot = -1;  // optional cache slot for the rendered avatar pose
 };
 
 struct PageRenderer {
@@ -100,6 +109,8 @@ struct PageRenderer {
                  const PagePose& pose, lv_opa_t opa);
     void (*draw_wave)(lv_layer_t* layer, const lv_area_t& area, uint32_t color, ui::Face face,
                       bool sending, float vis, const float* bars, int bar_count, uint32_t now_ms);
+    uint32_t (*look)(Shape, const lv_image_dsc_t*, const PagePose&) = nullptr;
+    bool (*prepare)(Shape, uint32_t) = nullptr;
 };
 
 const PageRenderer* custom_page_renderer();

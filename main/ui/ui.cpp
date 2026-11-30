@@ -1,10 +1,14 @@
 #include "ui.h"
+#ifdef THEPUK_PROFILE
+#include "profile.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -17,6 +21,8 @@
 #include "paint.h"
 #include "shapes.h"
 #include "src/core/lv_obj_event_private.h"  // lv_cover_check_info_t (set_covered)
+#include "src/misc/lv_area_private.h"       // lv_area_intersect
+#include "posed.h"
 #include "ui_parts.h"
 
 namespace {
@@ -27,12 +33,12 @@ constexpr float PI = 3.14159265f;
 
 // Geometry (466x466 round panel), measured from the reference video.
 constexpr float BRIEF_BODY = 208.0f;
-constexpr float BRIEF_CY = 168.0f;
+constexpr float BRIEF_CY = 182.0f;  // raised over a status line, 10 px or more under the levels' tab (status.cpp)
 constexpr float GROUP_CY = 140.0f;
 constexpr float CONVO_BODY = 112.0f;
 constexpr float CONVO_CX = 92.0f;
 constexpr float CONVO_CY = 233.0f;
-constexpr int STATUS_Y = 302;
+constexpr int STATUS_Y = 310;
 constexpr int PILL_W = 310;
 constexpr int PILL_H = 74;
 constexpr int PILL_Y_BRIEF = 322;
@@ -121,6 +127,8 @@ constexpr int QR_QUIET = 14;
 lv_obj_t* s_notice = nullptr;
 lv_obj_t* s_notice_body = nullptr;
 std::string s_notice_text, s_notice_reveal;  // body, and what holding the notice shows instead
+lv_obj_t* s_notice_chip = nullptr;            // the notice's chip, if it has one
+int32_t s_chip_zone_y = INT32_MAX;            // a press below this screen row is the chip's (show_notice)
 
 bool s_want_status = false, s_want_pill = false, s_want_you = false;
 std::string s_status_text;  // the app's (set_status); the tutorial's caption shows in its place while there is one
@@ -136,9 +144,17 @@ lv_area_t s_dirty_prev{};
 bool s_dirty_valid = false;
 
 float frand() { return (esp_random() & 0xFFFF) / 65535.0f; }
-// The clock of the bots' idle motion, in seconds: the bob, the tilt, a group's wobble, a photo's ring. Stopped for a
-// picture (hold_still).
-float idle_t() { return s_still ? 0.0f : lv_tick_get() / 1000.0f; }
+// The clock of the bots' idle motion, in seconds: the bob, the tilt, a group's wobble, a photo's ring, a custom avatar's
+// rig. Stopped for a picture (hold_still). It is read once a tick (anim_tick), so every strip of a frame shows the
+// same moment, and it stands still while a swipe moves the pages: the faces slide as they are, none is remade in
+// a new pose mid-swipe (posed.h), and they go on from where they were when the page has arrived.
+uint32_t s_anim_ms = 0, s_anim_at = 0;
+void anim_tick() {
+    const uint32_t now = lv_tick_get();
+    if (!s_scrolling) s_anim_ms += now - s_anim_at;
+    s_anim_at = now;
+}
+float idle_t() { return s_still ? 0.0f : s_anim_ms / 1000.0f; }
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
 float approach(float v, float target, float rate) { return v + (target - v) * rate; }
 
@@ -165,8 +181,30 @@ struct Pose {
 // with the voice while listening or speaking (level), while the picture itself pulses with the face as shapes do.
 constexpr float PHOTO_K = 0.86f;  // picture diameter / body size
 
-void draw_photo(lv_layer_t* layer, const lv_image_dsc_t* img, float cx, float cy, float size, lv_opa_t opa) {
+// A picture ready-made in its pose (posed.h), copied as it is: its top-left corner at (x, y).
+void draw_posed(lv_layer_t* layer, const lv_image_dsc_t* img, int32_t x, int32_t y, lv_opa_t opa) {
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = img;
+    d.opa = opa;
+    lv_area_t a = {x, y, x + (int32_t)img->header.w - 1, y + (int32_t)img->header.h - 1};
+    const lv_area_t& c = layer->_clip_area;  // nothing of it in this strip: not handed to LVGL (off_strip)
+    if (a.x2 < c.x1 || a.x1 > c.x2 || a.y2 < c.y1 || a.y1 > c.y2) return;
+    lv_draw_image(layer, &d, &a);
+}
+
+// slot: the picture's place on screen for its ready-made pose (posed.h: a page and a member of it); -1: none,
+// LVGL scales and turns it (a picture drawn once, not a page's).
+void draw_photo(lv_layer_t* layer, const lv_image_dsc_t* img, float cx, float cy, float size, lv_opa_t opa, int slot = -1) {
     const int n = (int)img->header.w;
+    if (slot >= 0) {
+        int ox, oy;
+        const float k = size * PHOTO_K / n;
+        if (const lv_image_dsc_t* ready = posed::get((uint32_t)slot, img, k, k, 0, n / 2, n / 2, &ox, &oy)) {
+            draw_posed(layer, ready, (int32_t)lroundf(cx) + ox, (int32_t)lroundf(cy) + oy, opa);
+            return;
+        }
+    }
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
     d.src = img;
@@ -203,14 +241,22 @@ void draw_ring(lv_layer_t* layer, uint32_t color, float cx, float cy, float size
     arc(r + 2.0f, 4.0f + 2.0f * level, 160.0f + 40.0f * breathe * (1.0f - level) + 95.0f * level);
 }
 
-void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, lv_opa_t opa) {
+void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, lv_opa_t opa, int slot = -1) {
     if (const lv_image_dsc_t* ph = photos::get(m.agent)) {
-        if (size >= 1) draw_photo(layer, ph, cx, cy, size, opa);
+        if (size >= 1) draw_photo(layer, ph, cx, cy, size, opa, slot);
         return;
     }
     const lv_image_dsc_t* img = shapes::body(m.shape, m.color);
     if (!img || size < 1) return;
     const int n = shapes::IMG_SIZE;
+    if (slot >= 0) {
+        int ox, oy;
+        const float k = size * shapes::span(m.shape) / n;
+        if (const lv_image_dsc_t* ready = posed::get((uint32_t)slot, img, k, k, rot, n / 2, n / 2, &ox, &oy)) {
+            draw_posed(layer, ready, (int32_t)lroundf(cx) + ox, (int32_t)lroundf(cy) + oy, opa);
+            return;
+        }
+    }
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
     d.src = img;
@@ -228,7 +274,15 @@ void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float siz
     lv_draw_image(layer, &d, &a);
 }
 
+// Nothing of the box is in the strip of the screen being drawn (paint.cpp `off`: a shape handed to LVGL costs an
+// allocation whether the strip shows it or not, so what is outside it isn't handed over).
+bool off_strip(const lv_layer_t* layer, float x0, float y0, float x1, float y1) {
+    const lv_area_t& c = layer->_clip_area;
+    return x1 < c.x1 - 2 || x0 > c.x2 + 2 || y1 < c.y1 - 2 || y0 > c.y2 + 2;
+}
+
 void draw_oval(lv_layer_t* layer, float cx, float cy, float w, float h, lv_color_t c, lv_opa_t opa) {
+    if (off_strip(layer, cx - w / 2 - 1, cy - h / 2 - 1, cx + w / 2 + 1, cy + h / 2 + 1)) return;
     lv_draw_rect_dsc_t r;
     lv_draw_rect_dsc_init(&r);
     r.bg_color = c;
@@ -261,6 +315,23 @@ void draw_eyes(lv_layer_t* layer, const Member& m, float cx, float cy, float siz
 // A face as the middle of the quick panel's dial: as wide there as a provider's disc is (ui::DISC_DIAL).
 constexpr float DIAL_BODY = 100.0f;
 
+// A single bot's size at rest: BRIEF_BODY, unless it is raised over a status line and its shape reaches past the room
+// there (a tall one, the Grok Bot app's gem): then it shrinks to fit between the levels' tab and the line, as far as it
+// is raised.
+constexpr float RAISED_TOP = 74, RAISED_BOTTOM = STATUS_Y - 14;  // 12 px under the tab (status.cpp); over the line
+constexpr float BOB = 3;                                          // the rest's sway (pose_for)
+float brief_body(int idx, float brief_cy) {
+    if (idx < 0 || idx >= (int)s_pages.size() || s_pages[idx].members.size() != 1) return BRIEF_BODY;
+    const float raised = std::clamp((H / 2.0f - brief_cy) / (H / 2.0f - BRIEF_CY), 0.0f, 1.0f);
+    if (raised <= 0) return BRIEF_BODY;
+    float top, bottom;
+    shapes::reach(s_pages[idx].members[0].shape, &top, &bottom);
+    float fit = BRIEF_BODY;
+    if (top < 0) fit = std::min(fit, 2 * (BRIEF_CY - RAISED_TOP - BOB) / -top);
+    if (bottom > 0) fit = std::min(fit, 2 * (RAISED_BOTTOM - BRIEF_CY - BOB) / bottom);
+    return lerp(BRIEF_BODY, fit, raised);
+}
+
 Pose pose_for(int idx) {
     Pose p{};
     const bool active = idx == s_page;
@@ -276,7 +347,7 @@ Pose pose_for(int idx) {
     } else {
         p.cx = lerp(W / 2.0f, CONVO_CX, a.lay);
         p.cy = lerp(brief_cy, CONVO_CY, a.lay);
-        p.size = lerp(BRIEF_BODY, CONVO_BODY, a.lay);
+        p.size = lerp(brief_body(idx, brief_cy), CONVO_BODY, a.lay);
         if (active) {
             p.cy += std::sin(t * 2 * PI / 3.4f) * 3.0f * (1.0f - a.lay * 0.6f);
             p.size *= 1.0f + 0.09f * a.level;
@@ -319,12 +390,12 @@ lv_area_t avatar_bounds(int idx, const Pose& p) {
     return a;
 }
 
-void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t) {
+void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int slot) {
     float rot = m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
     const bool photo = photos::get(m.agent) != nullptr;
     if (p.think <= 0.001f) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
-        draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER);
+        draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER, slot);
         draw_eyes(layer, m, p.cx, p.cy, p.size, rot, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
         return;
     }
@@ -335,7 +406,7 @@ void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t) {
     const lv_opa_t body_opa = (lv_opa_t)(255 * (1.0f - k));
     if (body_opa > 4) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, body_size, 0, t, body_opa);
-        draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa);
+        draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa, slot);
         if (k < 0.5f) draw_eyes(layer, m, p.cx, p.cy, body_size, 0, 0, 0, 0, (lv_opa_t)(255 * (1.0f - 2 * k)));
     }
     const float spacing = 20.0f;
@@ -375,7 +446,32 @@ void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t) {
     }
 }
 
+// A custom page's agent in the pose the page has now (p: pose_for, in the place it is drawn).
+ext::PagePose custom_pose(int idx, const Pose& p) {
+    const Page& pg = s_pages[idx];
+    const bool active = idx == s_page;
+    ext::PagePose q{};
+    q.cx = p.cx;
+    q.cy = p.cy;
+    q.size = p.size;
+    uint32_t h = 2166136261u;  // its own blinks and glances, from its id
+    for (char ch : pg.id) h = (h ^ (uint8_t)ch) * 16777619u;
+    q.seed = h % 997;
+    q.face = active ? s_face : ui::Face::Idle;
+    q.mic = active ? s_a.mic : 0;
+    q.reply = active ? s_a.reply : 0;
+    q.send = p.send;
+    for (int i = 0; i < 4; i++) q.w[i] = active ? s_a.w[i] : i == 0;
+    q.t = s_anim_ms / 1000.0;
+    q.still = s_still && q.face == ui::Face::Idle;
+    q.slot = idx * 2;
+    return q;
+}
+
 void avatar_draw_cb(lv_event_t* e) {
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(4);
+#endif
     lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
     lv_layer_t* layer = lv_event_get_layer(e);
     int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
@@ -384,32 +480,21 @@ void avatar_draw_cb(lv_event_t* e) {
     Pose p = pose_for(idx);
     lv_area_t c;
     lv_obj_get_coords(obj, &c);
+    // The screen is drawn in strips of 20 lines and this runs for each one, for every page in sight: 75 times a
+    // frame of a swipe. A strip the face has nothing in (its box is the one a change of it repaints) is done here.
+    const lv_area_t box = avatar_bounds(idx, p);
+    if (off_strip(layer, box.x1 + c.x1, box.y1 + c.y1, box.x2 + c.x1, box.y2 + c.y1)) return;
     p.cx += c.x1;
     p.cy += c.y1;
     const float t = idle_t();
 
     if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw) {
         const Member& m = pg.members.back();
-        const bool active = idx == s_page;
-        ext::PagePose q{};
-        q.cx = p.cx;
-        q.cy = p.cy;
-        q.size = p.size;
-        uint32_t h = 2166136261u;  // its own blinks and glances, from its id
-        for (char ch : pg.id) h = (h ^ (uint8_t)ch) * 16777619u;
-        q.seed = h % 997;
-        q.face = active ? s_face : ui::Face::Idle;
-        q.mic = active ? s_a.mic : 0;
-        q.reply = active ? s_a.reply : 0;
-        q.send = p.send;
-        for (int i = 0; i < 4; i++) q.w[i] = active ? s_a.w[i] : i == 0;
-        q.t = lv_tick_get() / 1000.0;
-        q.still = s_still && q.face == ui::Face::Idle;
-        cr->draw(layer, m.shape, m.color, photos::get(m.agent), q, LV_OPA_COVER);
+        cr->draw(layer, m.shape, m.color, photos::get(m.agent), custom_pose(idx, p), LV_OPA_COVER);
         return;
     }
     if (pg.members.size() == 1) {
-        draw_single(layer, pg.members[0], p, t);
+        draw_single(layer, pg.members[0], p, t, idx * 2);
         return;
     }
     // Group: back member up-left with sleepy dash eyes, front member down-right, name below.
@@ -420,12 +505,12 @@ void avatar_draw_cb(lv_event_t* e) {
     const float fx = p.cx + p.size * 0.12f, fy = p.cy + p.size * 0.12f;
     const float wob = std::sin(t * 2 * PI / 4.1f) * 2.0f;
     if (p.think > 0.001f) {
-        draw_single(layer, front, p, t);
+        draw_single(layer, front, p, t, idx * 2 + 1);
         return;
     }
-    draw_body(layer, back, bx, by + wob * 0.5f, bs, back.tilt + 6, LV_OPA_COVER);
+    draw_body(layer, back, bx, by + wob * 0.5f, bs, back.tilt + 6, LV_OPA_COVER, idx * 2);
     draw_eyes(layer, back, bx + bs * 0.08f, by - bs * 0.02f, bs, 20, 0.04f, -0.10f, 0.72f, LV_OPA_COVER);
-    draw_body(layer, front, fx, fy, fs, front.tilt - 4 + wob, LV_OPA_COVER);
+    draw_body(layer, front, fx, fy, fs, front.tilt - 4 + wob, LV_OPA_COVER, idx * 2 + 1);
     draw_eyes(layer, front, fx, fy, fs, front.tilt - 4 + wob, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
     // The name gives way to a conversation, and to the dial's buttons.
     const lv_opa_t name_opa =
@@ -644,6 +729,7 @@ float core_radius() { return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Fac
 // An arc centred on radius r (LVGL's radius is the outer edge). Angles: 0 = 3 o'clock, clockwise.
 void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv_opa_t opa, bool rounded = false) {
     if (opa < 3 || w < 1) return;
+    if (const float R = r + w / 2.0f + 1; off_strip(layer, HUD_CX - R, HUD_CY - R, HUD_CX + R, HUD_CY + R)) return;
     lv_draw_arc_dsc_t d;
     lv_draw_arc_dsc_init(&d);
     d.color = c;
@@ -658,20 +744,58 @@ void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv
     d.start_angle = full ? 0 : a0;
     d.end_angle = full ? 360 : a1;
     d.rounded = rounded;
+    if (full) {
+        lv_draw_arc(layer, &d);
+        return;
+    }
+    // A part of a circle is drawn inside its own box only: LVGL works an arc out across the whole circle's width,
+    // row by row, so the HUD's seven segments and its orange arc took 85 ms of a 190 ms frame on the puck.
+    lv_area_t box, both;
+    lv_draw_arc_get_area(HUD_CX, HUD_CY, d.radius, d.start_angle, d.end_angle, d.width, d.rounded, &box);
+    lv_area_increase(&box, 2, 2);
+    const lv_area_t strip = layer->_clip_area;
+    if (!lv_area_intersect(&both, &strip, &box)) return;
+    layer->_clip_area = both;
     lv_draw_arc(layer, &d);
+    layer->_clip_area = strip;
 }
 
-void hud_line(lv_layer_t* layer, float r0, float r1, float deg, int w, lv_color_t c, lv_opa_t opa) {
-    const float s = std::sin(deg * PI / 180.0f), k = std::cos(deg * PI / 180.0f);
+// The directions the HUD's ticks and dots lie in, worked out once: the draw callback runs for every strip of the
+// screen, about 47 times a frame.
+struct HudDir {
+    float s, k;  // sine and cosine
+};
+const HudDir* hud_dirs(int n) {
+    // Three rings: the ticks (HUD_TICKS, from 0), the dotted ring (48, every 7.5), the orange dots (5 from 294, by 20).
+    static HudDir ticks[HUD_TICKS], ring[48], dots[5];
+    static bool made = false;
+    if (!made) {
+        made = true;
+        for (int i = 0; i < HUD_TICKS; i++) {
+            const float a = i * 360.0f / HUD_TICKS * PI / 180.0f;
+            ticks[i] = {std::sin(a), std::cos(a)};
+        }
+        for (int i = 0; i < 48; i++) ring[i] = {std::sin(i * 7.5f * PI / 180.0f), std::cos(i * 7.5f * PI / 180.0f)};
+        for (int i = 0; i < 5; i++) {
+            const float a = (294 + i * 20) * PI / 180.0f;
+            dots[i] = {std::sin(a), std::cos(a)};
+        }
+    }
+    return n == HUD_TICKS ? ticks : n == 48 ? ring : dots;
+}
+
+void hud_line(lv_layer_t* layer, float r0, float r1, const HudDir& dir, int w, lv_color_t c, lv_opa_t opa) {
+    const float x0 = HUD_CX + dir.k * r0, y0 = HUD_CY + dir.s * r0, x1 = HUD_CX + dir.k * r1, y1 = HUD_CY + dir.s * r1;
+    if (off_strip(layer, std::min(x0, x1) - w, std::min(y0, y1) - w, std::max(x0, x1) + w, std::max(y0, y1) + w)) return;
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
     d.color = c;
     d.opa = opa;
     d.width = w;
-    d.p1.x = (lv_value_precise_t)lroundf(HUD_CX + k * r0);
-    d.p1.y = (lv_value_precise_t)lroundf(HUD_CY + s * r0);
-    d.p2.x = (lv_value_precise_t)lroundf(HUD_CX + k * r1);
-    d.p2.y = (lv_value_precise_t)lroundf(HUD_CY + s * r1);
+    d.p1.x = (lv_value_precise_t)lroundf(x0);
+    d.p1.y = (lv_value_precise_t)lroundf(y0);
+    d.p2.x = (lv_value_precise_t)lroundf(x1);
+    d.p2.y = (lv_value_precise_t)lroundf(y1);
     lv_draw_line(layer, &d);
 }
 
@@ -887,6 +1011,9 @@ HudLevels hud_levels() {
 }
 
 void hud_draw_cb(lv_event_t* e) {
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(0);
+#endif
     lv_layer_t* layer = lv_event_get_layer(e);
     const lv_color_t col = hud_color();
     const lv_color_t orange = hex(paint::HUD_ORANGE);
@@ -897,13 +1024,14 @@ void hud_draw_cb(lv_event_t* e) {
     auto faded = [rest](float opa) { return (lv_opa_t)(opa * rest); };
 
     // Tick ring: fine ticks, every fifth one longer, a few extra-long ones like the video.
+    const HudDir* tick_dir = hud_dirs(HUD_TICKS);
     for (int i = 0; i < HUD_TICKS; i++) {
         const bool major = i % 5 == 0;
         const bool tall = i % 23 == 7;
         const float len = tall ? 22.0f : major ? 16.0f : 11.0f;
         const float deg = i * 360.0f / HUD_TICKS;
         const float keep = std::fabs(deg - 90) < HUD_DIAL_GAP / 2 ? rest : paint::lerp(1.0f, HUD_DIAL_TICKS, dial);
-        hud_line(layer, HUD_TICK_R - len, HUD_TICK_R, deg, 2, col, (lv_opa_t)((major || tall ? 230 : 150) * keep));
+        hud_line(layer, HUD_TICK_R - len, HUD_TICK_R, tick_dir[i], 2, col, (lv_opa_t)((major || tall ? 230 : 150) * keep));
     }
     // Segmented ring. Thinking: one segment lit at a time, the rest dimmed. Sending: the segments light up one by
     // one, clockwise from the top left, as what you said goes up.
@@ -922,18 +1050,16 @@ void hud_draw_cb(lv_event_t* e) {
     }
     hud_arc(layer, HUD_THIN_R, 2, 0, 360, col, faded(LV_OPA_20));
     // Orange dots on the right: decoration. The orange arc: the Wi-Fi signal (hud_levels).
-    for (int i = 0; i < 5 && rest > 0; i++) {
-        const float a = (294 + i * 20) * PI / 180.0f;
-        draw_oval(layer, HUD_CX + std::cos(a) * HUD_DOT_R, HUD_CY + std::sin(a) * HUD_DOT_R, 5, 5, orange, faded(230));
-    }
+    const HudDir* dot_dir = hud_dirs(5);
+    for (int i = 0; i < 5 && rest > 0; i++)
+        draw_oval(layer, HUD_CX + dot_dir[i].k * HUD_DOT_R, HUD_CY + dot_dir[i].s * HUD_DOT_R, 5, 5, orange, faded(230));
     if (lvl.track) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + HUD_ARC_LEN, orange, faded(95), true);
     if (lvl.arc > 0) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + lvl.arc, orange, faded(255), true);
     // Dotted ring.
-    for (int i = 0; i < 48 && rest > 0; i++) {
-        const float a = i * 7.5f * PI / 180.0f;
-        draw_oval(layer, HUD_CX + std::cos(a) * HUD_RING_R, HUD_CY + std::sin(a) * HUD_RING_R, 3, 3, col,
+    const HudDir* ring_dir = hud_dirs(48);
+    for (int i = 0; i < 48 && rest > 0; i++)
+        draw_oval(layer, HUD_CX + ring_dir[i].k * HUD_RING_R, HUD_CY + ring_dir[i].s * HUD_RING_R, 3, 3, col,
                   faded(active ? 180 : 110));
-    }
     // Core: a soft halo, the disc, an inner glow that brightens with the voice, a bright rim.
     const float cr = paint::lerp(core_radius(), W * ui::DISC_DIAL / 2, dial);
     const float glow = (active ? 0.5f : 0.2f) + 0.5f * s_h.level;
@@ -959,7 +1085,7 @@ void hud_draw_cb(lv_event_t* e) {
     ta.x2 = HUD_CX + 150;
     ta.y1 = HUD_CY - 15;
     ta.y2 = ta.y1 + 30;
-    lv_draw_label(layer, &l, &ta);
+    if (!off_strip(layer, ta.x1, ta.y1, ta.x2, ta.y2)) lv_draw_label(layer, &l, &ta);
 
     // The handle of the swipe down: a marker at 12 o'clock, the one place on the bezel where a tick points inward. A
     // bar over an arrow, as big as a fingertip: a tap on it opens the panel too.
@@ -989,7 +1115,7 @@ void hud_draw_cb(lv_event_t* e) {
             a.x2 = HUD_CX + (int)HUD_TEXT_R;
             a.y1 = st.top + (int)i * st.type->pitch;
             a.y2 = a.y1 + lv_font_get_line_height(st.type->font);
-            lv_draw_label(layer, &hl, &a);
+            if (!off_strip(layer, a.x1, a.y1, a.x2, a.y2)) lv_draw_label(layer, &hl, &a);
         }
         return;
     }
@@ -1013,7 +1139,7 @@ void hud_draw_cb(lv_event_t* e) {
         la.x2 = HUD_CX + (int)HUD_TEXT_R;
         la.y1 = y;
         la.y2 = y + lv_font_get_line_height(t.font);
-        lv_draw_label(layer, &sl, &la);
+        if (!off_strip(layer, la.x1, la.y1, la.x2, la.y2)) lv_draw_label(layer, &sl, &la);
     };
     word(label, lc, top);
     if (lvl.line) word(lvl.line, lvl.line_col, top + t.pitch);
@@ -1211,6 +1337,39 @@ void reset_anim() {
     s_dirty_valid = false;
 }
 
+// At rest most ticks change nothing one can see: the face bobs a pixel a few times a second, turns a little, and
+// blinks now and then. What a frame of the page's face would show, in the steps one can see (a pixel, the steps a
+// ready-made pose is remade at, a twentieth of a blink): the same as at the last tick, it isn't drawn again. On
+// the puck that was a face drawn 19 times a second, all of the screen's task, for some 10 that differ.
+uint32_t s_rest_look = 0;
+bool rest_unchanged() {
+    if (s_face != ui::Face::Idle || s_a.think > 0 || sending() || s_page >= (int)s_pages.size()) {
+        s_rest_look = 0;
+        return false;
+    }
+    const Page& pg = s_pages[s_page];
+    const Pose p = pose_for(s_page);
+    uint32_t h = 2166136261u;
+    auto add = [&h](float v) { h = (h ^ (uint32_t)lroundf(v)) * 16777619u; };
+    add((float)s_page), add(p.lay * 200), add(p.dial * 200);
+    if (const auto* renderer = custom_page()) {
+        if (!renderer->look) return false;
+        const Member& m = pg.members.back();
+        h = (h ^ renderer->look(m.shape, photos::get(m.agent), custom_pose(s_page, p))) * 16777619u;
+    } else {
+        const float t = idle_t();
+        add(p.cx), add(p.cy), add(p.size / 0.6f), add(p.blink * 20), add(p.look_x * 300), add(p.look_y * 300), add(p.level * 200);
+        for (const Member& m : pg.members)
+            if (photos::get(m.agent)) add(20 * std::sin(t * 2 * PI / 3.4f));  // a picture's ring breathes
+        if (pg.members.size() == 1) add((pg.members[0].tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f) / 0.4f);
+        else add(std::sin(t * 2 * PI / 4.1f) * 2.0f / 0.4f);  // a room's two rock together
+    }
+    if (!h) h = 1;
+    const bool same = h == s_rest_look;
+    s_rest_look = h;
+    return same;
+}
+
 void invalidate_avatar() {
     if (s_page >= (int)s_pages.size()) return;
     lv_obj_t* av = s_pages[s_page].av;
@@ -1326,7 +1485,14 @@ void pull_tick() {
     }
 }
 
+void ready_neighbours();
+
 void tick_cb(lv_timer_t*) {
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(7);
+#endif
+    posed::next_frame();  // a ready-made pose may be remade from here, not during a frame
+    anim_tick();
     pull_tick();
     shade::tick();
     wizard::tick();
@@ -1432,9 +1598,10 @@ void tick_cb(lv_timer_t*) {
     if (std::fabs(prev_lay - s_a.lay) > 0.0001f || prev_brief != s_brief_cy) {
         lv_obj_invalidate(s_pages[s_page].tile);
         s_dirty_valid = false;
-    } else {
+    } else if (!rest_unchanged()) {
         invalidate_avatar();
     }
+    if (custom_page() && s_face == ui::Face::Idle) ready_neighbours();
 
     // Live waveform: every bar follows the current level (taller in the middle, a little random per bar), so it
     // stays in place and falls flat as soon as the voice stops. A scrolling history kept moving for 2 s after the
@@ -1484,6 +1651,85 @@ void home_events(lv_obj_t* o) {
         lv_obj_add_event_cb(o, tile_event_cb, c, nullptr);
 }
 
+// While a swipe moves the pages LVGL repaints all of the tileview, the whole screen, at every step: 24 strips to the
+// panel, 30 ms at the least, and the status tab's arcs drawn again each time. What moves is a band of lines: the
+// faces, a room's name under them, the answer dots over them (the faces hold still while they slide: anim_tick).
+// So a repaint of the screen's whole height asked for during a swipe (the tileview's, and each tile's as it moves) is
+// cut to that band (the display's LV_EVENT_INVALIDATE_AREA), unless something is over the pages (a notice, the
+// panel, the settings, a lesson), and when the swipe ends the whole screen is painted once, for anything else that
+// asked meanwhile.
+//
+// The band is that of the pages in sight, which are two at most: where the pages stand now, and where they stood
+// at the step before (what was drawn there has to go). A face's lines here are closer to it than the box a change
+// of it repaints (avatar_bounds, which has room for a voice's growth on every side): a body is as tall as its size,
+// turned a few degrees and breathing, and 0.62 of the size each way holds it turned up to 17 degrees.
+struct Rows {
+    int y1 = H, y2 = -1;
+    void add(float a, float b) { y1 = std::min(y1, (int)std::floor(a)), y2 = std::max(y2, (int)std::ceil(b)); }
+    void add(const Rows& r) {
+        if (r.y2 >= r.y1) y1 = std::min(y1, r.y1), y2 = std::max(y2, r.y2);
+    }
+};
+Rows s_band_now, s_band_was;
+int s_band_x = 0;  // the tileview's scroll the band is for
+
+void page_rows(int i, Rows* r) {
+    if (i < 0 || i >= (int)s_pages.size()) return;
+    const Pose p = pose_for(i);
+    if (!custom_page() && is_group(i)) r->add(p.cy - p.size * 0.56f - 8, p.cy + p.size * 0.62f + 34);  // two, and the name
+    else r->add(p.cy - p.size * 0.62f - 8, p.cy + p.size * 0.62f + 8);
+    const lv_obj_t* dot = s_pages[i].dot;
+    if (dot && !lv_obj_has_flag(dot, LV_OBJ_FLAG_HIDDEN)) {
+        const int y = lv_obj_get_y(dot);
+        r->add(y - 2, y + NEWS_DOT + 2);
+    }
+}
+// The pages in sight with the tileview scrolled to x: one, or two with the one sliding in.
+Rows rows_at(int x) {
+    Rows r;
+    const int i = x <= 0 ? 0 : std::min(x / W, (int)s_pages.size() - 1);
+    page_rows(i, &r);
+    if (x > i * W) page_rows(i + 1, &r);
+    return r;
+}
+void scroll_band() {
+    s_band_x = lv_obj_get_scroll_x(s_tv);
+    s_band_now = rows_at(s_band_x);
+    if (s_dirty_valid) s_band_now.add(s_dirty_prev.y1, s_dirty_prev.y2);
+    s_band_was = s_band_now;
+}
+void scroll_band_cb(lv_event_t* e) {
+    if (!s_scrolling || s_notice || shade::shown() || wizard::shown() || tutorial::shown()) return;
+    if (ext::full_swipe_repaint()) return;
+    lv_area_t* a = (lv_area_t*)lv_event_get_param(e);
+    if (a->y1 > 0 || a->y2 < H - 1) return;  // not the whole height: as asked
+    const int x = lv_obj_get_scroll_x(s_tv);
+    if (x != s_band_x) {
+        s_band_was = s_band_now;
+        s_band_now = rows_at(x);
+        s_band_x = x;
+    }
+    Rows r = s_band_now;
+    r.add(s_band_was);
+    if (r.y2 < r.y1) return;
+    a->y1 = std::clamp(r.y1 - 2, 0, H - 1) & ~1;  // the panel's windows are even (board.cpp)
+    a->y2 = std::clamp(r.y2 + 2, 0, H - 1) | 1;
+}
+
+// A custom avatar's body is drawn from its outline the first time its page shows: that was a hitch at the start of
+// every first swipe to an agent. The two pages each side of this one get theirs while this one rests, one a tick
+// (the next first: the way most swipes go).
+void ready_neighbours() {
+    const auto* renderer = custom_page();
+    if (!renderer || !renderer->prepare) return;
+    for (int d : {1, -1, 2, -2}) {
+        const int i = s_page + d;
+        if (i < 0 || i >= (int)s_pages.size()) continue;
+        const Member& m = s_pages[i].members.back();
+        if (!photos::get(m.agent) && renderer->prepare(m.shape, m.color)) return;
+    }
+}
+
 // A swipe between bots: past this many pixels sideways, the finger lifting moves to the next page.
 constexpr int SWIPE_PX = 40;
 
@@ -1502,10 +1748,14 @@ void tv_event_cb(lv_event_t* e) {
             lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
         }
     } else if (code == LV_EVENT_SCROLL_BEGIN) {
+        anim_tick();  // the clock up to here, then it stands
+        scroll_band();
         s_scrolling = true;
         apply_visibility();
     } else if (code == LV_EVENT_SCROLL_END) {
+        anim_tick();  // the clock goes on from now
         s_scrolling = false;
+        lv_obj_invalidate(lv_screen_active());  // once, whole (scroll_band_cb)
         lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
         int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
         if (idx != s_page) {
@@ -1535,17 +1785,40 @@ lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, uint32_t color) {
     return l;
 }
 
+// Whether the press now on the screen is in the chip's zone: everything under the QR (the line under it, the chip and
+// round it), so a finger that misses the chip by a little doesn't close the notice or cancel a sign-in instead.
+bool in_chip_zone() {
+    if (!s_notice_chip) return false;
+    lv_indev_t* indev = lv_indev_active();
+    if (!indev) return false;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    return p.y >= s_chip_zone_y;
+}
+
 void notice_event_cb(lv_event_t* e) {
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_SHORT_CLICKED && s_cb.on_tap) s_cb.on_tap();
+    if (s_notice_chip) {  // the chip looks pressed while a finger in its zone is down, as when it's pressed itself
+        if (code == LV_EVENT_PRESSED && in_chip_zone()) lv_obj_add_state(s_notice_chip, LV_STATE_PRESSED);
+        else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST || code == LV_EVENT_LONG_PRESSED)
+            lv_obj_remove_state(s_notice_chip, LV_STATE_PRESSED);
+    }
+    if (code == LV_EVENT_SHORT_CLICKED) {
+        if (in_chip_zone()) {
+            if (s_cb.on_action) s_cb.on_action(ui::Action::Chip);
+            return;
+        }
+        if (s_cb.on_tap) s_cb.on_tap();
+    }
     // Shown only while a finger is on the screen (e.g. the setup password for a laptop that can't scan).
     if (s_notice_reveal.empty() || !s_notice_body) return;
     if (code == LV_EVENT_LONG_PRESSED) lv_label_set_text(s_notice_body, s_notice_reveal.c_str());
     else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) lv_label_set_text(s_notice_body, s_notice_text.c_str());
 }
 
-// A notice's chip: a tap of its own, not the notice's.
-constexpr int CHIP_H = 44;
+// A notice's chip: a tap of its own, not the notice's. CHIP_REACH is how far round it a finger still presses it (8 px
+// was too little to hit on the puck); everything under a QR is its zone too (in_chip_zone).
+constexpr int CHIP_H = 44, CHIP_REACH = 24;
 constexpr uint32_t CHIP_BG = 0x2A2A2E, CHIP_BG_DOWN = 0x4A4A50;
 // What a notice's rows may take of the round screen's height: past it, the first and last rows' ends would be off its
 // edge.
@@ -1720,11 +1993,13 @@ void init(const Callbacks& cb) {
     s_news_y = status::news_y();
     build();
     lv_timer_create(tick_cb, 33, nullptr);
+    lv_display_add_event_cb(lv_display_get_default(), scroll_band_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
 }
 
 void build() {
     lv_obj_clean(s_tv);
     s_pages.clear();
+    posed::clear();  // the pages' ready-made poses: other bots now
     // With no Grok Bot roster yet, show one grey placeholder so taps (sign in) still land.
     static const Bot placeholder = [] {
         Bot b;
@@ -1920,13 +2195,16 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text = body;
     s_notice_reveal = reveal;
+    s_notice_chip = nullptr;
+    s_chip_zone_y = INT32_MAX;
     s_notice = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_notice);
     lv_obj_set_size(s_notice, W, H);
     lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);
-    for (lv_event_code_t c : {LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+    for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_RELEASED,
+                              LV_EVENT_PRESS_LOST})
         lv_obj_add_event_cb(s_notice, notice_event_cb, c, nullptr);
     lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1995,18 +2273,23 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG), 0);
     lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG_DOWN), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_set_ext_click_area(c, 8);
+    lv_obj_set_ext_click_area(c, CHIP_REACH);
     lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(c, chip_event_cb, LV_EVENT_SHORT_CLICKED, nullptr);
     lv_obj_t* cl = make_label(c, &font_ui_24, 0xFFFFFF);
     lv_label_set_text(cl, chip.c_str());
     lv_obj_center(cl);
+    s_notice_chip = c;
     // The rows are centred on a round screen: a body of two lines with a chip under it would put the chip's ends
     // off the edge, so the QR gives up what they need.
     lv_obj_update_layout(s_notice);
     const int over = lv_obj_get_y2(c) - lv_obj_get_y(lv_obj_get_child(s_notice, 0)) - NOTICE_MAX_H;
     if (q && over > 0) lv_qrcode_set_size(q, std::max(NOTICE_QR_MIN, NOTICE_QR - over));
     if (q && over > 0) lv_qrcode_update(q, qr.data(), qr.size());
+    // The chip's zone: under the QR, or a reach above the chip when there is none (the notice is the whole screen,
+    // so its coordinates are the screen's).
+    lv_obj_update_layout(s_notice);
+    s_chip_zone_y = q ? lv_obj_get_y2(q) + 1 : lv_obj_get_y(c) - CHIP_REACH;
 }
 
 void hide_notice() {
@@ -2015,6 +2298,8 @@ void hide_notice() {
         s_notice = nullptr;
         s_notice_body = nullptr;
         s_notice_reveal.clear();
+        s_notice_chip = nullptr;
+        s_chip_zone_y = INT32_MAX;
     }
 }
 

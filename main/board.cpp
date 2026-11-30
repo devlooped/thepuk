@@ -22,6 +22,9 @@
 #include "esp_attr.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
+#ifdef THEPUK_PROFILE
+#include "profile.h"
+#endif
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -120,6 +123,10 @@ bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_e
 }
 
 void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
+#ifdef THEPUK_PROFILE
+    profile::flushed(lv_area_get_size(area), area->y1, lv_area_get_width(area));
+    profile::Scope prof_scope(5);
+#endif
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
     const esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
     if (err != ESP_OK) {
@@ -152,6 +159,9 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
         data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
         return;
     }
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(6);
+#endif
     uint8_t reg = 0x02;
     uint8_t d[5] = {};
     data->state = LV_INDEV_STATE_RELEASED;
@@ -176,9 +186,19 @@ void lvgl_task(void*) {
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
             continue;
         }
+#ifdef THEPUK_PROFILE
+        const int64_t t0 = esp_timer_get_time();
+        lv_lock();
+        const int64_t t1 = esp_timer_get_time();
+        profile::pass_begin();
+        uint32_t wait = lv_timer_handler();
+        lv_unlock();
+        profile::lv_pass(esp_timer_get_time() - t1, t1 - t0);
+#else
         lv_lock();
         uint32_t wait = lv_timer_handler();
         lv_unlock();
+#endif
         wait = std::clamp<uint32_t>(wait, 4, 30);
         vTaskDelay(pdMS_TO_TICKS(wait));
     }
@@ -280,6 +300,7 @@ esp_err_t init_lvgl() {
     s_disp = lv_display_create(board::LCD_W, board::LCD_H);
     lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565);
     size_t buf_bytes = board::LCD_W * LV_BUF_LINES * 2;
+    // Two DMA buffers let LVGL draw the next strip while the last one goes to the panel.
     void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     void* b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!b1 || !b2) return ESP_ERR_NO_MEM;
@@ -297,6 +318,9 @@ esp_err_t init_lvgl() {
     lv_indev_set_display(indev, s_disp);
 
     xTaskCreatePinnedToCore(lvgl_task, "lvgl", 10 * 1024, nullptr, 4, &s_lv_task, 1);
+#ifdef THEPUK_PROFILE
+    profile::start();
+#endif
     return ESP_OK;
 }
 
@@ -627,6 +651,11 @@ int battery_mv() { return s_batt_mv.load(); }
 bool charging() { return gpio_get_level(PIN_CHARGE) == 0; }
 
 int battery_percent() { return s_batt_pct.load(); }
+void set_ui_task_priority(int priority) {
+    if (s_lv_task && priority > 0 && priority < configMAX_PRIORITIES)
+        vTaskPrioritySet(s_lv_task, (UBaseType_t)priority);
+}
+
 bool boot_button_down() { return gpio_get_level(PIN_BOOT) == 0; }
 
 }  // namespace board

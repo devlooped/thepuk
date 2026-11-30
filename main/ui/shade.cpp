@@ -10,6 +10,9 @@
 // on the middle or on no control of the sheet, 10 s untouched, or the screen dimming.
 // While it is open or moving its object takes every touch: nothing reaches the home screen under it.
 #include <algorithm>
+#ifdef THEPUK_PROFILE
+#include "profile.h"
+#endif
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -430,6 +433,9 @@ int value_at(Hit arc, lv_point_t pt) {
 // ---- drawing and touch -----------------------------------------------------------------------------------------
 
 void draw_cb(lv_event_t* e) {
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(1);
+#endif
     if (s_open <= 0) return;
     if (s_net_look != look()) fit_network();
     Painter p{lv_event_get_layer(e)};

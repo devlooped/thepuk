@@ -30,6 +30,7 @@ int battery_mv();       // last reading (every 5 s), 0 if none
 int battery_percent();  // 0..100, -1 without a battery (main/battery.h)
 bool charging();        // the charger's status pin: true while it charges, false on battery and once full
 bool boot_button_down();
+void set_ui_task_priority(int priority);
 
 // Sleep (app.cpp decides when). Light sleep: the display controller sleeps and nothing is drawn, and
 // the processor sleeps between Wi-Fi beacons (still joined). The speaker and mic chips go off first, with audio::pause().

@@ -9,6 +9,7 @@
 #include "board.h"
 #include "bots.h"
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "ext.h"
@@ -340,6 +341,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.max_uri_handlers = (uint16_t)(18 + ext::portal_extra_route_count() + 2 * provider::all().size());
     cfg.stack_size = 8192;
+    cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 5;
     if (httpd_start(&s_http, &cfg) != ESP_OK) {

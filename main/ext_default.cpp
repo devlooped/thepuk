@@ -13,6 +13,9 @@ bool has_sleep() { return true; }
 bool has_device_controls() { return true; }
 bool can_sleep() { return true; }
 int wifi_signal_override() { return -1; }
+bool full_swipe_repaint() { return false; }
+SocketTuning socket_tuning() { return {}; }
+void on_speaker_underrun() {}
 bool force_all_linked() { return false; }
 
 void on_early_boot() {}

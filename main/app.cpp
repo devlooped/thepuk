@@ -15,6 +15,7 @@
 #include "botlink.h"
 #include "bots.h"
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "ext.h"
@@ -1930,7 +1931,8 @@ void start(bool setup_mode) {
     botlink::init(bl_handler);
     audio::set_mic_sink(mic_sink, nullptr);
 
-    xTaskCreatePinnedToCore(app_task, "app", 12 * 1024, nullptr, 5, &s_task, 0);
+    xTaskCreatePinnedToCoreWithCaps(app_task, "app", 12 * 1024, nullptr, 5, &s_task, 0,
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
     net::Callbacks ncb{};
     ncb.run_on_app = ::run_on_app;

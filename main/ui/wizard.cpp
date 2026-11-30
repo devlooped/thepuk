@@ -14,6 +14,9 @@
 // The assistant chooser (ui.h show_assistants) is the Assistant page alone (open_one): the same drum and question, its
 // own title along the bottom, no other pages and no dots; the one switched to, or the one in use tapped, closes it.
 #include <algorithm>
+#ifdef THEPUK_PROFILE
+#include "profile.h"
+#endif
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -408,6 +411,9 @@ void draw_exit(Painter& p) {
 }
 
 void draw_cb(lv_event_t* e) {
+#ifdef THEPUK_PROFILE
+    profile::Scope prof_scope(2);
+#endif
     if (!s_n) return;
     Painter p{lv_event_get_layer(e)};
     const Demo m = demo();

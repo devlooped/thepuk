@@ -29,6 +29,9 @@ EyeLayout eyes(Shape shape);
 
 // Half-extent of the body image in body units (1 = legacy shapes; app shapes have stems/points beyond the body).
 float span(Shape shape);
+// How far the shape reaches up (top, negative) and down (bottom) from the body's middle, in half body sizes: a
+// point drawn at y is y * size / 2 px from it. Plain shapes: -1 and 1; some app shapes reach further (the gem).
+void reach(Shape shape, float* top, float* bottom);
 // Colour actually used for the body (some app shapes have a fixed colour, e.g. pumpkin).
 uint32_t body_color(Shape shape, uint32_t rgb);
 
