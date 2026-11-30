@@ -161,6 +161,7 @@ struct Quick {
     bool operator==(const Quick&) const = default;
 };
 void set_quick(const Quick& q);
+bool screen_free();  // the home screen is available for input
 void close_panel();  // at once (an action that leaves it)
 
 // The settings (ui/wizard.cpp), opened by the quick panel's Settings and by press and hold: one setting per page, a

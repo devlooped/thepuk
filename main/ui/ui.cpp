@@ -1624,9 +1624,10 @@ void tick_cb(lv_timer_t*) {
 
 // The home screens' touches: tap, press and hold, and the start of a swipe down.
 void tile_event_cb(lv_event_t* e) {
+    if (shade::shown()) return;
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_SHORT_CLICKED) {
-        if (s_pull.tap && !shade::shown()) {
+        if (s_pull.tap) {
             s_pull.tap = false;
             shade::open();
         } else if (s_cb.on_tap) s_cb.on_tap();
@@ -1838,7 +1839,10 @@ const CustomScene* disc_scene() { return s_custom && s_custom->disc_r ? s_custom
 bool tab_home() { return !s_jarvis && !disc_scene(); }
 bool hint_shown() { return s_want_status; }
 const Callbacks& callbacks() { return s_cb; }
-void panel_changed() { apply_visibility(); }
+void panel_changed() {
+    lv_obj_set_flag(s_tv, LV_OBJ_FLAG_SCROLLABLE, !shade::shown());
+    apply_visibility();
+}
 std::string hud_letters(const std::string& s) { return hud_text(s); }
 void caption_changed() { show_status(); }
 

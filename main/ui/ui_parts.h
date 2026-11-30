@@ -21,7 +21,6 @@ bool hint_shown(); // a hint or error is up (ui.h set_status)
 const Callbacks& callbacks();
 void panel_changed();  // the quick panel showed or went: what shares the screen with it follows
 std::string hud_letters(const std::string& s);  // in the HUD's letters: capitals, digits, space and '.'
-bool screen_free();    // nothing over the home screen: no panel, settings, ring, chooser, notice or tutorial
 void caption_changed();  // the tutorial's caption (tutorial::caption) came or went: the status line follows
 // Normal mode, for the tutorial: the bot page idx's face drawn at another place and size (a group's front member), the
 // colour of the page shown, where its face rests with a line under it, and the pages moved px sideways from where they

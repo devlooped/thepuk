@@ -528,8 +528,9 @@ void touch_cb(lv_event_t* e) {
         return;
     }
     if (code == LV_EVENT_PRESSED) {
-        // Only an open, settled panel has controls; one on its way can only be swiped.
-        s_down_hit = s_open < 1 ? Hit::None : dial_look() ? dial_hit(pt) : sheet_hit(pt);
+        s_down_hit = dial_look() ? dial_hit(pt) : sheet_hit(pt);
+        // The center can dismiss the dial as soon as it appears. Other controls wait until it settles.
+        if (s_open < 1 && s_down_hit != Hit::Disc) s_down_hit = Hit::None;
         if (s_down_hit == Hit::Volume || s_down_hit == Hit::Brightness) {
             s_value = s_down_hit;
             move_value(pt);
