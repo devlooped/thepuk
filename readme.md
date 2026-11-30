@@ -7,7 +7,7 @@
   <a href="license.txt"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
 </p>
 
-**Open-source ESP32-S3 voice puck firmware.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
+**Open-source ESP32-S3 voice puck firmware, which we affectionately call the puk.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
 
 <p align="center">
   <img src="doc/media/setup.png" width="220" alt="First boot: the setup QR code">
@@ -16,18 +16,18 @@
 </p>
 
 > [!IMPORTANT]
-> **Unofficial.** thepuk is a hobby project, not affiliated with or endorsed by xAI or the makers of the Grok Bot app. It talks to Grok Bot through the desktop app's **private** protocol, which can change without notice and may not be allowed by the service's terms. Use it at your own risk, with your own account.
+> **Unofficial.** *The puk* is a hobby project, not affiliated with or endorsed by xAI or the makers of the Grok Bot app. It talks to Grok Bot through the desktop app's **private** protocol, which can change without notice and may not be allowed by the service's terms. Use it at your own risk, with your own account.
 
 ## What it does
 
-- **Your bots, synced.** Sign in to your Grok Bot account (QR code on the puck) and your bots appear with their names, avatars, custom photos, and voices.
+- **Your bots, synced.** Sign in to your Grok Bot account (QR code on *the puk*) and your bots appear with their names, avatars, custom photos, and voices.
 - **Real voice calls.** Tap and talk: speech-to-speech on xAI's realtime API, in the bot's voice and with its instructions. Talk over the bot to interrupt it and say something else, or tap to stop it.
-- **Real work.** Ask for something that needs tools (web, mail, another bot) and it is handed to the bot's own chat, with its memory and tools. The puck speaks the result when it lands.
+- **Real work.** Ask for something that needs tools (web, mail, another bot) and it is handed to the bot's own chat, with its memory and tools. *The puk* speaks the result when it lands.
 - **Jarvis mode.** Optional HUD ring instead of avatars, where every tap talks to one chief bot ([details](doc/usage.md#jarvis-mode)).
 - **Interactive tutorial.** Guided gesture lessons on first setup, plus a reference card under Settings → Tutorial.
 - **Word-by-word display.** Optional Spritz-style pill synced to the voice output.
-- **No server of your own.** The puck talks straight to Grok Bot and xAI. An optional xAI API key enables a speech-to-text and text-to-speech fallback.
-- **On-device setup portal.** Scan a QR code to join the puck's hotspot, pick your Wi-Fi on a phone-friendly setup page, done. Remembers up to 5 networks, including a phone hotspot for when you are out.
+- **No server of your own.** *The puk* talks straight to Grok Bot and xAI. An optional xAI API key enables a speech-to-text and text-to-speech fallback.
+- **On-device setup portal.** Scan a QR code to join *the puk*'s hotspot, pick your Wi-Fi on a phone-friendly setup page, done. Remembers up to 5 networks, including a phone hotspot for when you are out.
 - **Pluggable provider architecture.** Assistants sit behind a clean `provider::Provider` interface (`providers/`), ready for additional voice backends such as [Meta Muse](https://github.com/facebookincubator/muse-gadget-sdk/tree/main/esp32).
 
 ## Hardware
@@ -65,14 +65,14 @@ You also need a **2.4 GHz Wi-Fi network** (or a phone hotspot) and a **Grok Bot 
 
    If the board isn't detected: hold **BOOT**, press **PWR**, release BOOT, and flash again.
 
-2. **Set it up:** scan the QR code on the puck to join its `thepuk-XXXX` hotspot, pick your Wi-Fi on `http://192.168.4.1`, then sign in to Grok Bot by tapping the screen. Full walkthrough: [Getting started](doc/getting-started.md).
+2. **Set it up:** scan the QR code on *the puk* to join its `thepuk-XXXX` hotspot, pick your Wi-Fi on `http://192.168.4.1`, then sign in to Grok Bot by tapping the screen. Full walkthrough: [Getting started](doc/getting-started.md).
 
 ## Documentation
 
 | | |
 |---|---|
 | [Getting started](doc/getting-started.md) | From a new board to your first conversation |
-| [Using thepuk](doc/usage.md) | Gestures, normal & Jarvis modes, quick panel, settings, Wi-Fi |
+| [Using *the puk*](doc/usage.md) | Gestures, normal & Jarvis modes, quick panel, settings, Wi-Fi |
 | [Hardware](doc/hardware.md) | The 1.43C board, pinout, buttons, battery |
 | [Architecture](doc/architecture.md) | Core modules, provider interface, audio & UI pipeline |
 | [Security](SECURITY.md) | Secret sealing, threat model, reporting vulnerabilities |
