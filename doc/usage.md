@@ -52,6 +52,26 @@ Open from the quick panel (**Settings**) or by pressing and holding the home scr
 
 Close settings by tapping **X**, holding still on the screen, tapping **Done**, or short-pressing **BOOT**.
 
+### Screen lock
+
+A 4-digit PIN on the puck, set on the setup page's **Device** tab (**Lock with a PIN**, under **Deep sleep after**). The lock turns on once you type
+that PIN on the puck too: the puck shows its keypad ("Type the new PIN") for a minute, and its top button cancels.
+Once it's on, the puck locks when its screen goes off (light sleep, a short press of BOOT) or after a time you choose
+(**Lock after the screen goes off**: right away, 5 min, 15 min or 1 hour), and it starts locked after a restart.
+Waking it shows the keypad: the 10 digits round the edge, 1 at the top, and 4 dots in the middle. The 4th digit
+unlocks it, with no OK; **Delete** takes back a digit. A wrong PIN shakes the dots. From the 5th wrong PIN in a row,
+each one makes the next try wait: 30 s, then twice as long each time, up to an hour, and a restart doesn't shorten it.
+
+While it's locked, only the keypad and BOOT's short press (sleep and wake) do anything: no conversation, quick panel,
+settings, or setup QR (BOOT held 5 s does nothing). A bot that speaks up on its own leaves its answer in its chat, as
+in standby. A sign-in started from the setup page waits under the keypad until the PIN.
+
+Changing the PIN or when it locks, or turning it off, asks for the current PIN on the setup page. Wrong ones there make
+the page wait the same way, but never the puck's keypad. The page is plain http, so a PIN typed there crosses the
+Wi-Fi unencrypted, like the Wi-Fi passwords and keys typed there. Forgot it? Flash the firmware again over USB with the
+flash erased: that erases its settings (Wi-Fi, sign-ins and keys too) and it starts as new. The lock keeps people who
+pick up the puck out; it isn't encryption, and it doesn't close the setup page to people on your Wi-Fi.
+
 ## Gestures
 
 | Gesture | What it does |

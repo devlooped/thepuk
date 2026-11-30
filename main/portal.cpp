@@ -15,6 +15,7 @@
 #include "ext.h"
 #include "photos.h"
 #include "provider.h"
+#include "screenlock.h"
 #include "settings.h"
 #include "shapes.h"
 #include "src/libs/qrcode/qrcodegen.h"  // LVGL's QR encoder (the sign-in QR on the screen uses it too)
@@ -36,6 +37,8 @@ esp_err_t h_index(httpd_req_t* req) {
     return httpd_resp_send(req, nullptr, 0);
 }
 
+std::string lock_json();  // the screen lock's state (below)
+
 esp_err_t h_state(httpd_req_t* req) {
     std::string out;
     s_cb.run_on_app([&] {
@@ -52,6 +55,10 @@ esp_err_t h_state(httpd_req_t* req) {
         cJSON_AddBoolToObject(n, "charging", board::charging());
         cJSON_AddStringToObject(n, "device", ext::portal_device_noun());
         cJSON_AddBoolToObject(n, "photo_store", photos::can_save());
+        // The screen lock (doc/screen-lock.md): whether it's on and when it locks, never the PIN. wait: seconds until
+        // the page's PIN is taken again after too many wrong ones (the keypad's count is its own). pending: a PIN set
+        // here while it was off, the seconds left to type it on the puck, which turns the lock on.
+        cJSON_AddRawToObject(n, "lock", lock_json().c_str());
         char* netjs = cJSON_PrintUnformatted(n);
         cJSON_Delete(n);
         std::string net_str = netjs ? netjs : "{}";
@@ -109,6 +116,59 @@ esp_err_t h_settings(httpd_req_t* req) {
     if (reboot) net::reboot_soon();
     else if (wifi) net::wifi_changed();
     return portal::send_json(req, reboot ? "{\"ok\":true,\"reboot\":true}" : "{\"ok\":true}");
+}
+
+// The lock's state as /api/state's net.lock has it, never the PIN.
+std::string lock_json() {
+    cJSON* lk = cJSON_CreateObject();
+    cJSON_AddBoolToObject(lk, "on", screenlock::on());
+    cJSON_AddNumberToObject(lk, "after_min", screenlock::after_min());
+    cJSON_AddNumberToObject(lk, "wait", (screenlock::page_wait_ms() + 999) / 1000);
+    cJSON_AddNumberToObject(lk, "pending", (screenlock::pending_ms() + 999) / 1000);
+    char* txt = cJSON_PrintUnformatted(lk);
+    const std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(lk);
+    return out;
+}
+
+// GET /api/lock: only the lock's state, for the page to follow it. A few bytes, and screenlock is safe from any task,
+// so it doesn't wait for the app task or sit behind a whole /api/state on a slow link.
+esp_err_t h_lock_state(httpd_req_t* req) { return portal::send_json(req, lock_json()); }
+
+// POST /api/lock {old?, pin?, after_min?, off?}: the screen lock (doc/screen-lock.md). Turns it on with a 4-digit pin
+// (once that PIN is typed on the puck: the answer says confirm), changes the pin or Lock after, or turns it off (off:
+// true). Once a PIN is set every change needs it as old: a wrong one counts as a wrong try of the page's (403), and
+// while the page's tries wait it's 429 with wait (seconds).
+esp_err_t h_lock(httpd_req_t* req) {
+    std::string body;
+    if (!portal::read_body(req, body, 512)) return portal::send_error(req, "400 Bad Request", "body");
+    cJSON* o = cJSON_Parse(body.c_str());
+    if (!o) return portal::send_error(req, "400 Bad Request", "invalid JSON");
+    auto str = [&](const char* k) {
+        const char* v = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, k));
+        return std::string(v ? v : "");
+    };
+    const std::string old = str("old"), pin = str("pin");
+    const bool off = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "off"));
+    const cJSON* a = cJSON_GetObjectItemCaseSensitive(o, "after_min");
+    const int after = cJSON_IsNumber(a) ? (int)a->valuedouble : screenlock::after_min();
+    cJSON_Delete(o);
+    int status = 400;
+    uint32_t wait = 0;
+    std::string err;
+    const bool ok = off ? screenlock::clear(old, &status, &err, &wait) : screenlock::set(old, pin, after, &status, &err, &wait);
+    if (ok) return portal::send_json(req, screenlock::pending_ms() ? "{\"ok\":true,\"confirm\":true}" : "{\"ok\":true}");
+    httpd_resp_set_status(req, status == 429 ? "429 Too Many Requests" : status == 403 ? "403 Forbidden" : "400 Bad Request");
+    cJSON* r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", false);
+    cJSON_AddStringToObject(r, "error", err.c_str());
+    if (wait) cJSON_AddNumberToObject(r, "wait", wait);
+    char* txt = cJSON_PrintUnformatted(r);
+    const std::string out = txt ? txt : "{}";
+    cJSON_free(txt);
+    cJSON_Delete(r);
+    return portal::send_json(req, out);
 }
 
 // POST /api/wifi/test {ssid, pass}: check a network's password by joining it once, before the page saves it. An
@@ -338,7 +398,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = port;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = (uint16_t)(18 + ext::portal_extra_route_count() + 2 * provider::all().size());
+    cfg.max_uri_handlers = (uint16_t)(20 + ext::portal_extra_route_count() + 2 * provider::all().size());
     cfg.stack_size = 8192;
     cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.lru_purge_enable = true;
@@ -356,6 +416,8 @@ void start(const net::Callbacks& cb, uint16_t port) {
         {"/", HTTP_GET, h_index},
         {"/api/state", HTTP_GET, h_state},
         {"/api/settings", HTTP_POST, h_settings},
+        {"/api/lock", HTTP_POST, h_lock},
+        {"/api/lock", HTTP_GET, h_lock_state},
         {"/api/bots", HTTP_POST, h_bots},
         {"/api/bots/*", HTTP_GET, h_roster_get},
         {"/api/bots/*", HTTP_POST, h_roster_post},

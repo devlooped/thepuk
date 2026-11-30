@@ -282,6 +282,19 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
     <div class="item"><label class="f" for="light_sleep_min">Light sleep after</label><select id="light_sleep_min"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="0">Never</option></select></div>
     <div class="item"><label class="f" for="deep_sleep_min">Deep sleep after</label><select id="deep_sleep_min"><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="0">Never</option></select></div>
+    <div class="item hsrow"><span class="who"><span class="name" id="lkLabel">Lock with a PIN</span><span class="role" id="lkHint">The puck asks for a 4-digit PIN after it sleeps</span></span><button type="button" class="switch" role="switch" id="lkSwitch" aria-checked="false" aria-labelledby="lkLabel"></button></div>
+    <div class="item hidden" id="lkAfterRow"><label class="f" for="lkAfter">Lock after the screen goes off</label><select id="lkAfter"><option value="0">Right away</option><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div>
+    <div class="item hidden" id="lkForm">
+     <label class="f" id="lkWhat"></label>
+     <div style="display:grid;gap:8px">
+      <input id="lkOld" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Current PIN" aria-label="Current PIN">
+      <input id="lkNew" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="New PIN, 4 digits" aria-label="New PIN">
+      <input id="lkNew2" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="New PIN again" aria-label="New PIN again">
+     </div>
+     <div class="actions"><button class="btn" id="lkCancel">Cancel</button><button class="btn primary" id="lkSave">Save</button></div>
+    </div>
+    <div class="item hidden" id="lkChangeRow"><button class="btn sm" id="lkChange">Change PIN</button></div>
+    <div class="item hidden" id="lkForgot"><span style="display:block;font-size:14px;color:var(--dim);line-height:1.5">Forgot the PIN? Flash the firmware again over USB with the flash erased. That erases its settings, so it starts as new.</span></div>
    </div>
   </div>
   <div class="group">
@@ -433,10 +446,10 @@ function fillSettings(){
 }
 async function load(){
  try{
-  const st=await api("/api/state");
-  S=st.settings;NET=st.net;SIDE=st.sidebar||null;PHOTOS=st.photos||{};PROVS=st.providers||[];
+  const lseq=lkSeq,st=await api("/api/state"),lkept=NET.lock;
+  S=st.settings;NET=st.net;if(lseq!==lkSeq)NET.lock=lkept;SIDE=st.sidebar||null;PHOTOS=st.photos||{};PROVS=st.providers||[];
   if(!document.querySelector(".bots.sorting")){LIVE=st.bots;BOTS=shownBots()}
-  renderStatus();fillSettings();renderProviders();renderBots();attention();
+  renderStatus();fillSettings();renderProviders();renderBots();renderLock();attention();
   if(!booted){booted=true;const h=location.hash.slice(1);
    showTab(TABS.includes(h)?h:(NET.setup||!NET.connected)?"network":"bots")}
   for(const p of PROVS)loadAccount(p.id);
@@ -562,6 +575,65 @@ $("talk_over").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")
 // The call's Mute | Hang up pill; off, only the top button does both.
 function cbHint(on){$("cbHint").textContent=on?"Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up":"Hidden: in a conversation, press the top button to mute, hold it to hang up"}
 $("call_buttons").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);cbHint(on);saveSetting({call_buttons:on})};
+/* ---------- the screen lock (doc/screen-lock.md): POST /api/lock; the PIN never comes back ---------- */
+// LKF: the form open, for "on" (a new PIN), "change" (the current one and a new one), "off" or "after" (the current
+// one), or "" for none. Once a PIN is set, every change asks for it.
+let LKF="",lkPoll=0,lkWas=0,lkSeq=0,lkBusy=false,lkAgain=false;
+const LK=()=>NET.lock||{on:false,after_min:0,wait:0,pending:0};
+// The lock's state from the puck, one request at a time (a slow puck's answers can't overtake each other), and only
+// if nothing changed it here meanwhile (lkSeq: each change this page makes; an answer from before it is dropped, and
+// load() keeps the newer state too).
+async function lockRefresh(){if(lkBusy){lkAgain=true;return}lkBusy=true;
+ try{const seq=lkSeq,l=await api("/api/lock");if(seq===lkSeq&&l&&typeof l.on==="boolean"){NET.lock=l;renderLock()}}  // a few bytes, never behind a whole /api/state
+ catch(e){}
+ finally{lkBusy=false;if(lkAgain){lkAgain=false;lockRefresh()}}}
+// The page follows the puck by itself while something changes there on its own: a PIN chosen here waiting to be typed
+// on the puck (1 minute; it says how that ended), or tries on hold after wrong PINs.
+function lockWatch(){const l=LK(),live=l.pending>0||l.wait>0;
+ if(live&&!lkPoll)lkPoll=setInterval(lockRefresh,1500);
+ if(!live&&lkPoll){clearInterval(lkPoll);lkPoll=0}
+ if(lkWas>0&&!(l.pending>0))toast(l.on?"Screen lock on":"The PIN wasn't typed on the puck, so the lock is still off",4000);
+ lkWas=l.pending||0}
+function renderLock(){const l=LK(),f=LKF,wait=l.pending>0&&!l.on;
+ lockWatch();
+ $("lkSwitch").setAttribute("aria-checked",f==="on"||wait||(l.on&&f!=="off"));
+ $("lkHint").textContent=wait?`Now type the PIN on the puck to turn the lock on (${l.pending} s left)`
+  :l.wait>0?`Too many wrong PINs: the puck takes the next one in ${l.wait>=60?Math.ceil(l.wait/60)+" min":l.wait+" s"}`:"The puck asks for a 4-digit PIN after it sleeps";
+ if(document.activeElement!==$("lkAfter")&&f!=="after"&&f!=="on")$("lkAfter").value=String(l.after_min||0);
+ $("lkAfterRow").classList.toggle("hidden",!(l.on||f==="on")||f==="off");
+ $("lkChangeRow").classList.toggle("hidden",!l.on||!!f);
+ $("lkForgot").classList.toggle("hidden",!l.on||!!f);
+ $("lkForm").classList.toggle("hidden",!f);
+ $("lkOld").classList.toggle("hidden",!l.on);
+ $("lkNew").classList.toggle("hidden",f!=="on"&&f!=="change");$("lkNew2").classList.toggle("hidden",f!=="on"&&f!=="change");
+ $("lkWhat").textContent={on:"Choose a PIN for the puck",change:"Change the PIN",off:"Turn the lock off",after:"Change when it locks"}[f]||"";
+ $("lkSave").textContent=f==="off"?"Turn off":"Save"}
+function lockForm(f){LKF=f;for(const k of["lkOld","lkNew","lkNew2"])$(k).value="";renderLock();
+ if(f)(LK().on?$("lkOld"):$("lkNew")).focus()}
+$("lkSwitch").onclick=()=>{if(LK().pending>0&&!LK().on){toast("Type the PIN on the puck, or press its top button to cancel",3500);return}
+ lockForm(LKF?"":LK().on?"off":"on")};
+$("lkChange").onclick=()=>lockForm("change");
+$("lkAfter").onchange=()=>{if(LK().on&&LKF!=="change")lockForm("after")};
+$("lkCancel").onclick=()=>lockForm("");
+for(const k of["lkOld","lkNew","lkNew2"])$(k).addEventListener("keydown",e=>{if(e.key==="Enter")$("lkSave").click()});
+$("lkSave").onclick=async()=>{const f=LKF,old=$("lkOld").value.trim(),pin=$("lkNew").value.trim(),again=$("lkNew2").value.trim(),pinOk=v=>/^[0-9]{4}$/.test(v);
+ if(LK().on&&!pinOk(old)){toast("Type the puck's current PIN");$("lkOld").focus();return}
+ if(f==="on"||f==="change"){
+  if(!pinOk(pin)){toast("The PIN is 4 digits");$("lkNew").focus();return}
+  if(pin!==again){toast("The two PINs aren't the same");$("lkNew2").focus();return}}
+ const body=f==="off"?{old,off:true}:{after_min:+$("lkAfter").value};
+ if(f==="on"||f==="change")body.pin=pin;
+ if(LK().on&&f!=="off")body.old=old;
+ $("lkSave").disabled=true;
+ // What the puck said shows at once (no waiting for the whole state of a slow puck); then the puck's own state.
+ try{const r=await api("/api/lock",body);lkSeq++;
+  const l=LK();
+  NET.lock=f==="off"?{on:false,after_min:0,wait:0,pending:0}:r.confirm?{...l,on:false,pending:60,after_min:body.after_min}:{...l,on:true,after_min:body.after_min};
+  LKF="";lkWas=0;renderLock();lkWas=LK().pending||0;
+  toast(r.confirm?"Now type the PIN on the puck":f==="off"?"Screen lock off":"Saved",r.confirm?3500:1800)}
+ catch(e){lkSeq++;toast(e.message,3500);$("lkOld").value="";if(LK().on)$("lkOld").focus()}
+ finally{$("lkSave").disabled=false;lockRefresh()}};
+
 $("rebootBtn").onclick=async()=>{if(!confirm("Restart the puck?"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
 
 /* ---------- assistants (providers): each describes its own settings and account (/api/state providers[]) ---------- */

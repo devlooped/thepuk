@@ -20,6 +20,7 @@ bool tab_home();  // the home screen has the pull tab: the bot pages, or a custo
 bool hint_shown(); // a hint or error is up (ui.h set_status)
 const Callbacks& callbacks();
 void panel_changed();  // the quick panel showed or went: what shares the screen with it follows
+void clear_overlays(); // the pull, the quick panel, the settings, the chooser and the tutorial (unseen) go at once
 std::string hud_letters(const std::string& s);  // in the HUD's letters: capitals, digits, space and '.'
 void caption_changed();  // the tutorial's caption (tutorial::caption) came or went: the status line follows
 // Normal mode, for the tutorial: the bot page idx's face drawn at another place and size (a group's front member), the
@@ -102,6 +103,15 @@ const ui::Quick& quick();  // as last set
 bool demo(float open);
 
 }  // namespace shade
+
+namespace lockscreen {
+
+void init();           // on LVGL's top layer: over the home screens, the settings and the notices
+void tick();           // every home tick: the PIN going out, the digit's flash, the shake, the countdown
+void raise();          // back over a notice that just showed (ui.h show_notice)
+void asleep(bool on);  // the screen is dim or off (ui::dimmed), or back (ui::woke)
+
+}  // namespace lockscreen
 
 namespace wizard {
 

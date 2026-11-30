@@ -51,6 +51,10 @@ struct Callbacks {
     // choices (the assistants: provider::all()'s; the Wi-Fi page: networks'), 0 or 1 for off or on.
     void (*on_setting)(Setting s, int value);
     void (*on_tutorial)();  // the tutorial ended, was skipped or gave way to the screen dimming: it is seen
+    // The screen lock's keypad (show_lock): a finger on it (it keeps the screen on, and wakes it from dim), and the 4
+    // digits typed.
+    void (*on_lock_touch)();
+    void (*on_pin)(const std::string& pin);
 };
 
 void init(const Callbacks& cb);
@@ -235,9 +239,20 @@ bool make_way();
 // Full-screen message (setup mode, missing key, errors). qr may be empty. reveal (if any) replaces body only while
 // the screen is held down. chip (if any) is a button under the body, with a tap of its own (Action::Chip) that the
 // notice's tap (on_tap) doesn't get; the QR gives up some of its size when the lines and the chip need the room.
+// While the screen lock shows, a notice waits under it, unless over_lock (a firmware update's, which asks nothing).
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 const std::string& chip = "");
+                 const std::string& chip = "", bool over_lock = false);
 void hide_notice();
 bool notice_visible();
+
+// The screen lock (ui/lockscreen.cpp; doc/screen-lock.md): the PIN's keypad over everything, the notices too (but
+// over_lock's). The 4th digit goes to on_pin; the app checks it, then hides it or says it was wrong. wait_ms: tries on
+// hold this long (a countdown instead of the dots). label: under the dots before the first digit ("Enter PIN" when
+// empty; a line break makes a second, dimmer line). The quick panel, the settings, the chooser and the tutorial go
+// when it shows.
+void show_lock(uint32_t wait_ms = 0, const std::string& label = "");
+void hide_lock();
+bool lock_shown();
+void lock_wrong(uint32_t wait_ms);  // the dots shake and clear; wait_ms > 0: and tries are on hold
 
 }  // namespace ui

@@ -66,6 +66,13 @@ struct StatusSnapshot {
 
 void apply_view(const std::string& provider_id, const std::string& mode, const std::vector<Bot>& roster);
 void trigger_tap();
+// The screen lock (doc/screen-lock.md), for the test console and the simulator's scripts: lock now (when a PIN is
+// set), unlock without the PIN (whoever has the cable can reinstall the puck anyway), digits as typed on the keypad,
+// and what shows: "no", "yes" (locked) or "confirm" (a PIN set on the setup page, to type on the puck).
+void trigger_lock();
+void trigger_unlock();
+void trigger_pin(const std::string& pin);
+const char* lock_state();
 void trigger_button();
 void trigger_sleep();
 void trigger_action(ui::Action a);

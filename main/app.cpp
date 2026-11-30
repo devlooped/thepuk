@@ -26,6 +26,7 @@
 #include "net.h"
 #include "photos.h"
 #include "provider.h"
+#include "screenlock.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -40,7 +41,7 @@ enum class Phase { Idle, Listen, Think, Speak };
 enum class Notice { None, Setup, Login, Busy, Page, Locked };
 
 struct Ev {
-    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext } kind;
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin } kind;
     botlink::Event* bl = nullptr;
     std::vector<Bot>* roster = nullptr;
     provider::Provider* prov = nullptr;  // Roster: whose bots they are
@@ -48,6 +49,7 @@ struct Ev {
     ui::Setting setting = ui::Setting::Volume;  // Setting: which one (its value in i)
     const std::function<void()>* fn = nullptr;
     SemaphoreHandle_t done = nullptr;
+    std::string text;  // Pin: the 4 digits typed
 };
 
 struct Word {
@@ -123,6 +125,15 @@ bool s_standby = false;
 // ends, however it ends; the quick panel's stays off until it's turned back on.
 bool s_muted = false, s_call_muted = false;
 Notice s_notice = Notice::None;
+// The screen lock (doc/screen-lock.md; screenlock.h holds the PIN): locked, the keypad is over everything and only it
+// and the top button do anything. It locks once the screen has been off for the lock's "Lock after" (s_off_at: when
+// it went off; 0 while it's on), and at start.
+bool s_locked = false;
+uint32_t s_off_at = 0;
+// A PIN chosen on the setup page while the lock was off waits to be typed on the puck (screenlock::pending_ms): the
+// keypad shows for it, and only the PIN typed there turns the lock on. The top button cancels it.
+bool s_confirming = false;
+bool keypad_up() { return s_locked || s_confirming; }  // only the keypad and the top button do anything
 
 uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -523,9 +534,9 @@ bool wake_screen();
 
 // Any other notice, and none: the setup page's QR is gone. Under the LVGL lock, as ui's.
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 const std::string& chip = "") {
+                 const std::string& chip = "", bool over_lock = false) {
     ext::setup_qr_hide();
-    ui::show_notice(title, body, qr, reveal, chip);
+    ui::show_notice(title, body, qr, reveal, chip, over_lock);
 }
 void hide_notice() {
     ext::setup_qr_hide();
@@ -678,7 +689,7 @@ void on_busy_notice(bool on, const std::string& title, const std::string& body) 
     if (on) {
         s_notice = Notice::Busy;
         wake_screen();
-        with_ui([&] { show_notice(title, body, ""); });
+        with_ui([&] { show_notice(title, body, "", "", "", true); });  // over the screen lock: it asks nothing
         apply_brightness();
     } else if (s_notice == Notice::Busy) {
         with_ui([] { hide_notice(); });
@@ -771,10 +782,89 @@ void set_standby(bool on) {
     });
 }
 
+// ------------------------------------------------------------ screen lock ---
+
+void go_idle();
+void set_status(const std::string& s, uint32_t hide_after_ms);
+bool wake_screen();
+
+bool lock_enabled() {
+    return ext::has_device_controls() && screenlock::on();  // hosted in another app: that device's own lock
+}
+
+void lock_now(const char* why) {
+    if (s_locked || !lock_enabled()) return;
+    s_locked = true;
+    ESP_LOGI(TAG, "screen locked (%s)", why);
+    const uint32_t wait = screenlock::wait_ms();
+    with_ui([wait] { ui::show_lock(wait); });
+}
+
+// The screen has been off for the lock's "Lock after" (0: as soon as it went off).
+void lock_if_due() {
+    if (s_locked || !s_off_at || !lock_enabled()) return;
+    if (now_ms() - s_off_at >= (uint32_t)screenlock::after_min() * 60000u) lock_now("the screen went off");
+}
+
+void unlock(const char* why) {
+    if (!s_locked) return;
+    s_locked = false;
+    s_last_touch = now_ms();
+    ESP_LOGI(TAG, "screen unlocked (%s)", why);
+    with_ui([] {
+        ui::hide_lock();
+        ui::woke();  // a glance at the levels, as when the screen comes on
+    });
+}
+
+// The keypad for a PIN set on the setup page: typed here, it turns the lock on.
+void start_confirm() {
+    if (s_confirming || s_locked) return;
+    s_confirming = true;
+    ESP_LOGI(TAG, "screen lock: the new PIN, to type on the puck");
+    if (s_phase != Phase::Idle) {
+        go_idle();
+        audio::flush();
+    }
+    wake_screen();
+    with_ui([] { ui::show_lock(0, "Type the new PIN\nTop button cancels"); });
+}
+
+void end_confirm(bool on) {
+    if (!s_confirming) return;
+    s_confirming = false;
+    s_last_touch = now_ms();
+    with_ui([] {
+        ui::hide_lock();
+        ui::woke();
+    });
+    set_status(on ? "Screen lock on" : "Screen lock not turned on", 3000);
+}
+
+void on_pin(const std::string& pin) {
+    if (s_confirming) {
+        if (screenlock::confirm(pin) == screenlock::Check::Ok) end_confirm(true);
+        else with_ui([] { ui::lock_wrong(0); });  // not the PIN chosen on the page: not a wrong try, again
+        return;
+    }
+    if (!s_locked) return;
+    switch (screenlock::check(pin)) {
+        case screenlock::Check::Ok: unlock("the PIN"); break;
+        case screenlock::Check::Wrong:
+        case screenlock::Check::Wait: {
+            const uint32_t wait = screenlock::wait_ms();
+            with_ui([wait] { ui::lock_wrong(wait); });
+            break;
+        }
+    }
+}
+
 bool wake_screen() {
     s_last_touch = now_ms();
     set_standby(false);
     if (s_dim == 0) return false;
+    lock_if_due();  // before the screen shows what's under the lock
+    s_off_at = 0;
     if (ext::has_sleep()) doze_exit();
     s_dim = 0;
     board::set_brightness(screen_brightness());
@@ -792,6 +882,11 @@ void on_action(ui::Action a);
 // tick); otherwise standby.
 void boot_press() {
     if (wake_screen()) return;
+    if (s_confirming) {  // the PIN set on the setup page isn't wanted
+        screenlock::cancel_pending();
+        end_confirm(false);
+        return;
+    }
     bool past = false, left = false;
     with_ui([&] {
         left = ui::close_settings();  // first: the tutorial's hold opens them over its lessons
@@ -818,8 +913,10 @@ void go_to_sleep() {
     });
     botlink::hang_up();
     s_dim = 2;
+    s_off_at = now_ms();
     board::set_brightness(0);
     set_standby(true);
+    lock_if_due();
     if (ext::has_sleep() && settings::get().light_sleep_min > 0 && can_sleep()) doze_enter();
 }
 
@@ -827,6 +924,7 @@ bool first_wifi_setup();
 
 void on_tap() {
     if (s_standby) return;                      // a tap already on its way
+    if (keypad_up()) return;                    // only the keypad (a scripted tap too)
     if (now_ms() < s_ignore_tap_until) return;  // the touch that woke it from light sleep
     if (wake_screen()) return;
     if (ext::has_device_controls() && first_wifi_setup()) return;
@@ -871,6 +969,7 @@ void on_tap() {
 void open_settings();
 
 void on_long_press() {
+    if (keypad_up()) return;
     if (wake_screen()) return;
     if (ext::on_long_press()) return;
     open_settings();  // as the quick panel's Settings
@@ -1088,11 +1187,11 @@ void on_link(botlink::Event* ev) {
         // tap stops the bot. Otherwise drop it (the reply is still in the bot's chat) so the call is not left holding a
         // turn nobody shows; and under a notice (setup, a sign-in, an update), which isn't to be covered.
         bool room = false;
-        if (!s_standby && s_phase == Phase::Idle && have_bot() && !s_turn && ev->text == s_bot.remote_id)
+        if (!s_standby && !keypad_up() && s_phase == Phase::Idle && have_bot() && !s_turn && ev->text == s_bot.remote_id)
             with_ui([&] { room = ui::make_way(); });
         if (!room) {
             ESP_LOGI(TAG, "the bot spoke up while %s: left in its chat",
-                     s_standby ? "in standby" : s_phase == Phase::Idle && !s_turn ? "elsewhere" : "busy");
+                     s_standby ? "in standby" : keypad_up() ? "locked" : s_phase == Phase::Idle && !s_turn ? "elsewhere" : "busy");
             if (botlink::current() == ev->turn) {
                 botlink::cancel();
                 audio::flush();  // the first words may already be queued
@@ -1281,6 +1380,15 @@ void start_sync(provider::Provider* which) {
 void pick_assistant(int index);
 
 void handle(Ev* e) {
+    // Locked: what the screen's gestures and controls ask for waits for nobody (only the keypad shows; scripted taps
+    // and actions land here too).
+    static const Ev::Kind GESTURES[] = {Ev::Tap, Ev::LongPress, Ev::Page, Ev::Volume, Ev::Brightness,
+                                        Ev::Action, Ev::Setting, Ev::Assistant};
+    if (keypad_up() && std::find(std::begin(GESTURES), std::end(GESTURES), e->kind) != std::end(GESTURES)) {
+        ESP_LOGI(TAG, "locked: a gesture or control ignored");
+        delete e;
+        return;
+    }
     switch (e->kind) {
         case Ev::Link:
             on_link(e->bl);
@@ -1341,6 +1449,13 @@ void handle(Ev* e) {
         case Ev::Tutorial:
             settings::get().seen |= settings::SEEN_TUTORIAL;
             settings::save();
+            break;
+        case Ev::LockTouch:
+            s_last_touch = now_ms();
+            if (s_dim) wake_screen();  // a finger on the keypad of a dim screen: it only wakes it (ui/lockscreen.cpp)
+            break;
+        case Ev::Pin:
+            on_pin(e->text);
             break;
     }
     delete e;
@@ -1484,8 +1599,13 @@ void tick() {
     }
     if (s_dim == 1 && inactive > off_ms) {
         s_dim = 2;
+        s_off_at = sleep_now;
         board::set_brightness(0);
     }
+    if (s_dim == 2) lock_if_due();
+    if (s_locked && !screenlock::on()) unlock("the lock was turned off");  // from the setup page, with the PIN
+    if (screenlock::pending_ms()) start_confirm();                         // a PIN set on the setup page
+    else if (s_confirming) end_confirm(false);                             // its minute is up    
     if (ext::has_sleep()) {
         if (s_dozing) {
             // Something to show or say (the bot speaks up on its own, a task answer), or a touch: wake up.
@@ -1526,8 +1646,12 @@ void tick() {
         if (!s_boot_long && now - s_boot_down_at > 5000) {
             s_boot_long = true;
             wake_screen();
-            ESP_LOGI(TAG, "BOOT held 5 s: setup page");
-            show_setup_page_qr();
+            if (keypad_up()) {
+                ESP_LOGI(TAG, "BOOT held 5 s: locked, no setup page");
+            } else {
+                ESP_LOGI(TAG, "BOOT held 5 s: setup page");
+                show_setup_page_qr();
+            }
         }
     } else if (s_boot_down_at) {
         if (s_boot_in_call) with_ui([] { ui::set_call_hold(-1); });
@@ -1956,6 +2080,12 @@ void start(bool setup_mode) {
         post(e);
     };
     cb.on_tutorial = [] { post(new Ev{Ev::Tutorial}); };
+    cb.on_lock_touch = [] { post(new Ev{Ev::LockTouch}); };
+    cb.on_pin = [](const std::string& pin) {
+        Ev* e = new Ev{Ev::Pin};
+        e->text = pin;
+        post(e);
+    };
     with_ui([&] {
         ui::set_page_style(provider::active().page_style());
         ui::set_scene(provider::active().scene(), provider::active().custom_scene());
@@ -1963,6 +2093,8 @@ void start(bool setup_mode) {
     });
     reset_view();
     update_levels();  // and what the quick panel shows
+    screenlock::init();
+    if (lock_enabled()) lock_now("at start");
 
     botlink::init(bl_handler);
     audio::set_mic_sink(mic_sink, nullptr);
@@ -2085,6 +2217,27 @@ void apply_view(const std::string& provider_id, const std::string& mode, const s
 }
 
 void trigger_tap() { post(new Ev{Ev::Tap}); }
+
+void trigger_lock() {
+    ::run_on_app([] { lock_now("test console"); });
+}
+
+void trigger_unlock() {
+    ::run_on_app([] {
+        screenlock::forgive();
+        unlock("test console");
+    });
+}
+
+void trigger_pin(const std::string& pin) {
+    ::run_on_app([pin] { on_pin(pin); });
+}
+
+const char* lock_state() {
+    const char* out = "no";
+    ::run_on_app([&] { out = s_confirming ? "confirm" : s_locked ? "yes" : "no"; });
+    return out;
+}
 
 void trigger_button() {
     ::run_on_app([] { boot_press(); });

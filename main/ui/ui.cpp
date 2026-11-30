@@ -1551,8 +1551,9 @@ void tick_cb(lv_timer_t*) {
     wizard::tick();
     status::tick();
     tutorial::tick();
+    lockscreen::tick();
     if (s_custom) return;  // the provider's scene has its own timer (set_scene)
-    if (shade::covers() || wizard::covers() || tutorial::covers()) return;  // over all of it: nothing under it needs drawing
+    if (shade::covers() || wizard::covers() || tutorial::covers() || ui::lock_shown()) return;  // over all of it: nothing under it needs drawing
     if (s_jarvis) {
         hud_tick();
         return;
@@ -1917,18 +1918,22 @@ float pull_follow(int dy) {
     return open;
 }
 
-bool make_way() {
-    if (s_notice) return false;
+void clear_overlays() {
     drop_pull();
     shade::close(false);
     wizard::close();
     tutorial::end();
     hide_assistants();
+}
+
+bool make_way() {
+    if (s_notice || lock_shown()) return false;
+    clear_overlays();
     return true;
 }
 
 bool screen_free() {
-    return !shade::shown() && !wizard::shown() && !tutorial::shown() && !s_notice &&
+    return !shade::shown() && !wizard::shown() && !tutorial::shown() && !s_notice && !lock_shown() &&
            !s_scrolling;
 }
 
@@ -2047,6 +2052,7 @@ void init(const Callbacks& cb) {
     tutorial::init(scr);  // over them and the status
     shade::init(scr);     // over all of those: a lesson pulls it down
     wizard::init(scr);  // over all of it
+    lockscreen::init();  // on the top layer: over the notices too
     s_news_y = status::news_y();
     build();
     lv_timer_create(tick_cb, 33, nullptr);
@@ -2257,12 +2263,14 @@ void close_panel() { shade::close(false); }
 
 void woke() {
     s_dimmed = false;
+    lockscreen::asleep(false);
     s_woke_at = lv_tick_get();
     status::woke();
 }
 
 void dimmed() {
     s_dimmed = true;
+    lockscreen::asleep(true);
     drop_pull();
     shade::close(false);
     wizard::close();
@@ -2270,13 +2278,14 @@ void dimmed() {
 }
 
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,
-                 const std::string& chip) {
+                 const std::string& chip, bool over_lock) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text = body;
     s_notice_reveal = reveal;
     s_notice_chip = nullptr;
     s_chip_zone_y = INT32_MAX;
     s_notice = lv_obj_create(lv_layer_top());
+    if (!over_lock) lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
     lv_obj_set_size(s_notice, W, H);
     lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
