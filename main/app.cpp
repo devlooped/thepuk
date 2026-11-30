@@ -521,8 +521,6 @@ bool wake_screen();
 
 // ---------------------------------------------- the setup page's QR ---
 
-std::atomic<bool> s_page_opened{false};  // a browser asked the puck for the page (set on the portal's task)
-
 // Any other notice, and none: the setup page's QR is gone. Under the LVGL lock, as ui's.
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
                  const std::string& chip = "") {
@@ -534,10 +532,8 @@ void hide_notice() {
     ui::hide_notice();
 }
 
-void show_page_qr(const std::string& title, const std::string& body, const std::string& url, const std::string& reveal,
-                  bool prefer_remote = false) {
-    s_page_opened = false;
-    if (ext::setup_qr_show(title, body, url, reveal, prefer_remote)) return;
+void show_page_qr(const std::string& title, const std::string& body, const std::string& url, const std::string& reveal) {
+    if (ext::setup_qr_show(title, body, url, reveal)) return;
     with_ui([&] { ui::show_notice(title, body, url, reveal, ""); });
 }
 
@@ -909,7 +905,7 @@ void show_setup_page_qr(bool first_join = false) {
     if (s_notice != Notice::None && s_notice != Notice::Page && !(first_join && s_notice == Notice::Setup)) return;
     s_notice = Notice::Page;
     with_ui([] { ui::close_panel(); });
-    show_page_qr("Setup page", "Scan to open setup", "http://" + ip + "/", "", true);
+    show_page_qr("Setup page", "Scan to open setup", "http://" + ip + "/", "");
     apply_brightness();
 }
 
@@ -983,7 +979,6 @@ void on_action(ui::Action a) {
             break;
         case ui::Action::Chip:
             if (s_notice == Notice::Locked) ext::gate_on_action();
-            else ext::setup_qr_on_chip();
             break;
         case ui::Action::Extra:
             with_ui([] { ui::close_settings(); });
@@ -1367,7 +1362,7 @@ void first_minutes() {
 void tick() {
     const uint32_t now = now_ms();
     update_rsvp();
-    ext::setup_qr_tick(now, s_page_opened.load());
+    ext::setup_qr_tick(now);
     ext::on_tick(now);
 
     // Answers that landed for a bot while no call with it was up: a dot on its page, a hint when idle on it.
@@ -1984,7 +1979,6 @@ void start(bool setup_mode) {
     ncb.radio_busy = [] { return s_phase != Phase::Idle || s_call_open.load(); };
     ncb.link_state = portal_link_state;
     ncb.link_action = portal_link_action;
-    ncb.page_opened = [] { s_page_opened = true; };
     net::start(setup_mode, ncb);
     ext::on_net_started(ncb);
 }

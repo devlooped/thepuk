@@ -20,7 +20,6 @@ struct Callbacks {
     // login | cancel | sync | unlink | email | paste (value: the address, or what was pasted, for a provider that
     // signs in that way)
     bool (*link_action)(const char* provider, const std::string& action, const std::string& value, std::string* err);
-    void (*page_opened)();  // a browser asked the puck for the setup page; any task
 };
 
 void start(bool setup_mode, const Callbacks& cb);
@@ -57,10 +56,6 @@ bool test_wifi(const std::string& ssid, const std::string& pass, std::string* er
 // The last check: {"ssid","state","reason"}, state "testing", "ok", "wrong_password", "not_found" or "failed";
 // "null" before the first one.
 std::string wifi_test_json();
-// Move to the strongest other saved network in range not tried since forget_tried().
-enum class Other { joined, none, failed };
-Other try_other_network(std::string* ssid);
-void forget_tried();
 void reboot_soon();          // restart after the current HTTP response has gone out
 // Idle, the radio saves power (modem sleep); this keeps it fully awake for the next `seconds`.
 void keep_radio_awake(int seconds);

@@ -30,7 +30,6 @@ uint16_t s_port = 0;
 esp_err_t h_index(httpd_req_t* req) {
     net::keep_radio_awake(30);
     ESP_LOGI(TAG, "page for %s", portal::peer_address(req).c_str());
-    if (s_cb.page_opened) s_cb.page_opened();
     esp_err_t r = ESP_OK;
     if (ext::portal_index(req, s_cb, &r)) return r;
     httpd_resp_set_status(req, "404 Not Found");

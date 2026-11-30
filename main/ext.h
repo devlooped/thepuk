@@ -70,11 +70,9 @@ bool handle_extra_account_state(const char* id, std::string* out);
 bool handle_extra_account_action(const char* id, const std::string& action, const std::string& value, std::string* err);
 
 // ---- Optional remote setup QR ----
-bool setup_qr_enabled();
 bool setup_qr_show(const std::string& title, const std::string& body, const std::string& url,
-                   const std::string& reveal, bool prefer_remote);
-void setup_qr_on_chip();
-void setup_qr_tick(uint32_t now_ms, bool page_opened);
+                   const std::string& reveal);
+void setup_qr_tick(uint32_t now_ms);
 void setup_qr_hide();
 
 // ---- Setup portal customization ----

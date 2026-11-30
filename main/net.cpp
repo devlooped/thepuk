@@ -123,8 +123,6 @@ void schedule_reboot() {
 // On a network with several access points (a mesh): when the joined one stays weak (below -75 dBm on average for a
 // minute) it rescans, when idle, and moves to a clearly stronger access point of the same network. Two pucks 20 cm
 // apart: one sat at -81..-85 dBm on the far unit of a two-unit mesh, the other at -72..-80 on the near one.
-// The install page can move it to another saved network when it can't reach the setup page on the joined one
-// (try_other_network, over the USB cable): the puck then stays on that network, roaming nowhere, until the link drops.
 //
 // 802.11v steering (the mesh moving the puck itself) stays off: the mesh moved a puck 2 s into setting up a call,
 // which broke its TLS handshake ("Couldn't start the voice call"), and the station can't refuse a move.
@@ -177,21 +175,6 @@ std::string s_test_ssid, s_test_state, s_test_reason;
 std::atomic<bool> s_testing{false};
 std::atomic<bool> s_test_assoc{false};  // the 4-way handshake went through: the password is right
 std::atomic<int> s_last_reason{0};      // reason code of the last disconnect
-
-// Another network (try_other_network): requested by a caller, settled on the Wi-Fi task.
-std::mutex s_other_mu;   // the three below
-bool s_other_req = false;
-bool s_other_done = false;
-net::Other s_other_result = net::Other::none;
-std::string s_other_ssid;
-std::atomic<bool> s_forget_tried{false};
-
-void other_done(net::Other result, const std::string& ssid) {
-    std::lock_guard<std::mutex> lk(s_other_mu);
-    s_other_result = result;
-    s_other_ssid = ssid;
-    s_other_done = true;
-}
 
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
 
@@ -324,10 +307,8 @@ void wifi_task(void*) {
     bool was_connected = false;
     size_t rr = 0;     // round-robin cursor for blind attempts
     int round_fails = 0;
-    std::set<std::string> tried;  // try_other_network: the networks the page couldn't reach the puck on
-    std::string pinned;           // ...and the one it moved to: no roaming away from it until the link drops
-    bool other_attempt = false;   // the attempt under way is that move
-    bool picked_attempt = false;  // the attempt under way is to a network picked on the puck (join_network): pinned too
+    std::string pinned;           // a network picked on the puck (join_network): no roaming away until the link drops
+    bool picked_attempt = false;  // the attempt under way is to that network
 
     while (true) {
         int64_t wait = -1;  // ms; -1 = until woken
@@ -366,8 +347,7 @@ void wifi_task(void*) {
             const bool stale = !cur || cur->pass != attempt.pass;
             if ((attempting || connected) && stale) {
                 ESP_LOGI(TAG, "%s was changed or forgotten", attempt.ssid.c_str());
-                if (other_attempt) other_done(net::Other::failed, attempt.ssid);
-                other_attempt = picked_attempt = false;
+                picked_attempt = false;
                 attempting = false;
                 drop_link();
                 next_try = 0;
@@ -402,42 +382,6 @@ void wifi_task(void*) {
             }
         }
 
-        if (s_forget_tried.exchange(false)) tried.clear();
-        {
-            bool req = false;
-            {
-                std::lock_guard<std::mutex> lk(s_other_mu);
-                std::swap(req, s_other_req);
-            }
-            if (req) {
-                const WifiNet* other = nullptr;
-                if (connected && !attempting) {
-                    tried.insert(attempt.ssid);
-                    const auto seen = scan_visible();
-                    int best_home = INT32_MIN, best_hot = INT32_MIN;
-                    const WifiNet* hot = nullptr;
-                    for (const auto& w : nets) {
-                        const int rs = rssi_of(seen, w.ssid);
-                        if (tried.count(w.ssid) || rs == INT32_MIN) continue;
-                        if (!w.hotspot && rs > best_home) best_home = rs, other = &w;
-                        if (w.hotspot && rs > best_hot) best_hot = rs, hot = &w;
-                    }
-                    if (!other) other = hot;  // a home network first, as when joining
-                }
-                if (!other) {
-                    ESP_LOGI(TAG, "the setup page isn't reachable on %s, and no other saved network is in range",
-                             connected ? attempt.ssid.c_str() : "any network");
-                    other_done(net::Other::none, {});
-                } else {
-                    ESP_LOGI(TAG, "the setup page isn't reachable on %s: moving to %s", attempt.ssid.c_str(), other->ssid.c_str());
-                    pinned = other->ssid;
-                    other_attempt = true;
-                    roam_to(*other);
-                    continue;
-                }
-            }
-        }
-
         // A network picked on the puck (the settings' Wi-Fi page asked first): there now, and it stays.
         {
             std::string want;
@@ -450,8 +394,6 @@ void wifi_task(void*) {
                 pinned = w->ssid;  // already on it
             } else if (w) {
                 ESP_LOGI(TAG, "picked on the puck: moving to %s", w->ssid.c_str());
-                if (other_attempt) other_done(net::Other::failed, attempt.ssid);
-                other_attempt = false;
                 pinned = w->ssid;
                 picked_attempt = true;
                 roam_to(*w);
@@ -468,8 +410,7 @@ void wifi_task(void*) {
         if (attempting) {
             if (connected) {
                 attempting = false;
-                if (other_attempt) other_done(net::Other::joined, attempt.ssid);
-                other_attempt = picked_attempt = false;
+                picked_attempt = false;
                 health[attempt.ssid] = {};
                 round_fails = 0;
                 next_roam = now + ROAM_CHECK_MS;
@@ -490,12 +431,6 @@ void wifi_task(void*) {
                     }
                     ESP_LOGW(TAG, "could not join %s", attempt.ssid.c_str());
                     round_fails++;
-                }
-                if (other_attempt) {
-                    tried.insert(attempt.ssid);
-                    pinned.clear();
-                    other_done(net::Other::failed, attempt.ssid);
-                    other_attempt = false;
                 }
                 if (picked_attempt) {
                     pinned.clear();
@@ -1051,34 +986,6 @@ std::string wifi_test_json() {
     cJSON_free(txt);
     cJSON_Delete(o);
     return out;
-}
-
-Other try_other_network(std::string* ssid) {
-    if (s_cb.busy && s_cb.busy()) return Other::none;  // not in the middle of a conversation
-    {
-        std::lock_guard<std::mutex> lk(s_other_mu);
-        s_other_req = true;
-        s_other_done = false;
-    }
-    wake();
-    // The scan, then the join: CONNECT_TIMEOUT_MS at most.
-    for (const int64_t end = now_ms() + CONNECT_TIMEOUT_MS + 10000; now_ms() < end;) {
-        {
-            std::lock_guard<std::mutex> lk(s_other_mu);
-            if (s_other_done) {
-                *ssid = s_other_ssid;
-                return s_other_result;
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
-    }
-    ssid->clear();
-    return Other::failed;
-}
-
-void forget_tried() {
-    s_forget_tried = true;
-    wake();
 }
 
 }  // namespace net

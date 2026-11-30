@@ -50,12 +50,10 @@ bool is_extra_account_id(const std::string&) { return false; }
 bool handle_extra_account_state(const char*, std::string*) { return false; }
 bool handle_extra_account_action(const char*, const std::string&, const std::string&, std::string*) { return false; }
 
-bool setup_qr_enabled() { return false; }
-bool setup_qr_show(const std::string&, const std::string&, const std::string&, const std::string&, bool) {
+bool setup_qr_show(const std::string&, const std::string&, const std::string&, const std::string&) {
     return false;
 }
-void setup_qr_on_chip() {}
-void setup_qr_tick(uint32_t, bool) {}
+void setup_qr_tick(uint32_t) {}
 void setup_qr_hide() {}
 
 const char* portal_page_sha256() {
