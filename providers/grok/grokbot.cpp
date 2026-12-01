@@ -26,7 +26,7 @@ namespace grokbot {
 namespace {
 
 constexpr const char* API = "https://api2.cursor.sh";
-constexpr const char* CLIENT_VERSION = "1.3.0";  // the desktop app this client matches (requests, headers)
+constexpr const char* CLIENT_VERSION = "1.4.0";  // the desktop app this client matches (requests, headers)
 constexpr size_t MAX_FRAME = 1024 * 1024;
 
 // Turn timing (same rules as the desktop-app reference flow).
