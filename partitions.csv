@@ -3,8 +3,9 @@
 # table for updates over Wi-Fi puts them, with the same sizes, so a puck can move between the two.
 nvs,      data, nvs,      0x9000,   0x20000,
 phy_init, data, phy,      0x29000,  0x1000,
-# The last crash, kept to be sent in; fills the gap up to the app (app partitions start on a 64 KB boundary).
-coredump, data, coredump, 0x2A000,  0x16000,
+# 0x2A000-0x40000 is left free: the app starts on a 64 KB boundary, and the two-slot table keeps its otadata here.
 factory,  app,  factory,  0x40000,  0x740000,
-# Bots' pictures (main/ui/photos.cpp), SPIFFS, saved as JPEG: 512 KB, 20-odd pictures.
-photos,   data, spiffs,   0x780000, 0x80000,
+# Bots' pictures (main/ui/photos.cpp), SPIFFS, saved as JPEG: 384 KB, about 20 pictures (at most 10 show at once).
+photos,   data, spiffs,   0x780000, 0x60000,
+# The last crash (main/crash.h), kept to be sent in: 128 KB, room for a crash deep in a call's audio encoder.
+coredump, data, coredump, 0x7E0000, 0x20000,
