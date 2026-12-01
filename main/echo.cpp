@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include "esp_aec.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -35,6 +36,8 @@ constexpr int OVER_FRAMES = 3;        // ...for this many frames (~100 ms) in a 
 constexpr int OVER_HOLD = 20;         // passed on until ~650 ms after the last such frame (the gaps between words)
 
 aec_handle_t* s_aec = nullptr;
+std::mutex s_aec_mu;  // process() against pause(): the canceller goes while the mic task may be using it
+bool s_paused = false;  // pause(): no canceller for now; process() passes the mic on
 size_t s_frame = 0;                           // samples per canceller frame
 int16_t *s_in = nullptr, *s_ref = nullptr, *s_out = nullptr;  // one frame each, aligned as the canceller wants
 std::vector<int16_t> s_mic16, s_ref16;        // 16 kHz, waiting for a whole frame
@@ -134,10 +137,7 @@ void one_frame(float gain, std::vector<int16_t>* out) {
     s_up.run(s_out, s_frame, out);
 }
 
-}  // namespace
-
-bool init() {
-    if (s_aec) return true;
+aec_config_t config() {
     aec_config_t cfg = {};
     cfg.mic_num = 1;
     cfg.ref_num = 1;
@@ -147,6 +147,14 @@ bool init() {
     cfg.caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;  // internal RAM is left for Wi-Fi, TLS and the display
     cfg.mode = AEC_MODE_FD_LOW_COST;                 // full duplex: the person is kept while the bot talks
     cfg.nlp_level = AEC_NLP_LEVEL_AGGR;
+    return cfg;
+}
+
+}  // namespace
+
+bool init() {
+    if (s_aec) return true;
+    aec_config_t cfg = config();
     const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     aec_handle_t* aec = aec_create_from_config(&cfg);
     if (!aec) {
@@ -173,6 +181,11 @@ bool init() {
 }
 
 void process(const int16_t* mic, const int16_t* ref, size_t n, float gain, std::vector<int16_t>* out) {
+    std::lock_guard<std::mutex> lk(s_aec_mu);
+    if (s_paused) {
+        for (size_t i = 0; i < n; i++) out->push_back((int16_t)std::clamp(mic[i] * gain, -32768.0f, 32767.0f));
+        return;
+    }
     if (!s_aec) return;
     s_down_mic.run(mic, n, &s_mic16);
     s_down_ref.run(ref, n, &s_ref16);
@@ -184,6 +197,42 @@ void reset() {
     s_measured = 0;
     s_erle = 0;
     s_over_run = s_over_hold = 0;
+}
+
+void pause() {
+    std::lock_guard<std::mutex> lk(s_aec_mu);
+    if (!s_aec || s_paused) return;
+    const size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    aec_destroy(s_aec);
+    s_aec = nullptr;
+    s_paused = true;
+    s_mic16.clear();
+    s_ref16.clear();
+    ESP_LOGI(TAG, "echo canceller paused: %u KB of internal RAM lent",
+             (unsigned)((heap_caps_get_free_size(MALLOC_CAP_INTERNAL) - before) / 1024));
+}
+
+void resume() {
+    {
+        std::lock_guard<std::mutex> lk(s_aec_mu);
+        if (!s_paused) return;
+    }
+    aec_config_t cfg = config();
+    aec_handle_t* aec = aec_create_from_config(&cfg);
+    if (!aec) {
+        ESP_LOGW(TAG, "echo canceller still paused: no memory for it");
+        return;
+    }
+    std::lock_guard<std::mutex> lk(s_aec_mu);
+    s_aec = aec;
+    s_paused = false;
+    reset();
+    ESP_LOGI(TAG, "echo canceller back");
+}
+
+bool paused() {
+    std::lock_guard<std::mutex> lk(s_aec_mu);
+    return s_paused;
 }
 
 bool locked() { return s_locked.load(); }

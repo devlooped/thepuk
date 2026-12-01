@@ -68,6 +68,9 @@ i2c_master_dev_handle_t s_touch = nullptr;
 esp_lcd_panel_io_handle_t s_io = nullptr;
 esp_lcd_panel_handle_t s_panel = nullptr;
 lv_display_t* s_disp = nullptr;
+void* s_buf1 = nullptr;  // LVGL's drawing buffers (DMA, internal RAM); s_buf2 is null while lent
+void* s_buf2 = nullptr;
+size_t s_buf_bytes = 0;
 int s_brightness = 50;
 
 esp_codec_dev_handle_t s_spk = nullptr;
@@ -304,6 +307,9 @@ esp_err_t init_lvgl() {
     void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     void* b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!b1 || !b2) return ESP_ERR_NO_MEM;
+    s_buf1 = b1;
+    s_buf2 = b2;
+    s_buf_bytes = buf_bytes;
     lv_display_set_buffers(s_disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
     lv_display_add_event_cb(s_disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
@@ -323,6 +329,39 @@ esp_err_t init_lvgl() {
 #endif
     return ESP_OK;
 }
+
+}  // namespace
+
+bool board::lend_draw_buffer(bool lend) {
+    if (!s_disp) return true;
+    if (lend) {
+        if (!s_buf2) return true;
+        lv_lock();
+        lv_display_set_buffers(s_disp, s_buf1, nullptr, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+        lv_unlock();
+        vTaskDelay(pdMS_TO_TICKS(50));  // a strip may still be on its way to the panel from it
+        heap_caps_free(s_buf2);
+        s_buf2 = nullptr;
+        ESP_LOGI(TAG, "drawing with one buffer: 18 KB of internal RAM lent");
+        return true;
+    }
+    if (s_buf2) return true;
+    void* b2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!b2) {
+        ESP_LOGW(TAG, "the second drawing buffer isn't back yet: %u KB of DMA memory free, largest block %u KB",
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024));
+        return false;
+    }
+    lv_lock();
+    lv_display_set_buffers(s_disp, s_buf1, b2, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_unlock();
+    s_buf2 = b2;
+    ESP_LOGI(TAG, "drawing with two buffers again");
+    return true;
+}
+
+namespace {
 
 int read_battery_mv() {
     if (!s_adc) return 0;

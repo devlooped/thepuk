@@ -17,6 +17,8 @@ endif()
 if(THEPUK_EXTRA_PROVIDER_IDS)
     list(APPEND THEPUK_PROVIDER_IDS ${THEPUK_EXTRA_PROVIDER_IDS})
 endif()
+# An extra id that is already on the list (a build folder configured before it became a default) is there once.
+list(REMOVE_DUPLICATES THEPUK_PROVIDER_IDS)
 set(THEPUK_PROVIDERS_DIR "${CMAKE_CURRENT_LIST_DIR}")
 if(NOT DEFINED THEPUK_PROVIDER_DIRS)
     set(THEPUK_PROVIDER_DIRS "${THEPUK_PROVIDERS_DIR}")

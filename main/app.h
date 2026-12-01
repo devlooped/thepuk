@@ -56,6 +56,9 @@ bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::str
 void show_busy_notice(bool on, const std::string& title = "", const std::string& body = "");
 void set_status_message(const std::string& text, uint32_t hide_ms = 0);
 void refresh_quick();
+// Syncs the active assistant's roster again soon (an assistant whose name or picture changed over its own connection).
+// Any task.
+void request_sync();
 
 // Programmatic control & inspection.
 struct StatusSnapshot {

@@ -34,6 +34,12 @@ void process(const int16_t* mic, const int16_t* ref, size_t n, float gain, std::
 // The echo path changed (mic or reference gain): lock on again before anything is let through.
 void reset();
 
+// For a while without the canceller, to lend its internal RAM (~12 KB) to something that can only use that (a
+// radio's controller): process() passes the mic on as it is (times gain), and audio has no talk-over meanwhile.
+// resume() makes it again (and locks on again). Any task.
+void pause();
+void resume();
+bool paused();
 bool locked();        // it is taking the echo out (see above)
 float taken_out_db();  // how much of the echo it removes, smoothed (0 before it has measured any)
 

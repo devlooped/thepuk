@@ -447,8 +447,29 @@ private:
     std::string jpeg_;
 };
 
+std::map<std::string, Fetcher>& fetchers() {
+    static std::map<std::string, Fetcher> m;
+    return m;
+}
+
 lv_image_dsc_t* download(const Want& w) {
     const int64_t t0 = esp_timer_get_time();
+    // A picture an assistant hands over itself (set_fetcher): its scheme names who.
+    const size_t colon = w.url.find(':');
+    if (colon != std::string::npos && w.url.compare(0, 4, "http") != 0) {
+        auto f = fetchers().find(w.url.substr(0, colon));
+        if (f == fetchers().end()) {
+            ESP_LOGW(TAG, "%s: no one hands over %s pictures", w.agent_id.c_str(), w.url.substr(0, colon).c_str());
+            return nullptr;
+        }
+        std::string bytes;
+        if (!f->second(w.url, &bytes)) return nullptr;
+        lv_image_dsc_t* img = decode(bytes, IMG_SIZE);
+        if (img)
+            ESP_LOGI(TAG, "%s: %u KB handed over -> %d px in %d ms", w.agent_id.c_str(), (unsigned)(bytes.size() / 1024),
+                     (int)img->header.w, (int)((esp_timer_get_time() - t0) / 1000));
+        return img;
+    }
     httpc::Request req;
     req.url = w.url;
     httpc::Response resp;
@@ -770,6 +791,14 @@ std::string bmp(const std::string& agent_id) {
         return out;
     }
     return "";
+}
+
+void set_fetcher(const std::string& scheme, Fetcher f) { fetchers()[scheme] = f; }
+
+bool fetch(const std::string& url, std::string* bytes) {
+    const size_t colon = url.find(':');
+    auto f = colon == std::string::npos ? fetchers().end() : fetchers().find(url.substr(0, colon));
+    return f != fetchers().end() && f->second(url, bytes);
 }
 
 bool put(const std::string& agent_id, const std::string& bytes) {

@@ -842,6 +842,8 @@ function fieldOptions(f){
  else if((f.default_from||"").indexOf("account:")===0){const id=acc()[f.default_from.slice(8)],v=(acc()[from.slice(8)]||[]).find(x=>x.id===id);if(v)def=v.name}
  o=o.map(x=>x.value!==""?x:{value:"",label:def&&f.empty_label?f.empty_label.replace("{name}",def):x.label.replace("{first}",list.length?list[0].label.split(" · ")[0]:"")});
  return o.concat(list)}
+// A field's page to open (provider::Field link_url), as a button under it: where to get its value.
+function fieldLink(f){return f.link_url?`<a class="btn" href="${esc(f.link_url)}" target="_blank" rel="noopener">${esc(f.link_label||"Open")}</a>`:""}
 function renderFields(){
  const box=$("setList"),a=document.activeElement,inUseEl=box.contains(a)&&a.closest(".pf")?a:null;
  if(inUseEl&&inUseEl.tagName!=="BUTTON")return;
@@ -851,6 +853,7 @@ function renderFields(){
   if(f.type==="select"){const o=fieldOptions(f),bots=f.options_from==="bots"&&!BOTS.length;
    const opts=bots?`<option value="">No bots yet</option>`:o.map(x=>`<option value="${esc(x.value)}"${x.value===v?" selected":""}>${esc(x.label)}</option>`).join("")+(o.some(x=>x.value===v)?"":`<option value="${esc(v)}" selected>${esc(v)}</option>`);
    return`<div class="item pf"><label class="f" for="pf-${k}">${esc(f.label)}</label><select id="pf-${k}" data-key="${k}"${bots?" disabled":""}>${opts}</select>${f.help?`<p class="foot">${esc(f.help)}</p>`:""}</div>`}
+  if(f.type==="secret")return`<div class="item pf${f.sign_in?" signin":""}"><label class="f" for="pf-${k}">${esc(f.label)}</label><input type="password" id="pf-${k}" data-key="${k}" placeholder="${S[f.key+"_set"]?"Saved. Paste a new one to replace it":"Paste it here"}" autocomplete="off" autocapitalize="off" spellcheck="false">${f.help?`<p class="foot">${esc(f.help)}</p>`:""}${fieldLink(f)}</div>`;
   return`<div class="item pf"><label class="f" for="pf-${k}">${esc(f.label)}</label><input type="text" id="pf-${k}" data-key="${k}" value="${esc(v)}" autocomplete="off">${f.help?`<p class="foot">${esc(f.help)}</p>`:""}</div>`}).join("");
  $("swItem").insertAdjacentHTML("beforebegin",html);
  if(inUseEl){const again=box.querySelector(`.pf .switch[data-key="${inUseEl.dataset.key}"]`);if(again)again.focus()}
@@ -871,7 +874,9 @@ function renderAccount(){
  let s,b="";
  const err=A.sync==="error"?` <span class="err">${esc(A.sync_msg||"Sync failed")}</span>`:"";
  if(A.login==="waiting"){const url=webUrl(A.url),host=url.replace(/^https?:\/\//,"");
-  if(A.code){s=`<span class="wait" style="flex-basis:100%">Sign in at ${esc(host.split("/")[0])} and enter this code:</span><button type="button" class="code copy" data-act="copy" title="Copy the code" aria-label="Copy the code ${esc(A.code)}">${esc(A.code)}<svg class="ic"><use href="#i-copy"/></svg></button>`}
+  // A sign-in with no page to open (pairing from a phone app): the provider's own words, then the code.
+  if(A.prompt)s=`<span class="wait" style="flex-basis:100%">${esc(A.prompt)}</span>${A.code?`<span class="code">${esc(A.code)}</span>`:""}`;
+  else if(A.code){s=`<span class="wait" style="flex-basis:100%">Sign in at ${esc(host.split("/")[0])} and enter this code:</span><button type="button" class="code copy" data-act="copy" title="Copy the code" aria-label="Copy the code ${esc(A.code)}">${esc(A.code)}<svg class="ic"><use href="#i-copy"/></svg></button>`}
   else s=`<span class="wait">Waiting for you to sign in…</span>`;
   b=(url?`<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"${A.code?` data-act="copy-quiet"`:""}>Open the sign-in page</a>`:"")+
    `<button class="btn" data-act="acct" data-a="cancel">Cancel</button>`}

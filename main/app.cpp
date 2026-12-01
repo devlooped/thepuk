@@ -101,6 +101,7 @@ uint64_t s_seg_word = 0;
 std::vector<Bot>* s_pending_roster = nullptr;
 provider::Provider* s_pending_prov = nullptr;  // whose bots s_pending_roster holds
 bool s_sync_started = false;
+std::atomic<bool> s_sync_wanted{false};  // app::request_sync(): sync the active assistant again
 
 uint32_t s_layout_reset_at = 0, s_status_hide_at = 0;
 uint32_t s_last_touch = 0;
@@ -1326,6 +1327,7 @@ void start_sync(provider::Provider* p = nullptr);
 struct LinkState {
     std::string login = "idle";  // idle | waiting | denied | failed
     std::string url, code;
+    std::string prompt;          // Link::prompt: what the setup page says instead of its own sentence
     std::string sync = "idle";   // idle | syncing | ok | error
     std::string sync_msg;
     int synced = 0;
@@ -1341,6 +1343,7 @@ void set_login(const std::string& id, const char* state, const std::string& url 
     s.login = state;
     s.url = url;
     s.code = code;
+    s.prompt.clear();
 }
 void set_login(provider::Provider& p, const char* state, const std::string& url = "", const std::string& code = "") {
     set_login(std::string(p.id()), state, url, code);
@@ -1761,6 +1764,7 @@ void tick() {
         s_pending_roster = nullptr;
         apply_roster(s_pending_prov, r);
     }
+    if (s_sync_wanted.exchange(false)) s_sync_started = false;
     // (Not while another sync runs: switching assistants during one would lose the new assistant's.)
     if (!s_sync_started && !s_syncing.load() && net::connected() && provider::active().linked()) {
         s_sync_started = true;
@@ -2080,6 +2084,10 @@ bool start_login(SignIn who, std::string* err) {
         return false;
     }
     set_login(id, "waiting", job->link.url, job->link.code);
+    if (!job->link.prompt.empty()) {
+        std::lock_guard<std::mutex> l(s_links_mu);
+        s_links[id].prompt = job->link.prompt;
+    }
     if (xTaskCreatePinnedToCoreWithCaps(login_task, "login", 10 * 1024, job, 3, nullptr, 1,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         delete job;
@@ -2185,6 +2193,7 @@ std::string link_state_json(provider::Provider& p) {
         cJSON_AddStringToObject(o, "login", s.login.c_str());
         if (!s.url.empty()) cJSON_AddStringToObject(o, "url", s.url.c_str());
         if (!s.code.empty()) cJSON_AddStringToObject(o, "code", s.code.c_str());
+        if (!s.prompt.empty()) cJSON_AddStringToObject(o, "prompt", s.prompt.c_str());
         cJSON_AddStringToObject(o, "sync", s.sync.c_str());
         if (!s.sync_msg.empty()) cJSON_AddStringToObject(o, "sync_msg", s.sync_msg.c_str());
         cJSON_AddNumberToObject(o, "available", s.synced);
@@ -2324,6 +2333,8 @@ void start(bool setup_mode) {
 }
 
 void run_on_app(const std::function<void()>& fn) { ::run_on_app(fn); }
+
+void request_sync() { s_sync_wanted = true; }  // the app's next tick syncs, once no other sync runs
 
 void post_ext(int code) {
     Ev* e = new Ev{Ev::Ext};

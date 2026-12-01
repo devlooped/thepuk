@@ -63,6 +63,14 @@ std::string bmp(const std::string& agent_id);
 // Call with the LVGL lock held. False if the bytes aren't a picture it can decode.
 bool put(const std::string& agent_id, const std::string& bytes);
 
+// A picture address the store can't download itself ("<scheme>:..." that isn't http or https): sync asks the fetcher
+// registered for its scheme for the bytes (PNG or baseline JPEG), on the sync's task. An assistant whose pictures come
+// over its own connection registers one at startup. False: no picture this time (the next sync tries again).
+using Fetcher = bool (*)(const std::string& url, std::string* bytes);
+void set_fetcher(const std::string& scheme, Fetcher f);
+// What sync does for such an address: the registered fetcher's bytes. False if none is registered or it fails. For tests.
+bool fetch(const std::string& url, std::string* bytes);
+
 // Decodes a PNG (not interlaced) or baseline JPEG into a round size x size RGB565A8 image (centre square crop, area
 // averaged, anti-aliased edge). nullptr if it can't. Free with free_image(). Exposed for tests.
 lv_image_dsc_t* decode(const std::string& bytes, int size);

@@ -408,10 +408,17 @@ std::string to_json(bool include_secrets) {
     cJSON_AddNumberToObject(o, "deep_sleep_min", s.deep_sleep_min);
     cJSON_AddStringToObject(o, "provider", provider::active().id());
     // Each provider's own settings, under the names it declares (provider::Field).
-    for (provider::Provider* p : provider::all())
-        for (const provider::Field& f : p->fields())
-            if (!cJSON_HasObjectItem(o, f.key.c_str()))
+    for (provider::Provider* p : provider::all()) {
+        for (const provider::Field& f : p->fields()) {
+            if (cJSON_HasObjectItem(o, f.key.c_str())) continue;
+            if (f.type == "secret") {  // write-only: only whether one is saved
+                cJSON_AddStringToObject(o, f.key.c_str(), "");
+                cJSON_AddBoolToObject(o, (f.key + "_set").c_str(), !p->setting(f.key).empty());
+            } else {
                 cJSON_AddStringToObject(o, f.key.c_str(), p->setting(f.key).c_str());
+            }
+        }
+    }
     char* txt = cJSON_PrintUnformatted(o);
     std::string out = txt ? txt : "{}";
     cJSON_free(txt);
@@ -513,7 +520,7 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
     // Each provider's own settings: it checks and stores them itself.
     for (provider::Provider* p : provider::all())
         for (const provider::Field& f : p->fields())
-            if ((v = jstr(o, f.key.c_str()))) p->apply_setting(f.key, v);
+            if ((v = jstr(o, f.key.c_str())) && (f.type != "secret" || *v)) p->apply_setting(f.key, v);
     cJSON_Delete(o);
     save();
     ESP_LOGI(TAG, "settings saved");

@@ -42,7 +42,9 @@ struct Hooks {
 // describes"). Its value is a string, in /api/settings and in /api/state's `settings` under `key`.
 struct Field {
     std::string key;
-    std::string type;   // "switch", "select" or "text"
+    // "switch", "select", "text", or "secret": text the page never gets back (a key, a token): /api/state has "" under
+    // `key` and whether one is saved under `key`_set (setting() non-empty); an empty value from the page is ignored.
+    std::string type;
     std::string label;
     std::string help;   // under the label ("" = none)
     std::vector<std::pair<std::string, std::string>> options;  // select: value, label
@@ -59,6 +61,11 @@ struct Field {
     // shows (show_key), with the same choices; account options (options_from "account:<member>") are read from
     // link_extra_json(). One per provider.
     bool voice = false;
+    // Needed to sign in (a token the service asks for at sign-in): shown while signed out too, where the other
+    // settings wait until the account is signed in.
+    bool sign_in = false;
+    // A page to open for it ("" = none), as a button under the field: where to get the value, say.
+    std::string link_url, link_label;
 };
 
 // One text turn of botlink's classic path (xAI STT -> this turn -> xAI TTS), for providers with classic_fallback.
@@ -84,6 +91,9 @@ struct TurnResult {
 struct Link {
     std::string url;   // QR on the puck, link on the setup page
     std::string code;  // what you type there ("" when opening the URL is enough)
+    // What the setup page says while it waits, in place of its own "sign in and enter this code" ("" = that): for a
+    // sign-in with no page to open, such as pairing from a phone app. The code still shows, under it.
+    std::string prompt;
     std::shared_ptr<void> state;
 };
 enum class LinkResult { Ok, Denied, Failed };

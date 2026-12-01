@@ -136,7 +136,7 @@ int s_duck_db = DUCK_DB, s_ref_gain_db = REF_GAIN_DB;
 float s_makeup = 1.0f;
 int s_mic_clips = 0, s_ref_clips = 0;
 
-bool talk_over() { return s_talk_setting.load() && s_echo_ok.load(); }
+bool talk_over() { return s_talk_setting.load() && s_echo_ok.load() && !echo::paused(); }
 
 void apply_mic_gain() {
     const int want = s_gain_db.load();

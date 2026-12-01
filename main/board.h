@@ -44,6 +44,11 @@ void audio_power(bool on);  // speaker and mic chips off (amplifier off, I2S sto
 [[noreturn]] void deep_sleep(bool touch_wakes = true);
 const char* woke_by();      // what woke it from deep sleep this boot: "tap", "button", or "" (it didn't sleep)
 
+// The screen's second drawing buffer (18 KB of internal RAM) given up for a while, for something that can only use
+// internal RAM (a radio's controller): LVGL then draws with one, a little slower. lend_draw_buffer(false) takes it
+// back: false while the memory isn't there in one piece yet (try again later). Any task but the LVGL one.
+bool lend_draw_buffer(bool lend);
+
 // LVGL is not thread-safe: wrap every UI call made outside LVGL timers/events.
 struct LvLock {
     LvLock() { lv_lock(); }

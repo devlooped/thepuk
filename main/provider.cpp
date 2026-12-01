@@ -43,6 +43,11 @@ static void add_fields(cJSON* to, const std::vector<Field>& fields) {
         cJSON_AddStringToObject(j, "type", f.type.c_str());
         cJSON_AddStringToObject(j, "label", f.label.c_str());
         if (!f.help.empty()) cJSON_AddStringToObject(j, "help", f.help.c_str());
+        if (f.sign_in) cJSON_AddTrueToObject(j, "sign_in");
+        if (!f.link_url.empty()) {
+            cJSON_AddStringToObject(j, "link_url", f.link_url.c_str());
+            cJSON_AddStringToObject(j, "link_label", f.link_label.c_str());
+        }
         if (!f.options.empty()) {
             cJSON* opts = cJSON_AddArrayToObject(j, "options");
             for (const auto& [value, label] : f.options) {
