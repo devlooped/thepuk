@@ -2,3 +2,6 @@
 	path = third_party/esp-idf
 	url = https://github.com/espressif/esp-idf.git
 	shallow = true
+	# Kept out of plain recursive clones and updates: ESP-IDF's own submodules aren't marked shallow, so they'd come
+	# with their whole history (GBs). build.ps1 fetches it, and them, at depth 1 (with --checkout, which overrides this).
+	update = none

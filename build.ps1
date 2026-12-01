@@ -69,9 +69,10 @@ function Find-Esp32Port {
     throw "No ESP32-S3 USB serial port detected. Plug the puck into USB-C and pass -Port <path>."
 }
 
-# 1. Ensure ESP-IDF submodule is present (unless IDF_PATH points to an existing external checkout)
+# 1. Ensure ESP-IDF submodule is present (unless IDF_PATH points to an existing external checkout).
+#    Shallow, its own submodules too; --checkout overrides its update = none (see .gitmodules).
 if (-not $env:IDF_PATH) {
-    git -C $root submodule update --init --recursive --depth 1 --jobs 8 -- third_party/esp-idf
+    git -C $root submodule update --init --recursive --checkout --depth 1 --jobs 8 -- third_party/esp-idf
     if ($LASTEXITCODE -ne 0) { throw "Fetching ESP-IDF dependencies failed." }
 }
 if (-not (Test-Path (Join-Path $IdfPath 'tools/idf.py'))) {

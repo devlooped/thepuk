@@ -15,7 +15,7 @@ This guide takes you from a new board to your first voice conversation with one 
 On Windows (Git, PowerShell 7, and Python 3.9–3.13 on PATH):
 
 ```powershell
-git clone --recursive https://github.com/devlooped/thepuk
+git clone https://github.com/devlooped/thepuk
 cd thepuk
 pwsh ./build.ps1 -Flash
 ```
