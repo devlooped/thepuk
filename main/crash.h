@@ -1,0 +1,49 @@
+#pragma once
+
+// The last crash, kept across the restart that follows it (doc/crash.md).
+//
+// A crash (a panic, an interrupt or task watchdog, a brownout) restarts the puck. Three things survive the restart:
+// - the core dump ESP-IDF writes to the "coredump" partition (one: the last crash overwrites it);
+// - the log lines from before it, in a ring in memory that a restart keeps and a power cut clears;
+// - what the puck was doing (the assistant, a call open, uptime, the heap's low points), in RTC memory.
+// On the next start, init() puts them together into one record, saved with the puck's settings, and keeps a short
+// summary of the last 8 crashes. Nothing here sends anything: an extension can (ext::on_crash, read_dump()).
+//
+// Off the puck (the simulator, hosted builds) every call is a no-op: no record, no dump, never safe mode.
+
+#include <cstddef>
+#include <string>
+
+namespace crash {
+
+// The first line of app_main: every log line also goes into the ring, so it holds the start-up's lines too.
+void init_log();
+
+// After settings::init(): after a crash, writes its record (returns true then), and counts quick crashes.
+bool init();
+
+// Three crashes in a row, each within 60 s of starting: this run starts with no assistant, only the setup page and
+// USB, so it stays up long enough to send the report. A firmware not yet confirmed (an update on probation) is left
+// to the bootloader's rollback instead. A normal restart or a power cut ends it.
+bool safe_mode();
+
+// What the puck is doing, for the record of a crash: the assistant in use, and a call open (the app's tick).
+void note(const char* provider, bool call_open);
+
+// The last crash's record as JSON, "" if there is none: when, why, where (task, PC, backtrace, the panic's reason),
+// what the puck was doing, and the log lines from before it. `sent` says whether mark_sent() was called since.
+std::string record();
+// The last 8 crashes, newest first, as a JSON array of short summaries (a crash loop shows even when one dump is kept).
+std::string history();
+bool unsent();  // a record not yet sent
+
+// The core dump in the "coredump" partition (ELF, with a SHA-256 checksum): its size, 0 if there is none.
+size_t dump_size();
+bool read_dump(size_t offset, void* buf, size_t len);
+// The report was sent: the dump is erased and the record marked sent (the history stays).
+void mark_sent();
+
+// The last `max` bytes of this run's log lines (a console, a page).
+std::string log_tail(size_t max);
+
+}  // namespace crash

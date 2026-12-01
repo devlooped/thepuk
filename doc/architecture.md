@@ -17,6 +17,7 @@ main/
   portal.h / .cpp      embedded HTTP server and JSON API serving main/web/portal.html
   portal_peer_esp.cpp  peer IP/MAC tracking for setup-page activity
   settings.h / .cpp    persistent NVS settings + dynamic per-provider key/value store
+  crash.h / .cpp       the last crash across a restart: core dump, log ring, record, safe mode (doc/crash.md)
   secret.h / .cpp      AES-256-GCM sealing of secrets in NVS
   secret_key_esp.cpp   ESP32-S3 hardware HMAC eFuse per-device sealing key
   bots.h / bots.cpp    per-provider bot roster storage and ordering

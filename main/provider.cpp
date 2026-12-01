@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "cJSON.h"
+#include "crash.h"
 #include "ext.h"
 #include "settings.h"
 
@@ -78,7 +79,7 @@ std::string state_json() {
         cJSON_AddStringToObject(o, "name", p->name());
         cJSON_AddBoolToObject(o, "linked", p->linked());
         cJSON_AddBoolToObject(o, "active", p == on);
-        cJSON_AddBoolToObject(o, "allowed", ext::gate_allows(p->id()));
+        cJSON_AddBoolToObject(o, "allowed", !crash::safe_mode() && ext::gate_allows(p->id()));
         // What the setup page draws its part from (main/web/portal.html, "assistants").
         cJSON_AddBoolToObject(o, "one_chief", p->one_chief());
         cJSON_AddStringToObject(o, "default_chief", p->default_chief().c_str());

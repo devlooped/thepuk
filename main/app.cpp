@@ -15,6 +15,7 @@
 #include "botlink.h"
 #include "bots.h"
 #include "cJSON.h"
+#include "crash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -251,8 +252,16 @@ bool has_news(const Bot& b) {
     return !b.remote_id.empty() && std::find(s_news.begin(), s_news.end(), b.remote_id) != s_news.end();
 }
 
-// Optional access gate for assistant p (always allowed in standalone builds).
-bool allowed(provider::Provider& p) { return ext::gate_allows(p.id()); }
+// Optional access gate for assistant p (always allowed in standalone builds). None in safe mode (crash.h).
+bool allowed(provider::Provider& p) { return !crash::safe_mode() && ext::gate_allows(p.id()); }
+
+constexpr const char* SAFE_MODE_HINT = "Restarted after crashing. Assistants are off until the next restart";
+
+// The way to assistant p, which isn't allowed: what the access gate asks for, or why there is none in safe mode.
+void show_locked(provider::Provider& p) {
+    if (crash::safe_mode()) set_status(SAFE_MODE_HINT, 5000);
+    else ext::gate_show_locked(p);
+}
 
 // The assistant to use in p's place: p was never set up and isn't allowed, and another one is (the build's first
 // such). nullptr: p stays.
@@ -276,6 +285,7 @@ bool choose_first() {
 std::string idle_hint() {
     if (have_bot()) return std::string();  // an answer waiting shows as a dot on the page, no text
     provider::Provider& p = provider::active();
+    if (crash::safe_mode()) return SAFE_MODE_HINT;
     if (!allowed(p)) return ext::gate_idle_hint();
     if (p.linked()) return "No bots yet";
     return choose_first() ? std::string("Tap to choose your assistant") : std::string("Tap to set up ") + p.name();
@@ -580,7 +590,7 @@ bool preflight() {
         return false;
     }
     if (!allowed(p)) {
-        ext::gate_show_locked(p);
+        show_locked(p);
         return false;
     }
     if (!p.linked()) {
@@ -1236,7 +1246,7 @@ void on_action(ui::Action a) {
         case ui::Action::Assistant:
             if (!ext::gate_claims_valid()) {
                 with_ui([] { ui::close_panel(); });
-                ext::gate_show_locked(provider::active());
+                show_locked(provider::active());
             } else if (const int i = other_assistant(); i >= 0) pick_assistant(i);
             else if (provider::all().size() >= 2) {
                 with_ui([] { ui::close_panel(); });
@@ -1560,6 +1570,7 @@ void roster_task(void* arg) {
 
 // Syncs a provider's bots (the active one's by default).
 void start_sync(provider::Provider* which) {
+    if (crash::safe_mode()) return;  // no assistant, so nothing of its to fetch
     if (s_syncing.exchange(true)) return;
     provider::Provider& p = which ? *which : provider::active();
     set_sync(p, "syncing");
@@ -1729,6 +1740,7 @@ void tick() {
     static bool call_shown = false;
     const bool call = botlink::call_open();
     s_call_open = call;
+    crash::note(provider::active().id(), call);
     if (call != call_shown) {
         call_shown = call;
         with_ui([call] { ui::set_call_open(call); });
@@ -1994,7 +2006,7 @@ void pick_assistant(int index) {
     }
     with_ui([] { ui::close_settings(); });
     if (allowed(*p)) set_up(*p);
-    else ext::gate_show_locked(*p);
+    else show_locked(*p);
 }
 
 void on_settings_changed(bool, bool) {

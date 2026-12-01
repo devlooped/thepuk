@@ -41,6 +41,12 @@ void on_interrupted();
 void on_task_relayed();
 void on_reply_audio(uint32_t ms);
 
+// ---- Crash reports (crash.h) ----
+// The puck restarted after a crash and its record was just written (crash::record(); the core dump: crash::read_dump()).
+// After ext::on_boot(), on the main task. Sending it is the extension's (crash::mark_sent() once sent); the default
+// keeps it on the puck.
+void on_crash_recorded(const std::string& record_json);
+
 // ---- Input & audio hooks ----
 bool touch_override(int32_t* x, int32_t* y, bool* pressed);
 struct SocketTuning {

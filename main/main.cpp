@@ -2,6 +2,7 @@
 #include "audio.h"
 #include "board.h"
 #include "bots.h"
+#include "crash.h"
 #include "esp_log.h"
 #include "ext.h"
 #include "photos.h"
@@ -10,7 +11,9 @@
 static const char* TAG = "main";
 
 extern "C" void app_main(void) {
+    crash::init_log();  // first, so the log lines kept for a crash report include the start-up's
     settings::init();
+    const bool crashed = crash::init();  // after a crash: its record, from what the restart kept
     ext::on_early_boot();
     bots::load();
 
@@ -25,6 +28,7 @@ extern "C" void app_main(void) {
         ESP_LOGE(TAG, "audio init failed");
     }
     ext::on_boot();
+    if (crashed) ext::on_crash_recorded(crash::record());
     photos::init("");  // the puck's "photos" partition
     app::start(setup);
     ESP_LOGI(TAG, "thepuk up");

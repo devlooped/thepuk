@@ -20,6 +20,7 @@ bool force_all_linked() { return false; }
 
 void on_early_boot() {}
 void on_boot() {}
+void on_crash_recorded(const std::string&) {}
 void on_settings_loaded() {}
 void on_settings_saved() {}
 void on_net_started(const net::Callbacks&) {}
