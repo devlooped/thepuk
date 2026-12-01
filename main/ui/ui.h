@@ -25,7 +25,6 @@ enum class Action {
     Setup,      // the setup page's QR (also the settings' Setup page and Wi-Fi's "Add with phone")
     Settings,   // the settings' pages (show_settings)
     Restart,    // the settings' Restart page, tapped twice
-    Chip,       // the chip under a notice (show_notice)
     Extra,      // optional extension action page (Setting::Extra)
     Wifi,       // the settings lock's Wi-Fi button (Quick::wifi): the Wi-Fi page alone, for guests
 };
@@ -148,12 +147,18 @@ void set_user_text(const std::string& text, bool dim); // convo "You" transcript
 void pill_show(bool on);
 void pill_word(const std::string& word);               // empty clears (ticks stay)
 
+// How each assistant appears on the Assistant page and chooser: plain name, leading gear, or leading cart+.
+enum class AssistantState : uint8_t {
+    Active,       // paid (or OSS) & configured: switches immediately
+    Available,    // paid (or OSS) & not configured: opens setup QR
+    Unavailable,  // not paid (paid firmware only): opens setup QR to buy
+};
+
 // The assistant chooser: the settings' Assistant page alone (ui/wizard.cpp), title along the bottom: the same drum of
-// names, a dot after the ones not signed in yet, an optional lock on restricted ones, and "Switch to ...?" before it
-// switches (on_setting), then "Activating" until the app has, and home. The one in use, tapped, is picked too
-// (on_assistant). The X at the top, a finger held still or a minute untouched closes it.
-void show_assistants(const std::string& title, const std::vector<std::string>& names, const std::vector<bool>& linked,
-                     const std::vector<bool>& locked, int current);
+// names, a leading gear on those to set up, a leading cart+ on unpurchased ones, and a state-specific confirmation
+// ("Switch to" / "Set up" / "Buy") before acting. The X at the top, a finger held still or a minute untouched closes it.
+void show_assistants(const std::string& title, const std::vector<std::string>& names,
+                     const std::vector<AssistantState>& states, int current);
 void hide_assistants();
 
 // The quick panel (ui/shade.cpp): what it shows, from the app whenever it changes. A bezel dial round the home
@@ -185,8 +190,7 @@ struct SettingsView {
     std::vector<Setting> pages;  // the pages there are, in order (Done follows them)
     int volume = 0, brightness = 0, speed = 100;  // 0..100; speed in hundredths (70..150)
     std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
-    std::vector<bool> assistants_linked;                 // signed in (a dot on the ones that aren't)
-    std::vector<bool> assistants_locked;                 // unavailable assistants (a lock instead)
+    std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
     std::string extra_title, extra_button, extra_subtitle;  // Setting::Extra page labels
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
     bool words = false, interrupt = false;
@@ -237,15 +241,14 @@ void dimmed();
 
 // Something the person didn't do needs the screen (a bot speaking up on its own): the quick panel, the settings, the
 // assistant chooser and the tutorial go, the lessons without being seen (they come again later). False, leaving
-// everything as it is, while a notice is up (setup, sign-in): that one isn't to be covered.
+// everything as it is, while a notice is up (setup, an update): that one isn't to be covered.
 bool make_way();
 
 // Full-screen message (setup mode, missing key, errors). qr may be empty. reveal (if any) replaces body only while
-// the screen is held down. chip (if any) is a button under the body, with a tap of its own (Action::Chip) that the
-// notice's tap (on_tap) doesn't get; the QR gives up some of its size when the lines and the chip need the room.
+// the screen is held down.
 // While the screen lock shows, a notice waits under it, unless over_lock (a firmware update's, which asks nothing).
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 const std::string& chip = "", bool over_lock = false);
+                 bool over_lock = false);
 void hide_notice();
 bool notice_visible();
 

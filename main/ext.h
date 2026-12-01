@@ -54,16 +54,21 @@ void on_speaker_frame(const int16_t* pcm, size_t samples, bool active);
 void on_mic_frame(int16_t* mic, int16_t* ref, size_t samples, float makeup, bool speaker_active);
 
 // ---- Optional assistant access gate ----
+// An account that says which assistants the puck turns on. Without one (the defaults): every assistant, no sign-in.
 bool gate_enabled();
-bool gate_signed_in();
+bool gate_claims_valid();  // what the account says can be gone by: signed in, and checked not too long ago
 bool gate_allows(const char* provider_id);
 std::string gate_account_name();
-std::string gate_idle_hint();
+std::string gate_idle_hint();     // under the avatar, for the assistant in use when it isn't allowed
+void gate_on_net_connected();     // the puck joined a network (app task): check the claims, ask for the sign-in
+// An assistant that isn't allowed was asked for: the way to it, on the setup page (app::show_setup_qr).
 void gate_show_locked(provider::Provider& p);
-void gate_on_action();
+void gate_on_action();            // the gate's own settings page (gate_setting_title), its button
 void gate_tick(bool idle, bool call_open, bool net_connected);
 const char* gate_setting_title();
 const char* gate_setting_button();
+// The setup page may not change the puck's configuration yet (*err: why): everything but its Wi-Fi networks.
+bool gate_blocks_config(std::string* err);
 bool gate_blocks_provider_action(const char* provider_id, const std::string& action, std::string* err);
 bool is_extra_account_id(const std::string& id);
 bool handle_extra_account_state(const char* id, std::string* out);

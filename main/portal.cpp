@@ -113,6 +113,8 @@ esp_err_t h_state(httpd_req_t* req) {
             if (!e.empty()) extra += "," + e;
         }
         if (const std::string e = ext::portal_state_extra_json(); !e.empty()) extra += "," + e;
+        if (const std::string i = s_cb.setup_intent ? s_cb.setup_intent() : std::string(); !i.empty())
+            extra += ",\"setup_intent\":" + i;
         out = "{\"settings\":" + settings::to_json(false) + ",\"bots\":" + bots::to_json() +
               ",\"photos\":" + (phjs ? phjs : "{}") + ",\"providers\":" + provider::state_json() + extra +
               ",\"net\":" + net_str + "}";
@@ -160,11 +162,24 @@ bool guest_wifi_body(const std::string& body, std::string* err) {
     return !saved;
 }
 
+// A settings change that only saves, changes or forgets a Wi-Fi network: the access gate lets those through.
+bool wifi_only(const std::string& body) {
+    cJSON* o = cJSON_Parse(body.c_str());
+    bool only = cJSON_IsObject(o) && o->child;
+    for (const cJSON* k = o ? o->child : nullptr; k && only; k = k->next) {
+        static const char* keys[] = {"wifi_ssid", "wifi_pass", "wifi_pass_clear", "hotspot", "wifi_forget"};
+        only = k->string && std::any_of(std::begin(keys), std::end(keys), [&](const char* w) { return !strcmp(w, k->string); });
+    }
+    cJSON_Delete(o);
+    return only;
+}
+
 esp_err_t h_settings(httpd_req_t* req) {
     std::string body;
     if (!portal::read_body(req, body)) return portal::send_error(req, "400 Bad Request", "body");
     if (std::string why; !portal::owner(req) && !guest_wifi_body(body, &why))
         return portal::send_error(req, "403 Forbidden", why.c_str());
+    if (esp_err_t r; !wifi_only(body) && portal::refuse_config(req, &r)) return r;
     bool ok = false, added = false, wifi = false, key = false;
     std::string err;
     s_cb.run_on_app([&] {
@@ -357,6 +372,7 @@ esp_err_t h_wifi_test(httpd_req_t* req) {
 }
 
 esp_err_t h_bots(httpd_req_t* req) {
+    if (esp_err_t r; portal::refuse_config(req, &r)) return r;
     std::string body;
     if (!portal::read_body(req, body)) return portal::send_error(req, "413 Payload Too Large", "roster too large");
     bool ok = false;
@@ -420,6 +436,8 @@ esp_err_t link_action(httpd_req_t* req, const char* provider) {
     std::string action = a ? a : "", value = v ? v : "";
     cJSON_Delete(j);
     std::string err;
+    if (!ext::is_extra_account_id(provider) && ext::gate_blocks_provider_action(provider, action, &err))
+        return portal::send_error(req, "403 Forbidden", err.c_str());
     if (!s_cb.link_action || !s_cb.link_action(provider, action, value, &err))
         return portal::send_error(req, "400 Bad Request", err.empty() ? "unsupported" : err.c_str());
     return link_state(req, provider);
@@ -470,6 +488,7 @@ esp_err_t h_roster_post(httpd_req_t* req) {
     const std::string id = uri_tail(req, "/api/bots/");
     provider::Provider* p = provider::find(id);
     if (!p) return not_found(req);
+    if (esp_err_t r; portal::refuse_config(req, &r)) return r;
     std::string body;
     if (!portal::read_body(req, body)) return portal::send_error(req, "413 Payload Too Large", "roster too large");
     bool ok = false;
@@ -555,6 +574,13 @@ esp_err_t send_error(httpd_req_t* req, const char* status, const char* msg) {
     httpd_resp_set_status(req, status);
     std::string b = std::string("{\"ok\":false,\"error\":\"") + msg + "\"}";
     return send_json(req, b);
+}
+
+bool refuse_config(httpd_req_t* req, esp_err_t* result) {
+    std::string err;
+    if (!ext::gate_blocks_config(&err)) return false;
+    *result = send_error(req, "403 Forbidden", err.c_str());
+    return true;
 }
 
 bool read_body(httpd_req_t* req, std::string& out, size_t max) {

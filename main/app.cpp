@@ -38,8 +38,8 @@ namespace {
 // ------------------------------------------------------------------ types ---
 
 enum class Phase { Idle, Listen, Think, Speak };
-// Page: the setup page's QR (closed by a tap). Locked: an assistant gated by an optional access check.
-enum class Notice { None, Setup, Login, Busy, Page, Locked };
+// Page: the setup page's QR (closed by a tap, or when what it was asked for is done: settle_setup_qr).
+enum class Notice { None, Setup, Busy, Page };
 
 struct Ev {
     enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin } kind;
@@ -277,31 +277,33 @@ std::string idle_hint() {
     provider::Provider& p = provider::active();
     if (!allowed(p)) return ext::gate_idle_hint();
     if (p.linked()) return "No bots yet";
-    return choose_first() ? std::string("Tap to choose your assistant") : std::string("Tap to sign in to ") + p.name();
-}
-
-bool linked(provider::Provider& p);
-
-// The assistant chooser: every provider in the build, the active one marked, a dot on those not signed in, a lock on
-// gated ones (on_assistant picks one).
-void choose_assistant(const char* title) {
-    const auto all = provider::by_name();
-    std::vector<std::string> names;
-    std::vector<bool> linked, locked;
-    int current = 0;
-    for (size_t i = 0; i < all.size(); i++) {
-        names.push_back(all[i]->name());
-        linked.push_back(::linked(*all[i]));
-        locked.push_back(!allowed(*all[i]));
-        if (all[i] == &provider::active()) current = (int)i;
-    }
-    with_ui([&] { ui::show_assistants(title, names, linked, locked, current); });
+    return choose_first() ? std::string("Tap to choose your assistant") : std::string("Tap to set up ") + p.name();
 }
 
 // Signed in to provider p, for switching assistants.
 bool linked(provider::Provider& p) {
     if (ext::force_all_linked()) return true;
     return p.linked();
+}
+
+// How assistant p shows where one is chosen, and so what picking it does (pick_assistant).
+ui::AssistantState state_of(provider::Provider& p) {
+    if (!allowed(p)) return ui::AssistantState::Unavailable;
+    return linked(p) ? ui::AssistantState::Active : ui::AssistantState::Available;
+}
+
+// The assistant chooser: every provider in the build with its state, the active one marked (on_assistant picks one).
+void choose_assistant(const char* title) {
+    const auto all = provider::by_name();
+    std::vector<std::string> names;
+    std::vector<ui::AssistantState> states;
+    int current = 0;
+    for (size_t i = 0; i < all.size(); i++) {
+        names.push_back(all[i]->name());
+        states.push_back(state_of(*all[i]));
+        if (all[i] == &provider::active()) current = (int)i;
+    }
+    with_ui([&] { ui::show_assistants(title, names, states, current); });
 }
 
 // The quick panel's assistant: with two in the build and the other one signed in, a tap switches to it (its
@@ -386,12 +388,11 @@ void update_settings_view() {
         v.pages = {S::Volume, S::Brightness};
     }
     v.pages.push_back(S::Speed);
-    if (all.size() >= 2 && (!ext::gate_enabled() || ext::gate_signed_in())) {
+    if (all.size() >= 2 && ext::gate_claims_valid()) {
         v.pages.push_back(S::Assistant);
         for (size_t i = 0; i < all.size(); i++) {
             v.assistants.push_back(all[i]->name());
-            v.assistants_linked.push_back(linked(*all[i]));
-            v.assistants_locked.push_back(!allowed(*all[i]));
+            v.assistants_state.push_back(state_of(*all[i]));
             if (all[i] == &provider::active()) v.assistant = (int)i;
         }
     }
@@ -436,7 +437,7 @@ bool update_quick() {
     q.network = net::connected() ? net::ssid() : "";
     q.assistant = provider::active().name();  // as one word, to fit its button ("Grok Bot" -> "GrokBot")
     q.assistant.erase(std::remove(q.assistant.begin(), q.assistant.end(), ' '), q.assistant.end());
-    q.switchable = provider::all().size() >= 2 && (!ext::gate_enabled() || ext::gate_signed_in());
+    q.switchable = provider::all().size() >= 2 && ext::gate_claims_valid();
     q.muted = s_muted;
     if (ext::has_device_controls()) {
         q.volume = settings::get().volume;
@@ -541,10 +542,6 @@ void to_think() {
     });
 }
 
-bool link_action(provider::Provider& p, const std::string& action, std::string* err, const std::string& value = {});
-std::string s_login_id;  // whose sign-in the puck shows (Notice::Login)
-void cancel_login(const std::string& id);
-std::string s_wanted;  // the assistant asked for while gated (Notice::Locked): its id
 void use_assistant(provider::Provider& p);
 bool wake_screen();
 
@@ -552,9 +549,9 @@ bool wake_screen();
 
 // Any other notice, and none: the setup page's QR is gone. Under the LVGL lock, as ui's.
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 const std::string& chip = "", bool over_lock = false) {
+                 bool over_lock = false) {
     ext::setup_qr_hide();
-    ui::show_notice(title, body, qr, reveal, chip, over_lock);
+    ui::show_notice(title, body, qr, reveal, over_lock);
 }
 void hide_notice() {
     ext::setup_qr_hide();
@@ -563,8 +560,10 @@ void hide_notice() {
 
 void show_page_qr(const std::string& title, const std::string& body, const std::string& url, const std::string& reveal) {
     if (ext::setup_qr_show(title, body, url, reveal)) return;
-    with_ui([&] { ui::show_notice(title, body, url, reveal, ""); });
+    with_ui([&] { ui::show_notice(title, body, url, reveal); });
 }
+
+void set_up(provider::Provider& p);
 
 // Turns run on the provider's voice calls. (For Grok Bot the xAI key is optional: it only adds the classic
 // fallback.)
@@ -584,24 +583,9 @@ bool preflight() {
         return false;
     }
     if (!p.linked()) {
-        if (ext::has_device_controls() && choose_first()) {  // none signed in yet: pick the assistant, then its sign-in follows
-            choose_assistant("Choose your assistant");
-            return false;
-        }
-        if (p.link_with_email() || p.link_with_paste()) {
-            // Signed in on the setup page (an email, or something pasted there): the puck can only point to it.
-            std::string url = net::setup_url();
-            if (url.empty() && !net::ip().empty()) url = "http://" + net::ip() + "/";
-            wake_screen();
-            s_notice = Notice::Login;
-            s_login_id = p.id();
-            show_page_qr(std::string("Sign in to ") + p.name(),
-                         url.empty() ? "On the setup page" : "Scan to open the setup page", url, url);
-            apply_brightness();
-            return false;
-        }
-        std::string err;
-        link_action(p, "login", &err);  // shows the sign-in QR on the puck
+        // None set up yet: pick the assistant first. Its setup is on the setup page, as every assistant's.
+        if (ext::has_device_controls() && choose_first()) choose_assistant("Choose your assistant");
+        else set_up(p);
         return false;
     }
     if (!have_bot()) {
@@ -666,10 +650,8 @@ void fail(const char* msg) {
 void refresh_notice() {
     Notice want = Notice::None;
     if (net::setup_mode() && !net::connected()) want = Notice::Setup;
-    if (want == Notice::None && s_notice == Notice::Login) return;  // closed by the login task or a tap
-    if (want == Notice::None && s_notice == Notice::Busy) return;   // cleared explicitly by the extension
-    if (want == Notice::None && s_notice == Notice::Page) return;   // closed by a tap
-    if (want == Notice::None && s_notice == Notice::Locked) return; // closed by a tap, or by gate update
+    if (want == Notice::None && s_notice == Notice::Busy) return;  // cleared explicitly by the extension
+    if (want == Notice::None && s_notice == Notice::Page) return;  // closed by a tap, or settled
     if (want == Notice::None && s_notice != Notice::Setup) {
         if (s_notice != Notice::None) with_ui([] { hide_notice(); });
         s_notice = Notice::None;
@@ -716,7 +698,7 @@ void on_busy_notice(bool on, const std::string& title, const std::string& body) 
     if (on) {
         s_notice = Notice::Busy;
         wake_screen();
-        with_ui([&] { show_notice(title, body, "", "", "", true); });  // over the screen lock: it asks nothing
+        with_ui([&] { show_notice(title, body, "", "", true); });  // over the screen lock: it asks nothing
         apply_brightness();
     } else if (s_notice == Notice::Busy) {
         with_ui([] { hide_notice(); });
@@ -872,7 +854,7 @@ void end_confirm(bool on) {
 // ---- the settings lock (doc/settings-lock.md) ----
 
 void open_settings();
-void show_setup_page_qr(bool first_join);
+void show_setup_page_qr();
 bool update_quick();
 void refresh_notice();
 
@@ -917,7 +899,7 @@ void close_sl_keypad() {
 }
 
 void after_owner_pin() {
-    if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr(false);
+    if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr();
     else open_settings();
 }
 
@@ -1080,14 +1062,9 @@ void on_tap() {
     if (keypad_up()) return;                    // only the keypad (a scripted tap too)
     if (now_ms() < s_ignore_tap_until) return;  // the touch that woke it from light sleep
     if (wake_screen()) return;
-    if (ext::has_device_controls() && first_wifi_setup()) return;
+    if (first_wifi_setup()) return;
     if (ui::notice_visible()) {
         if (s_notice == Notice::Setup && !net::connected()) return;
-        s_wanted.clear();
-        if (s_notice == Notice::Login) {
-            cancel_login(s_login_id);
-            return;
-        }
         with_ui([] { hide_notice(); });
         s_notice = Notice::None;
         apply_brightness();
@@ -1146,34 +1123,68 @@ void open_settings() {
     with_ui([first] { ui::show_settings(first); });
 }
 
-// The way to the setup page (the quick panel's Setup, the settings' Setup page, BOOT held 5 s). On Wi-Fi, its QR full
-// screen; offline, setup mode, with the hotspot's QR.
-// The first join can replace the hotspot notice with the setup page's QR.
-void show_setup_page_qr(bool first_join = false) {
-    if (guest() && !settingslock::guest_wifi()) return;  // the setup page is the owner's (doc/settings-lock.md)
+// What the setup page's QR on the screen was asked for (Notice::Page). The page is told in GET /api/state, never in
+// the QR's link, and opens there.
+app::SetupFor s_setup_for = app::SetupFor::Page;
+std::string s_setup_provider;  // Configure, Buy: the assistant's id
+
+// The setup page's QR, full screen: over the hotspot's notice too, once the puck has joined. False: the puck isn't on
+// Wi-Fi, it is busy with an update, or a guest would get the owner's part of the setup page (doc/settings-lock.md).
+bool open_setup_qr(app::SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body) {
     const std::string ip = net::ip();
-    if (ip.empty()) {
-        if (first_join) return;
+    if (ip.empty() || s_notice == Notice::Busy || (guest() && what != app::SetupFor::Page)) return false;
+    s_notice = Notice::Page;
+    s_setup_for = what;
+    s_setup_provider = provider_id;
+    with_ui([] { ui::close_panel(); });
+    show_page_qr(title, body, "http://" + ip + "/", "");
+    apply_brightness();
+    return true;
+}
+
+// The way to the setup page (the quick panel's Setup, the settings' Setup page, BOOT held 5 s). On Wi-Fi, its QR;
+// offline, setup mode, with the hotspot's QR.
+void show_setup_page_qr() {
+    if (guest() && !settingslock::guest_wifi()) return;  // the setup page is the owner's (doc/settings-lock.md)
+    if (net::ip().empty()) {
         ESP_LOGI(TAG, "setup page asked for, not on Wi-Fi: setup mode");
         with_ui([] { ui::close_panel(); });
         net::enter_setup();  // refresh_notice shows the hotspot's QR
         return;
     }
-    if (s_notice != Notice::None && s_notice != Notice::Page && !(first_join && s_notice == Notice::Setup)) return;
-    s_notice = Notice::Page;
-    with_ui([] { ui::close_panel(); });
-    show_page_qr("Setup page", "Scan to open setup", "http://" + ip + "/", "");
+    open_setup_qr(app::SetupFor::Page, "", "Setup page", "Scan to open setup");
+}
+
+// Assistant p isn't set up: the setup page's QR, and the page opens at p. Signing in and keys are the page's, never a
+// QR of the assistant's own on the puck.
+void set_up(provider::Provider& p) {
+    app::show_setup_qr(app::SetupFor::Configure, p.id(), std::string("Set up ") + p.name(), "Scan to open setup");
+}
+
+// The setup page's QR was asked for an assistant, and that assistant is ready (allowed and set up): the puck uses it,
+// and the QR goes. For the gate's sign-in, once its claims are valid. The page stays open on the phone.
+void settle_setup_qr() {
+    if (s_notice != Notice::Page || s_setup_for == app::SetupFor::Page) return;
+    if (s_setup_for == app::SetupFor::SignIn) {
+        if (!ext::gate_claims_valid()) return;
+    } else {
+        provider::Provider* p = provider::find(s_setup_provider);
+        if (!p || !allowed(*p) || !p->linked()) return;
+        use_assistant(*p);
+    }
+    s_notice = Notice::None;
+    with_ui([] { hide_notice(); });
     apply_brightness();
 }
 
+// The first join ever, on a puck without an access gate (with one, its sign-in's QR: ext::gate_on_net_connected).
 bool first_wifi_setup() {
-    if (!ext::has_device_controls() || guest()) return false;
+    if (!ext::has_device_controls() || guest() || ext::gate_enabled()) return false;
     Settings& st = settings::get();
     if ((st.seen & settings::SEEN_FIRST_WIFI) || st.wifis.empty() || !net::connected() ||
         s_phase != Phase::Idle || (s_notice != Notice::None && s_notice != Notice::Setup)) return false;
     wake_screen();
-    show_setup_page_qr(true);
-    if (s_notice != Notice::Page) return false;
+    if (!open_setup_qr(app::SetupFor::Page, "", "Setup page", "Scan to open setup")) return false;
     st.seen |= settings::SEEN_FIRST_WIFI;
     settings::save();
     return true;
@@ -1222,7 +1233,7 @@ void on_action(ui::Action a) {
             go_to_sleep();
             break;
         case ui::Action::Assistant:
-            if (ext::gate_enabled() && !ext::gate_signed_in()) {
+            if (!ext::gate_claims_valid()) {
                 with_ui([] { ui::close_panel(); });
                 ext::gate_show_locked(provider::active());
             } else if (const int i = other_assistant(); i >= 0) pick_assistant(i);
@@ -1233,9 +1244,6 @@ void on_action(ui::Action a) {
             break;
         case ui::Action::Setup:
             show_setup_page_qr();
-            break;
-        case ui::Action::Chip:
-            if (s_notice == Notice::Locked) ext::gate_on_action();
             break;
         case ui::Action::Extra:
             with_ui([] { ui::close_settings(); });
@@ -1560,6 +1568,7 @@ void start_sync(provider::Provider* which) {
 }
 
 void pick_assistant(int index);
+bool s_net_was = false;  // on Wi-Fi, as the last Ev::NetState found it
 
 void handle(Ev* e) {
     // Locked: what the screen's gestures and controls ask for waits for nobody (only the keypad shows; scripted taps
@@ -1641,7 +1650,11 @@ void handle(Ev* e) {
             update_levels();
             update_settings_view();  // the networks in range (the Wi-Fi page), after a scan
             refresh_notice();
-            if (ext::has_device_controls()) first_wifi_setup();
+            if (const bool on = net::connected(); on != s_net_was) {
+                s_net_was = on;
+                if (on) ext::gate_on_net_connected();
+            }
+            first_wifi_setup();
             break;
         case Ev::Ext:
             ext::on_app_event(e->i);
@@ -1963,25 +1976,21 @@ void use_assistant(provider::Provider& p) {
     switch_provider();
 }
 
-// An assistant picked (the chooser, the quick panel, the settings' Assistant page): switch to it (the setting
-// `provider`) and, if it isn't signed in, leave the settings for its sign-in, started right away.
+// An assistant picked (the chooser, the quick panel, the settings' Assistant page), by its state (state_of). Active:
+// the puck switches to it (the setting `provider`). Otherwise the one in use stays, and the settings give way to the
+// setup page's QR: to set it up, or to what the access gate asks first (ext::gate_show_locked).
 void pick_assistant(int index) {
     const auto all = provider::by_name();
     if (index < 0 || index >= (int)all.size()) return;
     provider::Provider* p = all[index];
     with_ui([] { ui::hide_assistants(); });
-    if (!allowed(*p)) {
-        with_ui([] { ui::close_settings(); });
-        ext::gate_show_locked(*p);
+    if (allowed(*p) && linked(*p)) {
+        use_assistant(*p);
         return;
     }
-    use_assistant(*p);
-    if (linked(*p)) return;
-    with_ui([] { ui::close_settings(); });  // home: "Tap to sign in" there when offline
-    if (net::connected()) {
-        std::string err;
-        link_action(*p, "login", &err);
-    }
+    with_ui([] { ui::close_settings(); });
+    if (allowed(*p)) set_up(*p);
+    else ext::gate_show_locked(*p);
 }
 
 void on_settings_changed(bool, bool) {
@@ -2002,34 +2011,28 @@ void on_settings_changed(bool, bool) {
     audio::set_talk_over(st.talk_over);
     net::apply_timezone(st.tz);
     refresh_notice();
+    settle_setup_qr();  // a key saved on the setup page set an assistant up
     update_quick();
     update_settings_view();
 }
 
 void on_net_state() { post(new Ev{Ev::NetState}); }
 
-void hide_login_notice() {
-    if (s_notice != Notice::Login) return;
-    s_notice = Notice::None;
-    with_ui([] { hide_notice(); });
-    apply_brightness();
-}
-
 // What a sign-in runs: a provider's or an external flow's.
 struct SignIn {
-    std::string id, name;  // its key in s_links; "Sign in to <name>"
-    bool confirm;          // its link holds the code already: the person only confirms it is the one the puck shows
+    std::string id, name;  // its key in s_links; "<name> linked"
     std::function<bool(provider::Link*)> begin;
     std::function<provider::LinkResult(provider::Link&, const std::function<bool()>&)> wait;
     std::function<void(provider::Link&)> done;  // signed in (app task): keeps it, and what follows from it
 };
 
 SignIn sign_in_of(provider::Provider& p) {
-    return {p.id(), p.name(), false,
+    return {p.id(), p.name(),
             [&p](provider::Link* l) { return p.link_begin(l); },
             [&p](provider::Link& l, const std::function<bool()>& go) { return p.link_wait(l, go); },
             [&p](provider::Link& l) {
                 p.link_store(l);
+                settle_setup_qr();
                 if (&p == &provider::active()) s_sync_started = true;
                 start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
             }};
@@ -2049,7 +2052,6 @@ void login_task(void* arg) {
     if (s_login_gen == gen) {
         run_on_app([&] {
             if (s_login_gen != gen) return;  // cancelled while we waited for the app task
-            hide_login_notice();
             if (r == provider::LinkResult::Ok) {
                 set_login(who.id, "idle");
                 who.done(job->link);
@@ -2064,53 +2066,34 @@ void login_task(void* arg) {
     vTaskDeleteWithCaps(nullptr);  // its stack is in PSRAM
 }
 
-// The sign-in's notice on the puck: who it is for, and its QR once there is one.
-void show_login_notice(const std::string& id, const std::string& name, const std::string& body, const std::string& url) {
-    wake_screen();
-    s_notice = Notice::Login;
-    s_login_id = id;
-    with_ui([&] { show_notice("Sign in to " + name, body, url); });
-    apply_brightness();
-}
-
-// Starts a sign-in (the HTTP task, or the app task for a tap): its notice at once, its code from the service, then
-// login_task follows it.
+// Starts a sign-in for the setup page (the HTTP task): its code from the service, which the page shows with its link
+// (set_login), then login_task follows it. The puck's screen stays as it is.
 bool start_login(SignIn who, std::string* err) {
     const uint32_t gen = ++s_login_gen;
-    const std::string id = who.id, name = who.name;
-    const bool confirm = who.confirm;
+    const std::string id = who.id;
     auto* job = new LoginJob{std::move(who), {}, gen};
-    // Getting a code takes a few seconds when the radio was dozing (power saving) and the signal is weak: say so
-    // at once, or the tap looks ignored and gets repeated (a second code).
-    net::keep_radio_awake(30);
-    run_on_app([&] { show_login_notice(id, name, "Getting a code\xE2\x80\xA6", ""); });
+    net::keep_radio_awake(30);  // a code takes seconds when the radio was dozing (power saving) on a weak signal
     if (!job->who.begin(&job->link)) {
         delete job;
-        run_on_app([] { hide_login_notice(); });
         set_login(id, "failed");
         *err = "couldn't start the sign-in";
         return false;
     }
-    const std::string url = job->link.url, code = job->link.code;
-    set_login(id, "waiting", url, code);
+    set_login(id, "waiting", job->link.url, job->link.code);
     if (xTaskCreatePinnedToCoreWithCaps(login_task, "login", 10 * 1024, job, 3, nullptr, 1,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         delete job;
-        run_on_app([] { hide_login_notice(); });
         set_login(id, "failed");
         *err = "out of memory";
         return false;
     }
-    const std::string body = code.empty() ? std::string("Scan to sign in") : (confirm ? "Scan, then confirm\n" : "Scan, then enter ") + code;
-    run_on_app([&] { show_login_notice(id, name, body, url); });
     return true;
 }
 
-// The sign-in under way is given up: a tap on its notice, the setup page's Cancel.
+// The sign-in under way is given up: the setup page's Cancel.
 void cancel_login(const std::string& id) {
     ++s_login_gen;
     set_login(id, "idle");
-    run_on_app([] { hide_login_notice(); });
 }
 
 // Portal actions for provider p (HTTP task, or the app task for a tap): login | cancel | sync | unlink | email | paste.
@@ -2135,8 +2118,8 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
             return false;
         }
         run_on_app([&] {
-            hide_login_notice();
             set_login(p, "idle");
+            settle_setup_qr();
             if (&p == &provider::active()) s_sync_started = true;
             start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
             set_status(std::string(p.name()) + " linked", 4000);
@@ -2161,7 +2144,6 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
     if (action == "unlink") {
         ++s_login_gen;
         run_on_app([&] {
-            hide_login_notice();
             const bool on = &p == &provider::active();
             if (on) stop_turn();
             p.unlink();
@@ -2182,18 +2164,8 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
 }
 
 void on_gate_changed() {
-    provider::Provider* to = s_wanted.empty() ? nullptr : provider::find(s_wanted);
-    if (to && !allowed(*to)) to = nullptr;
-    if (!to) to = in_place_of(provider::active());
-    if (to) {
-        s_wanted.clear();
-        use_assistant(*to);
-        if (s_notice == Notice::Locked) {
-            s_notice = Notice::None;
-            with_ui([] { hide_notice(); });
-            apply_brightness();
-        }
-    }
+    if (provider::Provider* to = in_place_of(provider::active())) use_assistant(*to);
+    settle_setup_qr();
     update_quick();
     update_settings_view();
     if (s_phase == Phase::Idle) reset_view();
@@ -2241,13 +2213,26 @@ std::string portal_link_state(const char* id) {
 }
 bool portal_link_action(const char* id, const std::string& action, const std::string& value, std::string* err) {
     if (ext::is_extra_account_id(id ? id : "")) return ext::handle_extra_account_action(id, action, value, err);
-    if (ext::gate_blocks_provider_action(id, action, err)) return false;
     provider::Provider* p = provider::find(id);
     if (!p) {
         *err = "not in this build";
         return false;
     }
     return link_action(*p, action, err, value);
+}
+
+// GET /api/state's "setup_intent": what the setup page's QR on the screen was asked for, while it is up. "": nothing.
+std::string portal_setup_intent() {
+    if (s_notice != Notice::Page || s_setup_for == app::SetupFor::Page) return {};
+    static const char* kinds[] = {"", "signin", "configure", "buy"};
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "kind", kinds[(int)s_setup_for]);
+    if (!s_setup_provider.empty()) cJSON_AddStringToObject(o, "provider", s_setup_provider.c_str());
+    char* txt = cJSON_PrintUnformatted(o);
+    std::string out = txt ? txt : "";
+    cJSON_free(txt);
+    cJSON_Delete(o);
+    return out;
 }
 
 }  // namespace
@@ -2333,6 +2318,7 @@ void start(bool setup_mode) {
     ncb.radio_busy = [] { return s_phase != Phase::Idle || s_call_open.load(); };
     ncb.link_state = portal_link_state;
     ncb.link_action = portal_link_action;
+    ncb.setup_intent = portal_setup_intent;
     net::start(setup_mode, ncb);
     ext::on_net_started(ncb);
 }
@@ -2348,7 +2334,7 @@ void post_ext(int code) {
 bool start_external_login(ExternalSignIn flow, std::string* err) {
     std::string local_err;
     if (!err) err = &local_err;
-    return start_login(SignIn{std::move(flow.id), std::move(flow.name), flow.confirm, std::move(flow.begin),
+    return start_login(SignIn{std::move(flow.id), std::move(flow.name), std::move(flow.begin),
                               std::move(flow.wait), std::move(flow.done)},
                        err);
 }
@@ -2378,32 +2364,27 @@ void notify_gate_changed() {
 }
 
 void show_notice_overlay(const std::string& title, const std::string& body, const std::string& qr,
-                         const std::string& reveal, const std::string& chip) {
+                         const std::string& reveal) {
     ::run_on_app([&] {
         wake_screen();
-        with_ui([&] { show_notice(title, body, qr, reveal, chip); });
+        with_ui([&] { show_notice(title, body, qr, reveal); });
         apply_brightness();
     });
 }
 
-void show_locked_notice(const std::string& wanted_id, const std::string& title, const std::string& body,
-                        const std::string& chip) {
+bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body,
+                   bool only_if_awake) {
+    bool shown = false;
     ::run_on_app([&] {
-        s_wanted = wanted_id;
-        s_notice = Notice::Locked;
+        if (only_if_awake && (s_standby || s_dim || s_phase != Phase::Idle)) return;
+        if (!net::connected()) {  // asked for: say why not
+            if (!only_if_awake) set_status(net::setup_mode() ? "Finish Wi-Fi setup first" : "Connecting to Wi-Fi…", 3000);
+            return;
+        }
         wake_screen();
-        with_ui([&] { show_notice(title, body, "", "", chip); });
-        apply_brightness();
+        shown = open_setup_qr(what, provider_id, title, body);
     });
-}
-
-void clear_locked_notice() {
-    ::run_on_app([] {
-        if (s_notice != Notice::Locked) return;
-        s_notice = Notice::None;
-        with_ui([] { hide_notice(); });
-        apply_brightness();
-    });
+    return shown;
 }
 
 void hide_notice_overlay() {
@@ -2485,17 +2466,6 @@ void trigger_setup_qr() {
     ::run_on_app([] { show_setup_page_qr(); });
 }
 
-void trigger_sign_in_preview() {
-    ::run_on_app([] {
-        wake_screen();
-        s_notice = Notice::Login;
-        s_login_id = provider::active().id();
-        const std::string title = std::string("Sign in to ") + provider::active().name();
-        with_ui([&] { show_notice(title, "Scan to sign in", "https://example.invalid/device?code=ABCD-EFGH"); });
-        apply_brightness();
-    });
-}
-
 void trigger_speak_up() {
     ::run_on_app([] {
         botlink::Event ev{botlink::Event::Incoming};
@@ -2567,7 +2537,7 @@ const char* screen_name() {
 }
 
 const char* notice_name() {
-    static const char* names[] = {"none", "setup", "signin", "update", "page", "locked"};
+    static const char* names[] = {"none", "setup", "update", "page"};
     return names[(int)s_notice];
 }
 

@@ -20,10 +20,9 @@ void run_on_app(const std::function<void()>& fn);
 // Posts an extension event code to the app task (delivered to ext::on_app_event).
 void post_ext(int code);
 
-// External sign-in flow driven through the same notice and polling machinery as providers.
+// External sign-in flow driven through the same polling machinery as providers, for the setup page (external_link_status).
 struct ExternalSignIn {
     std::string id, name;
-    bool confirm = false;
     std::function<bool(provider::Link*)> begin;
     std::function<provider::LinkResult(provider::Link&, const std::function<bool()>&)> wait;
     std::function<void(provider::Link&)> done;
@@ -44,11 +43,16 @@ ExternalLinkStatus external_link_status(const char* id);
 // Notifications and overlay control for extensions.
 void notify_gate_changed();
 void show_notice_overlay(const std::string& title, const std::string& body, const std::string& qr,
-                         const std::string& reveal = "", const std::string& chip = "");
-void show_locked_notice(const std::string& wanted_id, const std::string& title, const std::string& body,
-                        const std::string& chip);
-void clear_locked_notice();
+                         const std::string& reveal = "");
 void hide_notice_overlay();
+// What the setup page's QR is asked for: the page is told (GET /api/state "setup_intent": kind "signin" |
+// "configure" | "buy", and the assistant's id as provider), and opens there. Page: nothing in particular.
+enum class SetupFor : uint8_t { Page, SignIn, Configure, Buy };
+// The setup page's QR, with its title and the line under it. Once what it was asked for is done (the gate's claims
+// valid; the assistant allowed and set up, which the puck then uses), the QR goes by itself.
+// only_if_awake: not over a dark screen or a conversation (for a QR nobody asked for). False: not shown.
+bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body,
+                   bool only_if_awake = false);
 void show_busy_notice(bool on, const std::string& title = "", const std::string& body = "");
 void set_status_message(const std::string& text, uint32_t hide_ms = 0);
 void refresh_quick();
@@ -80,7 +84,6 @@ void trigger_button();
 void trigger_sleep();
 void trigger_action(ui::Action a);
 void trigger_setup_qr();
-void trigger_sign_in_preview();
 void trigger_speak_up();
 void mark_onboarding_seen();
 bool apply_settings_json(const std::string& json);
@@ -88,6 +91,6 @@ bool select_bot_by_name(const std::string& name);
 StatusSnapshot status_snapshot();
 const char* phase_name();   // "idle", "listen", "think", "speak"
 const char* screen_name();  // "on", "dim", "off"
-const char* notice_name();  // "none", "setup", "signin", "update", "page", "locked"
+const char* notice_name();  // "none", "setup", "update", "page"
 
 }  // namespace app

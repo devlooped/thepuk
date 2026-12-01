@@ -36,15 +36,17 @@ void on_speaker_frame(const int16_t*, size_t, bool) {}
 void on_mic_frame(int16_t*, int16_t*, size_t, float, bool) {}
 
 bool gate_enabled() { return false; }
-bool gate_signed_in() { return true; }
+bool gate_claims_valid() { return true; }
 bool gate_allows(const char*) { return true; }
 std::string gate_account_name() { return {}; }
 std::string gate_idle_hint() { return {}; }
+void gate_on_net_connected() {}
 void gate_show_locked(provider::Provider&) {}
 void gate_on_action() {}
 void gate_tick(bool, bool, bool) {}
 const char* gate_setting_title() { return ""; }
 const char* gate_setting_button() { return ""; }
+bool gate_blocks_config(std::string*) { return false; }
 bool gate_blocks_provider_action(const char*, const std::string&, std::string*) { return false; }
 bool is_extra_account_id(const std::string&) { return false; }
 bool handle_extra_account_state(const char*, std::string*) { return false; }

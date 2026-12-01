@@ -127,8 +127,6 @@ constexpr int QR_QUIET = 14;
 lv_obj_t* s_notice = nullptr;
 lv_obj_t* s_notice_body = nullptr;
 std::string s_notice_text, s_notice_reveal;  // body, and what holding the notice shows instead
-lv_obj_t* s_notice_chip = nullptr;            // the notice's chip, if it has one
-int32_t s_chip_zone_y = INT32_MAX;            // a press below this screen row is the chip's (show_notice)
 
 bool s_want_status = false, s_want_pill = false, s_want_you = false;
 std::string s_status_text;  // the app's (set_status); the tutorial's caption shows in its place while there is one
@@ -1852,48 +1850,16 @@ lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, uint32_t color) {
     return l;
 }
 
-// Whether the press now on the screen is in the chip's zone: everything under the QR (the line under it, the chip and
-// round it), so a finger that misses the chip by a little doesn't close the notice or cancel a sign-in instead.
-bool in_chip_zone() {
-    if (!s_notice_chip) return false;
-    lv_indev_t* indev = lv_indev_active();
-    if (!indev) return false;
-    lv_point_t p;
-    lv_indev_get_point(indev, &p);
-    return p.y >= s_chip_zone_y;
-}
-
 void notice_event_cb(lv_event_t* e) {
     lv_event_code_t code = lv_event_get_code(e);
-    if (s_notice_chip) {  // the chip looks pressed while a finger in its zone is down, as when it's pressed itself
-        if (code == LV_EVENT_PRESSED && in_chip_zone()) lv_obj_add_state(s_notice_chip, LV_STATE_PRESSED);
-        else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST || code == LV_EVENT_LONG_PRESSED)
-            lv_obj_remove_state(s_notice_chip, LV_STATE_PRESSED);
-    }
-    if (code == LV_EVENT_SHORT_CLICKED) {
-        if (in_chip_zone()) {
-            if (s_cb.on_action) s_cb.on_action(ui::Action::Chip);
-            return;
-        }
-        if (s_cb.on_tap) s_cb.on_tap();
-    }
+    if (code == LV_EVENT_SHORT_CLICKED && s_cb.on_tap) s_cb.on_tap();
     // Shown only while a finger is on the screen (e.g. the setup password for a laptop that can't scan).
     if (s_notice_reveal.empty() || !s_notice_body) return;
     if (code == LV_EVENT_LONG_PRESSED) lv_label_set_text(s_notice_body, s_notice_reveal.c_str());
     else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) lv_label_set_text(s_notice_body, s_notice_text.c_str());
 }
 
-// A notice's chip: a tap of its own, not the notice's. CHIP_REACH is how far round it a finger still presses it (8 px
-// was too little to hit on the puck); everything under a QR is its zone too (in_chip_zone).
-constexpr int CHIP_H = 44, CHIP_REACH = 24;
-constexpr uint32_t CHIP_BG = 0x2A2A2E, CHIP_BG_DOWN = 0x4A4A50;
-// What a notice's rows may take of the round screen's height: past it, the first and last rows' ends would be off its
-// edge.
-constexpr int NOTICE_MAX_H = 396;
-constexpr int NOTICE_QR = 240, NOTICE_QR_MIN = 180;
-void chip_event_cb(lv_event_t*) {
-    if (s_cb.on_action) s_cb.on_action(ui::Action::Chip);
-}
+constexpr int NOTICE_QR = 240;
 
 }  // namespace
 
@@ -2293,12 +2259,10 @@ void dimmed() {
 }
 
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,
-                 const std::string& chip, bool over_lock) {
+                 bool over_lock) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text = body;
     s_notice_reveal = reveal;
-    s_notice_chip = nullptr;
-    s_chip_zone_y = INT32_MAX;
     s_notice = lv_obj_create(lv_layer_top());
     if (!over_lock) lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
@@ -2306,12 +2270,11 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);
-    for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_RELEASED,
-                              LV_EVENT_PRESS_LOST})
+    for (lv_event_code_t c : {LV_EVENT_SHORT_CLICKED, LV_EVENT_LONG_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
         lv_obj_add_event_cb(s_notice, notice_event_cb, c, nullptr);
     lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_notice, chip.empty() ? 12 : 8, 0);
+    lv_obj_set_style_pad_row(s_notice, 12, 0);
 
     lv_obj_t* row = s_notice;
     if (title.find("the puk") != std::string::npos) {
@@ -2347,10 +2310,9 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     }
     lv_obj_t* t = make_label(row, &font_ui_24, 0xFFFFFF);
     lv_label_set_text(t, title.c_str());
-    lv_obj_t* q = nullptr;
 #if LV_USE_QRCODE
     if (!qr.empty()) {
-        q = lv_qrcode_create(s_notice);
+        lv_obj_t* q = lv_qrcode_create(s_notice);
         lv_qrcode_set_size(q, NOTICE_QR);  // about 18 mm on the puck; 132 px was too small for a phone camera
         lv_qrcode_set_dark_color(q, lv_color_hex(QR_DARK));
         lv_qrcode_set_light_color(q, lv_color_hex(QR_LIGHT));
@@ -2366,33 +2328,6 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     lv_obj_set_style_text_line_space(b, 4, 0);
     lv_label_set_text(b, body.c_str());
     s_notice_body = b;
-    if (chip.empty()) return;
-
-    lv_obj_t* c = lv_obj_create(s_notice);
-    lv_obj_remove_style_all(c);
-    lv_obj_set_size(c, LV_SIZE_CONTENT, CHIP_H);
-    lv_obj_set_style_pad_hor(c, 20, 0);
-    lv_obj_set_style_radius(c, CHIP_H / 2, 0);
-    lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG), 0);
-    lv_obj_set_style_bg_color(c, lv_color_hex(CHIP_BG_DOWN), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_set_ext_click_area(c, CHIP_REACH);
-    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(c, chip_event_cb, LV_EVENT_SHORT_CLICKED, nullptr);
-    lv_obj_t* cl = make_label(c, &font_ui_24, 0xFFFFFF);
-    lv_label_set_text(cl, chip.c_str());
-    lv_obj_center(cl);
-    s_notice_chip = c;
-    // The rows are centred on a round screen: a body of two lines with a chip under it would put the chip's ends
-    // off the edge, so the QR gives up what they need.
-    lv_obj_update_layout(s_notice);
-    const int over = lv_obj_get_y2(c) - lv_obj_get_y(lv_obj_get_child(s_notice, 0)) - NOTICE_MAX_H;
-    if (q && over > 0) lv_qrcode_set_size(q, std::max(NOTICE_QR_MIN, NOTICE_QR - over));
-    if (q && over > 0) lv_qrcode_update(q, qr.data(), qr.size());
-    // The chip's zone: under the QR, or a reach above the chip when there is none (the notice is the whole screen,
-    // so its coordinates are the screen's).
-    lv_obj_update_layout(s_notice);
-    s_chip_zone_y = q ? lv_obj_get_y2(q) + 1 : lv_obj_get_y(c) - CHIP_REACH;
 }
 
 void hide_notice() {
@@ -2401,8 +2336,6 @@ void hide_notice() {
         s_notice = nullptr;
         s_notice_body = nullptr;
         s_notice_reveal.clear();
-        s_notice_chip = nullptr;
-        s_chip_zone_y = INT32_MAX;
     }
 }
 

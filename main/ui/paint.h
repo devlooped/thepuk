@@ -26,7 +26,7 @@ enum class Dir { Up, Right, Down, Left };
 enum class Wifi { Off, Weak, Fair, Good, Connecting, Lost };  // Off: nothing lit
 
 // One icon by name (icon()); bg: what is behind it (the moon and the gear cut a hole of that colour).
-enum class Icon { Mic, MicOff, Moon, Spark, Qr, Gear, Speaker, Sun, Wifi, Words, Power, Speed, Replay, Check, Voice, Bot, Lock };
+enum class Icon { Mic, MicOff, Moon, Spark, Qr, Gear, Speaker, Sun, Wifi, Words, Power, Speed, Replay, Check, Voice, Bot, Lock, CartAdd };
 
 // Drawing on a layer, in screen pixels. Angles as LVGL's: 0 = 3 o'clock, clockwise, so 270 is the top. opa 0..255.
 struct Painter {
@@ -63,6 +63,7 @@ struct Painter {
     void battery(float cx, float cy, float w, int pct, bool charging, uint32_t c = WHITE, int opa = 255);  // pct < 0: outline
     void bolt(float cx, float cy, float h, uint32_t c, int opa = 255);
     void gear(float cx, float cy, float r, uint32_t c, int opa = 255, uint32_t bg = BLACK);
+    void cart_add(float cx, float cy, float size, uint32_t c, int opa = 255);
     void chevron(float cx, float cy, float size, Dir d, float w, uint32_t c, int opa = 255);
     void speaker(float cx, float cy, float size, uint32_t c, int opa = 255, int waves = 2);
     void sun(float cx, float cy, float size, uint32_t c, int opa = 255);

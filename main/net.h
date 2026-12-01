@@ -20,6 +20,9 @@ struct Callbacks {
     // login | cancel | sync | unlink | email | paste (value: the address, or what was pasted, for a provider that
     // signs in that way)
     bool (*link_action)(const char* provider, const std::string& action, const std::string& value, std::string* err);
+    // What the setup page's QR on the puck was asked for, as JSON ({"kind","provider"}), "" for nothing: the page
+    // opens there (portal: /api/state "setup_intent"). Runs on the app task.
+    std::string (*setup_intent)();
 };
 
 void start(bool setup_mode, const Callbacks& cb);

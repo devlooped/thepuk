@@ -40,7 +40,7 @@ Swipe down from the top (or tap at the top) on any home screen, even mid-convers
 - **Right bezel arc:** Brightness.
 - **Mute:** Mutes/unmutes the microphone until you turn it back on (the call's own Mute lasts only that call).
 - **Sleep:** Enters standby (same as short-pressing BOOT).
-- **Assistant:** Switches assistants when more than one provider is built into the firmware.
+- **Assistant:** Switches assistants when more than one provider is built into the firmware. With two, a tap switches to the other one if it is set up; otherwise it opens the chooser (as the Settings' **Assistant** page).
 - **Setup:** Shows the setup page QR (or starts hotspot setup mode when offline).
 - **Settings:** Opens on-device Settings.
 
@@ -48,7 +48,7 @@ Swipe down from the top (or tap at the top) on any home screen, even mid-convers
 
 Open from the quick panel (**Settings**) or by pressing and holding the home screen. Swipe left/right between pages; swipe up/down (or tap upper/lower third) to adjust values:
 
-**Volume**, **Brightness**, **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Sleep after**, **Show words** (normal mode), **Interrupt by voice**, **Voice** (Jarvis mode), **Setup page**, **Tutorial**, **Restart**, and **Done**.
+**Volume**, **Brightness**, **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present: one set up shows its plain name and asks **Switch to …?**; one not set up has a gear before its name and asks **Set up …?**, whose **Yes** shows the setup page's QR, opening the page at that assistant), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Sleep after**, **Show words** (normal mode), **Interrupt by voice**, **Voice** (Jarvis mode), **Setup page**, **Tutorial**, **Restart**, and **Done**.
 
 Close settings by tapping **X**, holding still on the screen, tapping **Done**, or short-pressing **BOOT**.
 
@@ -97,7 +97,7 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |
 | **Mute / Hang up** | The pill at the bottom during a call: mute the mic (for that call only) or end the call. BOOT does both too: a press mutes, a 1 s hold hangs up (the red half fills as you hold; let go early and nothing happens). With **Call buttons on screen** off (setup page, **Device**) only BOOT does: a small mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while BOOT is held |
 | **Press and hold** | Open on-device Settings |
-| **Tap** (on a notice) | Dismiss notice (cancels sign-in on a sign-in QR) |
+| **Tap** (on a notice) | Dismiss notice |
 | **BOOT short press** | Close Settings / skip Tutorial; in a conversation, mute; otherwise enter/exit pocket standby (screen off, call ended, light sleep; only BOOT wakes it) |
 | **BOOT hold 5 s** | Show setup page QR (online) or enter hotspot setup mode (offline) |
 | **BOOT held at power-on** | Boot directly into hotspot setup mode |

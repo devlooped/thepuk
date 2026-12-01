@@ -286,6 +286,9 @@ float frac_of(int i) {
 // The Assistant or the Wi-Fi page asking, activating or joining, in place of its drum.
 bool asking(const Def& d) { return asks(d) && &d == s_pages[s_at] && (s_ask_at || s_busy_at); }
 float spin() { return lv_tick_elaps(s_busy_at) * 0.36f; }  // the spinner's angle: a turn a second
+ui::AssistantState assistant_state(int x) {
+    return x >= 0 && x < (int)s_v.assistants_state.size() ? s_v.assistants_state[x] : ui::AssistantState::Active;
+}
 
 void drum_ask(Painter& p, const Def& d) {
     const bool wifi = d.id == ui::Setting::Wifi;
@@ -297,7 +300,13 @@ void drum_ask(Painter& p, const Def& d) {
         p.text(CX, CY + 56, s.c_str(), G1);
         return;
     }
-    p.text(CX, CY - 72, adding() ? "A new network" : wifi ? "Join" : "Switch to", G1);
+    const ui::AssistantState ast = wifi ? ui::AssistantState::Active : assistant_state(s_pick);
+    const char* prompt = adding()                                 ? "A new network"
+                         : wifi                                   ? "Join"
+                         : ast == ui::AssistantState::Available   ? "Set up"
+                         : ast == ui::AssistantState::Unavailable ? "Buy"
+                                                                  : "Switch to";
+    p.text(CX, CY - 72, prompt, G1);
     const std::string q = fit(p, name + "?", 330, &font_rsvp_38);
     p.text(CX, CY - 28, q.c_str(), WHITE, &font_rsvp_38);
     p.rect(CX - 124, CY + 22, 114, 72, 36, G3);
@@ -342,26 +351,38 @@ void drum_content(Painter& p, int i) {
         std::string s = shown(d, x);
         // The next value is below, as on a phone's picker: the drum follows the finger, so a swipe up brings it.
         const float dd = std::fabs(k - frac), y = CY + (k - frac) * pitch;
-        // An assistant not signed in yet has a dot after its name, as in the chooser: picking it starts the sign-in.
-        // An unavailable one is grey, with a lock there instead: picking it says so.
-        const bool lock = d.id == ui::Setting::Assistant && x >= 0 && x < (int)s_v.assistants_locked.size() &&
-                          s_v.assistants_locked[x];
-        const bool dot = !lock && d.id == ui::Setting::Assistant && x >= 0 && x < (int)s_v.assistants_linked.size() &&
-                         !s_v.assistants_linked[x];
+        // Assistant states: Active = plain, Available = leading gear, Unavailable = leading cart+.
+        const ui::AssistantState ast = d.id == ui::Setting::Assistant ? assistant_state(x) : ui::AssistantState::Active;
+        const bool has_ic = d.id == ui::Setting::Assistant && ast != ui::AssistantState::Active;
+        const Icon ic = ast == ui::AssistantState::Unavailable ? Icon::CartAdd : Icon::Gear;
         // A list's choice is cut to the room between the edges' chevrons: a network's name can be 32 letters.
         if (dd < 0.5f) {
-            const uint32_t c = lock ? G1 : d.kind == Kind::Toggle && x ? MINT : WHITE;
+            const uint32_t c = ast == ui::AssistantState::Unavailable ? G1 : d.kind == Kind::Toggle && x ? MINT : WHITE;
             const lv_font_t* f = big ? &font_ui_96 : &font_rsvp_38;
-            if (d.kind == Kind::List) s = fit(p, s, lock ? 290 : 340, f);
-            p.text(CX, y + (big ? 4 : 0), s.c_str(), c, f);
-            if (dot) p.disc(CX + p.text_w(s.c_str(), f) / 2 + 16, y, 6, RED);
-            if (lock) icon(p, Icon::Lock, CX + p.text_w(s.c_str(), f) / 2 + 24, y - 2, 26, G1);
+            if (has_ic) {
+                constexpr float isz = 24.0f, gap = 8.0f;
+                s = fit(p, s, 340 - isz - gap, f);
+                const float total = isz + gap + (float)p.text_w(s.c_str(), f);
+                const float left = CX - total / 2;
+                icon(p, ic, left + isz / 2, y, isz, G1, BLACK, 255);
+                p.text(left + isz + gap, y, s.c_str(), c, f, 255, -1);
+            } else {
+                if (d.kind == Kind::List) s = fit(p, s, 340, f);
+                p.text(CX, y + (big ? 4 : 0), s.c_str(), c, f);
+            }
         } else if (dd < 1.6f) {
             const int o = (int)lerp(210, 60, (dd - 0.5f) / 1.1f);
-            if (d.kind == Kind::List) s = fit(p, s, 340);
-            p.text(CX, y, s.c_str(), G1, &font_ui_24, o);
-            if (dot) p.disc(CX + p.text_w(s.c_str()) / 2 + 12, y, 4, RED, o);
-            if (lock) icon(p, Icon::Lock, CX + p.text_w(s.c_str()) / 2 + 16, y - 1, 16, G1, BLACK, o);
+            if (has_ic) {
+                constexpr float isz = 16.0f, gap = 8.0f;
+                s = fit(p, s, 340 - isz - gap);
+                const float total = isz + gap + (float)p.text_w(s.c_str());
+                const float left = CX - total / 2;
+                icon(p, ic, left + isz / 2, y, isz, G1, BLACK, o);
+                p.text(left + isz + gap, y, s.c_str(), G1, &font_ui_24, o, -1);
+            } else {
+                if (d.kind == Kind::List) s = fit(p, s, 340);
+                p.text(CX, y, s.c_str(), G1, &font_ui_24, o);
+            }
         }
     }
     if (!big) {
@@ -477,13 +498,19 @@ void ask() {
     s_frac = 0;
     redraw();
 }
-// Yes: activating or joining, until the app has switched (tick); Add with phone: the setup page's QR, at once. No: the
-// drum shows the one in use again.
+// Yes: activating or joining, until the app has switched (tick); Add with phone: the setup page's QR, at once;
+// Available / Unavailable assistant: straight to the app so it can open the setup QR without spinning. No: the drum
+// shows the one in use again.
 void answer(bool yes) {
     s_ask_at = 0;
+    const Def& d = page(s_at);
     if (yes && adding()) {
         s_pick = -1;
         if (ui::callbacks().on_action) ui::callbacks().on_action(ui::Action::Setup);
+    } else if (yes && d.id == ui::Setting::Assistant && assistant_state(s_pick) != ui::AssistantState::Active) {
+        const int pick = s_pick;
+        s_pick = -1;
+        if (ui::callbacks().on_setting) ui::callbacks().on_setting(ui::Setting::Assistant, pick);
     } else if (yes) {
         s_busy_at = lv_tick_get();
         s_busy_sent = false;
@@ -596,7 +623,10 @@ void tap(lv_point_t pt) {
     else if (pt.y > 2 * H / 3) step(1);
     else if (d.kind == Kind::Toggle) step(get(d.id) ? -1 : 1);  // the switch itself
     else if (asks(d) && s_pick >= 0) ask();  // the choice shown, tapped: that one (no need to wait for the question)
-    else if (s_one) {  // the chooser: the one in use, tapped, is picked too (the first tap: maybe its sign-in)
+    else if (d.id == ui::Setting::Assistant && assistant_state(in_use(d)) != ui::AssistantState::Active) {
+        s_pick = in_use(d);
+        ask();
+    } else if (s_one) {  // the chooser: the one in use, tapped, is picked too
         const int v = in_use(d);
         wizard::close();
         if (ui::callbacks().on_assistant) ui::callbacks().on_assistant(v);
@@ -819,7 +849,7 @@ void set(const ui::SettingsView& v) {
     // Not under a finger (the Assistant and Wi-Fi pages' choice is kept apart: s_pick).
     if (s_axis == Axis::Roll && at != NONE && !asks(page(s_at))) put(next, at, get(at));
     // Switched to it elsewhere (the setup page).
-    if (at == ui::Setting::Assistant && s_pick == next.assistant && !s_busy_at) forget_pick();
+    if (at == ui::Setting::Assistant && s_pick == next.assistant && !s_busy_at && !s_ask_at) forget_pick();
     if (next == s_v) return;
     const bool pages = next.pages != s_v.pages;
     const bool add = at == ui::Setting::Wifi && adding();
@@ -899,13 +929,12 @@ void show_settings(bool first) {
 bool close_settings() { return wizard::close(); }
 bool settings_shown() { return wizard::shown(); }
 
-void show_assistants(const std::string& title, const std::vector<std::string>& names, const std::vector<bool>& linked,
-                     const std::vector<bool>& locked, int current) {
+void show_assistants(const std::string& title, const std::vector<std::string>& names,
+                     const std::vector<AssistantState>& states, int current) {
     close_panel();
     SettingsView v = s_v;
     v.assistants = names;
-    v.assistants_linked = linked;
-    v.assistants_locked = locked;
+    v.assistants_state = states;
     v.assistant = current;
     wizard::set(v);
     wizard::open_one(title);

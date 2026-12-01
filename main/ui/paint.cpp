@@ -258,6 +258,24 @@ void Painter::gear(float cx, float cy, float r, uint32_t c, int opa, uint32_t bg
     disc(cx, cy, r * 0.30f, bg, 255);
 }
 
+void Painter::cart_add(float cx, float cy, float size, uint32_t c, int opa) {
+    // Shopping cart silhouette with a crisp '+' at top-right on a 24-unit grid.
+    const float k = size / 24.0f, x0 = cx - 12.0f * k, y0 = cy - 12.0f * k, w = std::max(1.8f, 2.0f * k);
+    auto L = [&](float ax, float ay, float bx, float by) {
+        line(x0 + ax * k, y0 + ay * k, x0 + bx * k, y0 + by * k, w, c, opa);
+    };
+    L(1.5f, 4.0f, 5.0f, 4.0f);     // handle
+    L(5.0f, 4.0f, 7.5f, 16.0f);    // left wall
+    L(7.5f, 16.0f, 19.0f, 16.0f);  // bottom rail
+    L(19.0f, 16.0f, 21.0f, 10.5f); // right wall
+    L(6.0f, 8.5f, 13.5f, 8.5f);    // top rail (stops short of '+')
+    const float wr = std::max(1.5f, 1.8f * k);
+    disc(x0 + 9.0f * k, y0 + 20.0f * k, wr, c, opa);
+    disc(x0 + 17.5f * k, y0 + 20.0f * k, wr, c, opa);
+    L(15.0f, 5.5f, 21.0f, 5.5f);   // '+' horizontal
+    L(18.0f, 2.5f, 18.0f, 8.5f);   // '+' vertical
+}
+
 void Painter::chevron(float cx, float cy, float size, Dir d, float w, uint32_t c, int opa) {
     const float a = size / 2, b = size / 4;  // half the opening, half the depth
     switch (d) {
@@ -432,6 +450,7 @@ void icon(Painter& p, Icon i, float cx, float cy, float size, uint32_t c, uint32
                 p.line(cx + side * size * 0.22f, cy - size * 0.16f, cx + side * size * 0.22f, cy, w * 1.2f, c, opa, false);
             p.rect(cx - size * 0.36f, cy - size * 0.04f, size * 0.72f, size * 0.50f, size * 0.10f, c, opa);
             break;
+        case Icon::CartAdd: p.cart_add(cx, cy, size, c, opa); break;
         case Icon::Bot:  // any assistant (not one bot's face): a robot's head, an antenna on top, the eyes cut out
             p.line(cx, cy - size * 0.46f, cx, cy - size * 0.30f, size * 0.09f, c, opa);
             p.disc(cx, cy - size * 0.48f, size * 0.08f, c, opa);

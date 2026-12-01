@@ -43,10 +43,9 @@ You can save up to 5 networks, including a phone hotspot marked **Phone hotspot*
 
 ## 3. Sign in to Grok Bot
 
-Do either of these:
+Sign in on the setup page: open the setup QR (swipe down → **Setup**, or visit `http://thepuk.local`), go to the **Assistant** tab, tap **Grok Bot**, and press **Sign in to Grok Bot**. The sign-in's link and code show on the page.
 
-- **On the puck:** tap the placeholder screen ("Tap to sign in to Grok Bot"), scan the QR code with your phone, and sign in.
-- **On the setup page:** open the setup QR (swipe down → **Setup**, or visit `http://thepuk.local`), go to the **Assistant** tab, tap **Grok Bot**, and press **Sign in to Grok Bot**.
+From the puck, tap the placeholder screen ("Tap to set up Grok Bot") and scan the QR: it opens the setup page at Grok Bot.
 
 Once linked, your bots sync with their names, avatars, custom photos, and voices, followed by an interactive gesture tutorial (tap **Skip** any time; replay the card from **Settings → Tutorial**).
 
@@ -68,6 +67,6 @@ Optionally paste an **xAI API key** on Grok Bot's page for classic STT/TTS fallb
 | Puck can't join Wi-Fi | Confirm the network is 2.4 GHz and the password is correct. After 60 s without reaching a saved network, the puck reopens `thepuk-XXXX`. |
 | `thepuk.local` doesn't load | Swipe down from the top, tap **Setup**, and scan the QR code to open the puck's IP directly on the same LAN. |
 | "Couldn't start the voice call" | Try again, or add an xAI API key on Grok Bot's page for STT/TTS fallback. |
-| "Sign in to Grok Bot again" | Your sign-in expired. Tap **Sign in again** on the setup page or tap the puck when prompted. |
+| "Sign in to Grok Bot again" | Your sign-in expired. Tap **Sign in again** on the setup page. |
 | "Didn't catch that" | Speak closer or raise **Mic sensitivity** on the Device tab. |
 | A new bot is missing | Tap **Sync bots** on the setup page. |
