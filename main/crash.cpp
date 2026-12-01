@@ -27,6 +27,7 @@ std::string log_tail(size_t) { return std::string(); }
 #include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
+#include "esp_cache.h"
 #include "esp_core_dump.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -65,12 +66,28 @@ uint32_t s_boot_head = 0;  // where this run's lines start
 portMUX_TYPE s_ring_mux = portMUX_INITIALIZER_UNLOCKED;
 vprintf_like_t s_prev_vprintf = nullptr;
 
+bool s_ring_sync = false;  // esp_cache_msync() takes the ring (checked once, as it logs when it doesn't)
+
+// PSRAM is reached through the cache, and a crash resets the chip without writing the cache back: the last lines
+// before it would be lost (or old ones left in their place). So each line, and the head, go through to PSRAM now.
+// Not from an interrupt (the sync takes a lock); this build runs code from PSRAM, so it is safe during flash writes.
+void ring_sync(uint32_t at, size_t n) {
+    if (!s_ring_sync || n == 0 || xPortInIsrContext()) return;
+    constexpr int C2M = ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED;
+    const size_t i = at % RING_SIZE, first = std::min(n, RING_SIZE - i);
+    esp_cache_msync(&s_ring.data[i], first, C2M);
+    if (first < n) esp_cache_msync(s_ring.data, n - first, C2M);
+    esp_cache_msync(&s_ring, offsetof(Ring, data), C2M);
+}
+
 void ring_put(const char* s, size_t n) {
     portENTER_CRITICAL_SAFE(&s_ring_mux);
-    for (size_t i = 0; i < n; i++) s_ring.data[(s_ring.head + i) % RING_SIZE] = s[i];
+    const uint32_t at = s_ring.head;
+    for (size_t i = 0; i < n; i++) s_ring.data[(at + i) % RING_SIZE] = s[i];
     s_ring.head += n;
     s_ring.check = ~s_ring.head;
     portEXIT_CRITICAL_SAFE(&s_ring_mux);
+    ring_sync(at, n);
 }
 
 // The bytes written between two head positions, at most the last `max` of them (and of what the ring still holds).
@@ -235,9 +252,16 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
         char pc[12];
         snprintf(pc, sizeof pc, "0x%08lx", (unsigned long)s->exc_pc);
         cJSON_AddStringToObject(r, "pc", pc);
-        cJSON_AddNumberToObject(r, "cause", s->ex_info.exc_cause);
-        snprintf(pc, sizeof pc, "0x%08lx", (unsigned long)s->ex_info.exc_vaddr);
-        cJSON_AddStringToObject(r, "vaddr", pc);
+        // A panic with a message (abort(), an assert, the task watchdog) says why itself; otherwise it was a CPU
+        // exception, and its cause (EXCCAUSE: 20 is an instruction fetch from a bad address) and address say why.
+        char why_text[200] = {};
+        if (esp_core_dump_get_panic_reason(why_text, sizeof why_text) == ESP_OK && why_text[0]) {
+            cJSON_AddStringToObject(r, "panic", why_text);
+        } else {
+            cJSON_AddNumberToObject(r, "cause", s->ex_info.exc_cause);
+            snprintf(pc, sizeof pc, "0x%08lx", (unsigned long)s->ex_info.exc_vaddr);
+            cJSON_AddStringToObject(r, "vaddr", pc);
+        }
         cJSON* bt = cJSON_AddArrayToObject(r, "backtrace");
         for (uint32_t i = 0; i < s->exc_bt_info.depth && i < 16; i++) {
             snprintf(pc, sizeof pc, "0x%08lx", (unsigned long)s->exc_bt_info.bt[i]);
@@ -246,9 +270,6 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
         if (s->exc_bt_info.corrupted) cJSON_AddBoolToObject(r, "backtrace_corrupted", true);
         // app_elf_sha256 holds the crashed firmware's ELF SHA-256 as text (a dump from before an update names its own).
         elf.assign((const char*)s->app_elf_sha256, strnlen((const char*)s->app_elf_sha256, sizeof s->app_elf_sha256));
-        char why_text[200] = {};
-        if (esp_core_dump_get_panic_reason(why_text, sizeof why_text) == ESP_OK && why_text[0])
-            cJSON_AddStringToObject(r, "panic", why_text);
     } else {
         cJSON_AddNumberToObject(r, "dump", 0);
     }
@@ -294,6 +315,7 @@ void init_log() {
         s_ring.check = ~0u;
     }
     s_boot_head = s_ring.head;
+    s_ring_sync = esp_cache_msync(&s_ring, sizeof s_ring, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED) == ESP_OK;
     char mark[64];
     const int n = snprintf(mark, sizeof mark, "\n--- start (reset reason %d) ---\n", (int)why);
     ring_put(mark, (size_t)n);

@@ -21,11 +21,13 @@ On the next start, `crash::init()` puts the rest together into the record:
 ```json
 {"n":3,"reason":"panic","version":"1a2b3c4","uptime_s":412,"provider":"grok","call":true,
  "heap_min":20480,"psram_min":3145728,"dump":61440,"task":"bl_turn","pc":"0x42012345","cause":28,
- "vaddr":"0x00000000","backtrace":["0x42012345","0x42034567"],"panic":"LoadProhibited",
+ "vaddr":"0x00000004","backtrace":["0x42012345","0x42034567"],
  "elf_sha256":"9f86d0…","log":"I (401201) app: …","sent":false}
 ```
 
-`elf_sha256` names the firmware that crashed, which is what decodes the dump:
+A CPU exception has its `cause` (EXCCAUSE: 28 is a load from a bad address, 20 an instruction fetch from one) and
+`vaddr`; a panic with a message (`abort()`, an assert, the task watchdog) has `panic` instead. `elf_sha256` names the
+firmware that crashed, which is what decodes the dump:
 
 ```
 idf.py coredump-info                          # over USB, with this build's ELF
