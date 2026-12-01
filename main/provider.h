@@ -146,6 +146,12 @@ public:
     virtual std::string link_extra_json() { return std::string(); }
     // Members this provider adds to /api/state, for its part of the setup page ("" = none; Grok Bot: "sidebar").
     virtual std::string state_extra_json() { return std::string(); }
+    // A test build's USB console line this provider handles (its own test commands): true when it took it. It logs its
+    // own answers.
+    virtual bool console_command(const std::string& line) {
+        (void)line;
+        return false;
+    }
 
     // ---- its own settings (the setup page draws them from fields()) ----
     virtual std::vector<Field> fields() { return {}; }
