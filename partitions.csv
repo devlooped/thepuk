@@ -1,7 +1,10 @@
-# Name,   Type, SubType, Offset,   Size
-# Single factory app layout for USB flashing (8 MB flash): ~6 MB for firmware + future providers (e.g. Muse).
-nvs,      data, nvs,     0x9000,   0x10000,
-phy_init, data, phy,     0x19000,  0x1000,
-factory,  app,  factory, 0x20000,  0x600000,
-# Bots' custom pictures (main/ui/photos.cpp), SPIFFS: the rest of the 8 MB flash.
-photos,   data, spiffs,  0x620000, 0x1E0000,
+# Name,   Type, SubType,  Offset,   Size
+# Single factory app layout for USB flashing (8 MB flash). The settings and pictures partitions sit where a two-slot
+# table for updates over Wi-Fi puts them, with the same sizes, so a puck can move between the two.
+nvs,      data, nvs,      0x9000,   0x20000,
+phy_init, data, phy,      0x29000,  0x1000,
+# The last crash, kept to be sent in; fills the gap up to the app (app partitions start on a 64 KB boundary).
+coredump, data, coredump, 0x2A000,  0x16000,
+factory,  app,  factory,  0x40000,  0x740000,
+# Bots' pictures (main/ui/photos.cpp), SPIFFS, saved as JPEG: 512 KB, 20-odd pictures.
+photos,   data, spiffs,   0x780000, 0x80000,

@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "httpc.h"
+#include "jpeg_enc.h"
 #include "png_stream.h"
 #include "src/libs/tjpgd/tjpgd.h"
 
@@ -32,6 +33,10 @@ const char* TAG = "photos";
 // A JPEG is decoded from memory, so its download is held whole (the app's are ~200 KB); a PNG decodes as it
 // downloads (png_stream.h), at any size: Grok Bot serves 1024 px PNGs of 1-2 MB.
 constexpr size_t MAX_JPEG = 4 * 1024 * 1024;
+// Saved pictures are JPEG (format 3): ~10-20 KB at IMG_SIZE instead of ~98 KB of RGB565, so the 512 KB "photos"
+// partition keeps 20-odd. Quality 85 looks the same on the round screen.
+constexpr int JPEG_QUALITY = 85;
+constexpr size_t MAX_SAVED_JPEG = 256 * 1024;
 
 struct Entry {
     std::string key;  // version (or url when the server gives none): a different one means a new picture
@@ -81,12 +86,13 @@ uint16_t* pixels(const lv_image_dsc_t* img) { return (uint16_t*)img->data; }
 
 // ---- saved pictures --------------------------------------------------------------------------------------------
 // One file per bot and kind, named by a hash of its agent id: <hash>.px for its service's picture, <hash>.up for one
-// uploaded on the setup page. "GPPH", u8 format 2, u16 size, u16 agent id length, u16 key length, u16 owner length,
-// the id, the key, the owner (the assistant whose bot it is, provider.h id), then size x size RGB565 pixels (little
-// endian): the image's own colour plane, read and written as it is. The round alpha is made again on load. Format 1
-// (before owners and uploads) had no owner, and was named by the id's first 16 letters and digits: those are read once,
-// at boot, and saved again in format 2 by the first sync that wants them. On the puck they live in the "photos" SPIFFS
-// partition (~1.9 MB, about 17 pictures).
+// uploaded on the setup page. "GPPH", u8 format 3, u16 size, u16 agent id length, u16 key length, u16 owner length,
+// the id, the key, the owner (the assistant whose bot it is, provider.h id), then the image's colour plane as a JPEG
+// of size x size (jpeg_enc.h), to the end of the file. The round alpha is made again on load. Format 2 had the same
+// header and the size x size RGB565 pixels (little endian) raw: those are read at boot and saved again as JPEG, in
+// place. Format 1 (before owners and uploads) had no owner, and was named by the id's first 16 letters and digits:
+// those are read once, at boot, and saved again by the first sync that wants them. On the puck they live in the
+// "photos" SPIFFS partition (512 KB, 20-odd pictures; ~1.9 MB on a puck still on the old partition table).
 
 std::string s_dir;  // "" = nothing is saved
 
@@ -130,8 +136,10 @@ void forget_file(const std::string& path) {
 bool save(const std::string& path, const Saved& what, const lv_image_dsc_t* img) {
     if (s_dir.empty() || !img) return false;
     const int n = (int)img->header.w;
+    std::string jpg;
+    if (!jpeg::encode_rgb565(pixels(img), n, n, JPEG_QUALITY, &jpg)) return false;
     std::string head = "GPPH";
-    head += (char)2;
+    head += (char)3;
     put_u16(head, (uint16_t)n);
     put_u16(head, (uint16_t)what.agent_id.size());
     put_u16(head, (uint16_t)what.key.size());
@@ -139,34 +147,37 @@ bool save(const std::string& path, const Saved& what, const lv_image_dsc_t* img)
     head += what.agent_id;
     head += what.key;
     head += what.owner;
-    const size_t px = (size_t)n * n * 2;
     forget_file(path);  // the old picture's space counts as free
-    if (!room_for(head.size() + px)) {
+    if (!room_for(head.size() + jpg.size())) {
         ESP_LOGW(TAG, "%s: no room to save the picture", what.agent_id.c_str());
         return false;
     }
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) return false;
-    const bool ok = fwrite(head.data(), 1, head.size(), f) == head.size() && fwrite(img->data, 1, px, f) == px;
+    const bool ok =
+        fwrite(head.data(), 1, head.size(), f) == head.size() && fwrite(jpg.data(), 1, jpg.size(), f) == jpg.size();
     fclose(f);
     if (!ok) {
         remove(path.c_str());
         ESP_LOGW(TAG, "%s: saving the picture failed", what.agent_id.c_str());
         return false;
     }
+    ESP_LOGI(TAG, "%s: picture saved (%u KB)", what.agent_id.c_str(), (unsigned)((jpg.size() + 1023) / 1024));
     std::lock_guard<std::mutex> l(s_saved_mu);
     s_saved[path] = what;
     return true;
 }
 
-// Reads a saved picture's header: false if the file isn't one. *n: its size; *format: 1 or 2.
+lv_image_dsc_t* decode_jpeg(const std::string& bytes, int size);
+
+// Reads a saved picture's header: false if the file isn't one. *n: its size; *format: 1, 2 or 3.
 bool read_header(FILE* f, int* n, Saved* s, int* format) {
     uint8_t h[13];
-    if (fread(h, 1, 11, f) != 11 || memcmp(h, "GPPH", 4) || (h[4] != 1 && h[4] != 2)) return false;
+    if (fread(h, 1, 11, f) != 11 || memcmp(h, "GPPH", 4) || h[4] < 1 || h[4] > 3) return false;
     *format = h[4];
-    if (*format == 2 && fread(h + 11, 1, 2, f) != 2) return false;
+    if (*format >= 2 && fread(h + 11, 1, 2, f) != 2) return false;
     *n = get_u16(h + 5);
-    const int il = get_u16(h + 7), kl = get_u16(h + 9), ol = *format == 2 ? get_u16(h + 11) : 0;
+    const int il = get_u16(h + 7), kl = get_u16(h + 9), ol = *format >= 2 ? get_u16(h + 11) : 0;
     if (*n <= 0 || *n > 1024 || il > 256 || kl > 4096 || ol > 64) return false;
     s->agent_id.assign(il, '\0');
     s->key.assign(kl, '\0');
@@ -187,6 +198,20 @@ Load load_file(const std::string& path, Saved* s, lv_image_dsc_t** img, int* for
         if (format) *format = fmt;
         if (!img) {
             r = Load::Ok;
+        } else if (fmt == 3) {
+            // The rest of the file is the JPEG.
+            std::string jpg;
+            char buf[1024];
+            size_t got;
+            while ((got = fread(buf, 1, sizeof buf, f)) > 0 && jpg.size() <= MAX_SAVED_JPEG) jpg.append(buf, got);
+            lv_image_dsc_t* im = jpg.size() <= MAX_SAVED_JPEG ? decode_jpeg(jpg, n) : nullptr;
+            if (im && (int)im->header.w == n) {
+                *img = im;
+                r = Load::Ok;
+            } else {
+                if (im) free_image(im);
+                r = im ? Load::NotPicture : (jpg.empty() ? Load::NotPicture : Load::NoMemory);
+            }
         } else if (lv_image_dsc_t* im = new_image(n); !im) {
             r = Load::NoMemory;
         } else if (fread((void*)im->data, 1, (size_t)n * n * 2, f) == (size_t)n * n * 2 && fgetc(f) == EOF) {
@@ -600,6 +625,18 @@ void init(const std::string& dir) {
         if (format == 1 || path != file_for(s.agent_id, ends_with(path, UPLOADED) ? UPLOADED : SERVICE)) {
             remove(path.c_str());  // format 1: kept in memory, and saved again by the first sync that wants it
             if (!img) continue;
+        } else if (format == 2) {
+            // Raw RGB565 (before JPEG): saved again as JPEG, in place, so the space it frees is there for the others.
+            // An upload can't be fetched again, so it is read whole even when it isn't shown.
+            lv_image_dsc_t* im = img;
+            if (!im) load_file(path, &s, &im);
+            if (!im) {
+                std::lock_guard<std::mutex> l(s_saved_mu);
+                s_saved[path] = s;  // no memory to convert it now: left raw, it still loads
+            } else if (!save(path, s, im)) {
+                ESP_LOGW(TAG, "%s: couldn't be saved again as JPEG", path.c_str());  // the next sync fetches it again
+            }
+            if (im && im != img) free_image(im);
         } else {
             std::lock_guard<std::mutex> l(s_saved_mu);
             s_saved[path] = s;
