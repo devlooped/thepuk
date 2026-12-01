@@ -12,11 +12,13 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "ext.h"
+#include "net.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "provider.h"
 #include "sdkconfig.h"
 #include "secret.h"
+#include "photos.h"
 
 static const char* TAG = "settings";
 
@@ -272,6 +274,13 @@ WifiNet* find_wifi(Settings& s, const std::string& ssid) {
 }  // namespace
 
 namespace settings {
+
+void factory_reset() {
+    ESP_LOGW(TAG, "factory reset: the settings and the pictures are erased, then a restart");
+    photos::erase();
+    nvs_flash_erase();  // de-initializes NVS first: nothing written from here on is kept
+    net::reboot_soon();
+}
 
 void init() {
     esp_err_t err = nvs_flash_init();

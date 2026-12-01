@@ -39,6 +39,10 @@ enum Seen : uint32_t {
     SEEN_TUTORIAL = 1u << 2,       // the first bot's arrival and the lessons, ended or skipped (ui::start_tutorial)
 };
 void init();                    // nvs_flash_init + load
+// Erases everything the puck keeps (the "nvs" and "photos" partitions: its settings, Wi-Fi networks, sign-ins and
+// keys, PINs and pictures) and restarts it as a new puck, with its setup hotspot. The firmware and the puck's own key
+// (secret.h) stay. Any task but the LVGL one; it returns, and the restart follows in a moment.
+void factory_reset();
 Settings& get();
 // IANA name ("Europe/Madrid") for the time zone picked in the portal, or "" for UTC and custom POSIX strings.
 const char* iana_tz();

@@ -37,6 +37,9 @@ void sync(const std::string& owner, const std::vector<Want>& wanted, bool shown)
 
 // Whether pictures can be saved (the puck has its "photos" partition).
 bool can_save();
+// Erases every saved picture (the whole "photos" partition) and saves no more: for settings::factory_reset(), which
+// restarts right after. The pictures on the screen stay until then.
+void erase();
 // A picture uploaded for an agent (PNG or baseline JPEG): decoded, saved and shown at once in place of its
 // service's. Blocking (a decode); any task except the LVGL one. False and *err when it can't.
 bool upload(const std::string& owner, const std::string& agent_id, const std::string& bytes, std::string* err);

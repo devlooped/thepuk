@@ -24,6 +24,7 @@ namespace photos {
 
 bool open_storage(const std::string& dir, std::string* out_dir);
 bool storage_has_room(size_t bytes);
+void erase_storage(const std::string& dir);
 
 namespace {
 
@@ -616,6 +617,17 @@ void init(const std::string& dir) {
 }
 
 bool can_save() { return !s_dir.empty(); }
+
+void erase() {
+    if (s_dir.empty()) return;
+    const std::string dir = s_dir;
+    s_dir.clear();
+    {
+        std::lock_guard<std::mutex> l(s_saved_mu);
+        s_saved.clear();
+    }
+    erase_storage(dir);
+}
 
 bool upload(const std::string& owner, const std::string& agent_id, const std::string& bytes, std::string* err) {
     if (s_dir.empty()) {

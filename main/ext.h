@@ -72,6 +72,7 @@ bool gate_blocks_config(std::string* err);
 bool gate_blocks_provider_action(const char* provider_id, const std::string& action, std::string* err);
 bool is_extra_account_id(const std::string& id);
 bool handle_extra_account_state(const char* id, std::string* out);
+// value: the request's whole JSON body, for the fields an action has beside "action".
 bool handle_extra_account_action(const char* id, const std::string& action, const std::string& value, std::string* err);
 
 // ---- Optional remote setup QR ----

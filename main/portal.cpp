@@ -435,6 +435,7 @@ esp_err_t link_action(httpd_req_t* req, const char* provider) {
     const char* v = cJSON_GetStringValue(cJSON_GetObjectItem(j, "value"));
     std::string action = a ? a : "", value = v ? v : "";
     cJSON_Delete(j);
+    if (ext::is_extra_account_id(provider)) value = body;  // its actions have fields of their own
     std::string err;
     if (!ext::is_extra_account_id(provider) && ext::gate_blocks_provider_action(provider, action, &err))
         return portal::send_error(req, "403 Forbidden", err.c_str());

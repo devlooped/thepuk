@@ -57,6 +57,11 @@ bool init() {
 
 bool ready() { return s_ready; }
 
+bool derive(const char* label, uint8_t out[32]) {
+    // Never the label of the encryption key: that would hand out the key itself.
+    return s_ready && strcmp(label, LABEL) != 0 && derive_device_key(label, out);
+}
+
 bool sealed(const std::string& stored) { return stored.compare(0, PREFIX_LEN, PREFIX) == 0; }
 
 std::string seal(const std::string& plain) {

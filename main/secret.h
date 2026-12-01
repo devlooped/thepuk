@@ -8,6 +8,7 @@
 // before this). open() takes both, so each value is moved over on its own (read plain, write sealed) and a power cut in
 // between loses nothing.
 
+#include <stdint.h>
 #include <string>
 
 namespace secret {
@@ -23,5 +24,9 @@ std::string seal(const std::string& plain);
 // corrupted): *plain is then "".
 bool open(const std::string& stored, std::string* plain);
 bool sealed(const std::string& stored);
+
+// A value only this puck can make, the same after a factory reset and a re-flash: HMAC-SHA256 of `label` under the
+// puck's own key. Each use takes a label of its own ("thepuk-id-v1"). False without the key (it couldn't be burned).
+bool derive(const char* label, uint8_t out[32]);
 
 }  // namespace secret
