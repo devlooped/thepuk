@@ -33,8 +33,8 @@ const char* TAG = "photos";
 // A JPEG is decoded from memory, so its download is held whole (the app's are ~200 KB); a PNG decodes as it
 // downloads (png_stream.h), at any size: Grok Bot serves 1024 px PNGs of 1-2 MB.
 constexpr size_t MAX_JPEG = 4 * 1024 * 1024;
-// Saved pictures are JPEG (format 3): ~10-20 KB at IMG_SIZE instead of ~98 KB of RGB565, so the 384 KB "photos"
-// partition keeps about 20. Quality 85 looks the same on the round screen.
+// Saved pictures are JPEG (format 3): ~10-20 KB at IMG_SIZE instead of ~98 KB of RGB565, so the 448 KB "photos"
+// partition keeps about 25. Quality 85 looks the same on the round screen.
 constexpr int JPEG_QUALITY = 85;
 constexpr size_t MAX_SAVED_JPEG = 256 * 1024;
 
@@ -92,7 +92,7 @@ uint16_t* pixels(const lv_image_dsc_t* img) { return (uint16_t*)img->data; }
 // header and the size x size RGB565 pixels (little endian) raw: those are read at boot and saved again as JPEG, in
 // place. Format 1 (before owners and uploads) had no owner, and was named by the id's first 16 letters and digits:
 // those are read once, at boot, and saved again by the first sync that wants them. On the puck they live in the
-// "photos" SPIFFS partition (384 KB, about 20 pictures; 512 KB or ~1.9 MB on a puck still on an older table).
+// "photos" SPIFFS partition (448 KB, about 25 pictures; more on a puck still on an older table).
 
 std::string s_dir;  // "" = nothing is saved
 
