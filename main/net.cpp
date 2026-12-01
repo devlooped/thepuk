@@ -66,7 +66,7 @@ void dns_task(void*) {
         ESP_LOGE(TAG, "dns bind failed");
         if (sock >= 0) close(sock);
         s_dns_running = false;
-        vTaskDelete(nullptr);
+        vTaskDeleteWithCaps(nullptr);
         return;
     }
     uint8_t buf[512];
@@ -97,6 +97,15 @@ void dns_task(void*) {
         }
         sendto(sock, buf, len, 0, (sockaddr*)&from, fl);
     }
+}
+
+// Its stack in PSRAM: the task stays for the rest of the boot, and 3 KB of internal RAM held from setup mode on left
+// no room for a websocket task's 8 KB stack once a network joined (every wss:// connection failed until a restart).
+void start_dns() {
+    if (s_dns_running) return;
+    s_dns_running = true;
+    xTaskCreatePinnedToCoreWithCaps(dns_task, "dns", 3072, nullptr, 4, nullptr, tskNO_AFFINITY,
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 // ------------------------------------------------------------ reboot ---
@@ -274,17 +283,33 @@ const char* test_outcome(int reason, std::string* detail) {
     }
 }
 
-// Join w once, the way the manager would, and leave again. Called on the Wi-Fi task with the station idle.
+// A join the access point never answered, as opposed to one it refused: worth one more try.
+bool unanswered(int reason) {
+    return reason == WIFI_REASON_AUTH_EXPIRE || reason == WIFI_REASON_BEACON_TIMEOUT ||
+           reason == WIFI_REASON_CONNECTION_FAIL;
+}
+
+// Join w the way the manager would, and leave again. Called on the Wi-Fi task with the station idle. A join that went
+// unanswered is tried once more within the same 20 s: in setup mode the hotspot moves to the network's channel during
+// the first one (seen on a fresh puck: "ap channel adjust", then reason 2 for a right password, and ok on the next).
 void run_wifi_test(const WifiNet& w) {
-    s_test_assoc = false;
-    s_last_reason = 0;
+    constexpr int64_t RETRY_ROOM_MS = 8000;  // what one more join needs at least
     s_testing = true;
-    begin_connect(w);
     const int64_t start = now_ms();
-    while (!s_test_assoc && !s_link_lost && now_ms() - start < TEST_TIMEOUT_MS) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
-    const bool ok = s_test_assoc, lost = s_link_lost;
-    const int reason = s_last_reason;
-    drop_link();
+    bool ok = false, lost = false;
+    int reason = 0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        s_test_assoc = false;
+        s_last_reason = 0;
+        begin_connect(w);
+        while (!s_test_assoc && !s_link_lost && now_ms() - start < TEST_TIMEOUT_MS) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+        ok = s_test_assoc;
+        lost = s_link_lost;
+        reason = s_last_reason;
+        drop_link();
+        if (ok || !lost || !unanswered(reason) || TEST_TIMEOUT_MS - (now_ms() - start) < RETRY_ROOM_MS) break;
+        ESP_LOGI(TAG, "password check for %s: no answer (reason %d), once more", w.ssid.c_str(), reason);
+    }
     s_testing = false;
     std::string detail;
     const char* state = ok ? "ok" : lost ? test_outcome(reason, &detail) : "failed";
@@ -794,8 +819,7 @@ void start(bool setup, const Callbacks& cb) {
         ESP_LOGW(TAG, "20 MHz channels: %s", esp_err_to_name(e));
     portal::start(s_cb);
     if (s_setup) {
-        s_dns_running = true;
-        xTaskCreate(dns_task, "dns", 3072, nullptr, 4, nullptr);
+        start_dns();
     } else {
         // No saved network reachable for a minute after boot: open the setup portal as well. It closes again once a
         // network joins (unless a phone is on the hotspot), in the Wi-Fi task.
@@ -822,10 +846,7 @@ void enter_setup() {
     ESP_LOGI(TAG, "entering setup mode (%s)", s_ap_ssid.c_str());
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     configure_ap();
-    if (!s_dns_running) {
-        s_dns_running = true;
-        xTaskCreate(dns_task, "dns", 3072, nullptr, 4, nullptr);
-    }
+    start_dns();
     notify();
 }
 
