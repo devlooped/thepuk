@@ -15,6 +15,10 @@ struct Request {
     std::vector<std::pair<std::string, std::string>> headers;
     std::string body;
     int timeout_ms = 20000;  // connect + response headers
+    // The TLS session with this host is kept for the next request to it that asks the same: that one skips most of
+    // the handshake (a second or more on a weak link). For a host asked again and again where the wait shows (the
+    // token of a call). One host's session is kept, the last one's.
+    bool keep_tls = false;
 };
 
 struct Response {

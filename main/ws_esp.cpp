@@ -36,6 +36,7 @@ struct Client {
     bool in_msg = false;
     bool msg_binary = false;  // msg is a binary message (on_binary)
     int close_code = 0;
+    std::string close_why;  // the close frame's own words, when it has any
     std::string headers;  // must outlive the config
     struct Tls* tls = nullptr;             // the TLS transport under this socket, kept from one socket to the next
     esp_transport_handle_t wss = nullptr;  // and the websocket transport over it, this socket's own
@@ -143,7 +144,7 @@ void notify_closed(Client* c, const char* why) {
         if (c->closing || c->closed_sent) return;
         c->closed_sent = true;
     }
-    if (c->on_close) c->on_close(c->close_code, why);
+    if (c->on_close) c->on_close(c->close_code, c->close_why.empty() ? why : c->close_why.c_str());
 }
 
 void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
@@ -184,6 +185,11 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
             if (op == 0x8) {  // close frame: status code in the first two bytes
                 if (d->data_len >= 2)
                     c->close_code = ((uint8_t)d->data_ptr[0] << 8) | (uint8_t)d->data_ptr[1];
+                // ...and the reason after them, in words: "The AI agent you are trying to reach is not available"
+                // was all ElevenLabs said when it refused every call of an account (2026-12-02), and the puck showed
+                // "Couldn't start the call" with nothing in its log.
+                if (d->data_len > 2 && d->payload_offset == 0)
+                    c->close_why.assign(d->data_ptr + 2, std::min(d->data_len - 2, 200));
                 break;
             }
             if (op == 0x2 && !c->on_binary) break;  // binary nobody asked for

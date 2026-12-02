@@ -14,7 +14,9 @@ namespace ws {
 
 struct Client;
 
-// Called on the client's own task/thread with each complete text message.
+// Called on the client's own task/thread with each complete text message. Don't send from it: on a link that stalls
+// a send waits for room in the socket, on the client's task, and close() waits for that task to stop (a puck whose
+// call engine answered a service's pings from here took no more calls: realtime.cpp, el_is_ping).
 using OnText = std::function<void(std::string&& msg)>;
 // Called once when the connection drops or the server closes it (not after close()).
 using OnClose = std::function<void(int code, const std::string& reason)>;
