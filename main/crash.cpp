@@ -14,6 +14,7 @@ bool unsent() { return false; }
 size_t dump_size() { return 0; }
 bool read_dump(size_t, void*, size_t) { return false; }
 void mark_sent() {}
+bool annotate(const char*, const std::string&) { return false; }
 std::string log_tail(size_t) { return std::string(); }
 }  // namespace crash
 
@@ -397,6 +398,25 @@ void mark_sent() {
         cJSON_free(s);
     }
     cJSON_Delete(r);
+}
+
+bool annotate(const char* key, const std::string& value) {
+    static const char* const OWN[] = {"n", "reason", "version", "uptime_s", "provider", "call", "heap_min", "psram_min",
+                                      "dump", "task", "pc", "cause", "vaddr", "backtrace", "backtrace_corrupted",
+                                      "panic", "elf_sha256", "log", "sent"};
+    if (!key || !*key) return false;
+    for (const char* k : OWN)
+        if (strcmp(k, key) == 0) return false;
+    cJSON* r = cJSON_Parse(record().c_str());
+    if (!r) return false;
+    cJSON_DeleteItemFromObject(r, key);
+    if (!value.empty()) cJSON_AddStringToObject(r, key, value.c_str());
+    if (char* s = cJSON_PrintUnformatted(r)) {
+        nvs_put("last", s);
+        cJSON_free(s);
+    }
+    cJSON_Delete(r);
+    return true;
 }
 
 std::string log_tail(size_t max) { return ring_get(s_boot_head, UINT32_MAX, max); }

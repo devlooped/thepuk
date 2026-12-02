@@ -42,6 +42,10 @@ size_t dump_size();
 bool read_dump(size_t offset, void* buf, size_t len);
 // The report was sent: the dump is erased and the record marked sent (the history stays).
 void mark_sent();
+// Adds a field of the extension's own to the last crash's record, or replaces it ("" removes it): what it needs to
+// see in the record wherever it's read, such as an id of the device. Not a secret: the record is stored as is and
+// read back over USB. Keys the record has itself ("reason", "log" ...) are refused. False without a record.
+bool annotate(const char* key, const std::string& value);
 
 // The last `max` bytes of this run's log lines (a console, a page).
 std::string log_tail(size_t max);

@@ -49,7 +49,9 @@ to the previous firmware instead.
 
 Nothing is sent anywhere. An extension gets `ext::on_crash_recorded()` after a crash, at start-up, and reads the
 record (`crash::record()`), the summaries (`crash::history()`) and the dump (`crash::dump_size()`,
-`crash::read_dump()`). Once it has sent them, `crash::mark_sent()` erases the dump and marks the record sent.
+`crash::read_dump()`). Once it has sent them, `crash::mark_sent()` erases the dump and marks the record sent. It can
+add fields of its own to the record with `crash::annotate()` (an id of the device, say), so they travel with it
+however it's read, over USB too.
 
 `crash::log_tail()` returns this run's log lines, for a console or a page.
 
