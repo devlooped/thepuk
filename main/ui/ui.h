@@ -252,6 +252,17 @@ void show_notice(const std::string& title, const std::string& body, const std::s
 void hide_notice();
 bool notice_visible();
 
+// A path of steps the puck follows while it is walked elsewhere (a page, a cable): a ring of `total` segments round
+// the screen, the ones before `current` done (mint), `current` breathing (violet), the rest dim; in the middle
+// "<current> of <total>", the step's name, and a label under it. It is a notice (notice_visible, hide_notice, a tap
+// goes to on_tap), and only its breathing segment is drawn again as it breathes.
+struct Steps {
+    int current = 0, total = 0;
+    std::string name, label;
+    bool operator==(const Steps&) const = default;
+};
+void show_steps(const Steps& s);
+
 // The screen lock (ui/lockscreen.cpp; doc/screen-lock.md): the PIN's keypad over everything, the notices too (but
 // over_lock's). The last digit goes to on_pin; the app checks it, then hides it or says it was wrong. wait_ms: tries
 // on hold this long (a countdown instead of the dots). label: under the dots before the first digit ("Enter PIN" when

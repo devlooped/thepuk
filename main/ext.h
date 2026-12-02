@@ -40,6 +40,8 @@ bool on_long_press();  // true if handled by extension
 void on_interrupted();
 void on_task_relayed();
 void on_reply_audio(uint32_t ms);
+// A turn's reply started to play, whatever the assistant (its first sentence; app task).
+void on_reply();
 
 // ---- Crash reports (crash.h) ----
 // The puck restarted after a crash and its record was just written (crash::record(); the core dump: crash::read_dump()).
@@ -80,6 +82,15 @@ bool is_extra_account_id(const std::string& id);
 bool handle_extra_account_state(const char* id, std::string* out);
 // value: the request's whole JSON body, for the fields an action has beside "action".
 bool handle_extra_account_action(const char* id, const std::string& action, const std::string& value, std::string* err);
+
+// ---- Optional steps on the screen ----
+// A path of steps the person walks elsewhere (a page, the cable), which the puck follows (ui::show_steps). Asked on the
+// app task every second; false: none now. The app shows it only on an idle, awake screen with nothing else up but
+// the setup QRs, which it takes the place of, and never to a guest of the settings lock. A tap puts it away until what
+// it shows changes.
+bool steps_wanted(ui::Steps* out);
+// The first minutes' tutorial (ui::start_tutorial) waits while this is true: the extension's own setup is under way.
+bool hold_tutorial();
 
 // ---- Optional remote setup QR ----
 bool setup_qr_show(const std::string& title, const std::string& body, const std::string& url,

@@ -1861,6 +1861,63 @@ void notice_event_cb(lv_event_t* e) {
 
 constexpr int NOTICE_QR = 240;
 
+// ---- the steps (show_steps): a notice drawn as a ring ----
+// In parts of the screen's width: the ring's middle at a radius of 0.41, its stroke 0.05, and 0.10 along the ring
+// between two segments, with round ends.
+constexpr float STEPS_R = 191, STEPS_W = 22, STEPS_GAP = 14;  // the gap in degrees
+constexpr uint32_t STEPS_DONE = 0x5CF2C6, STEPS_NOW = 0x9B7CFF, STEPS_TODO = 0x2A2836;
+constexpr uint32_t STEPS_BREATH_MS = 2400;  // one breath of the current segment
+ui::Steps s_steps;
+lv_timer_t* s_steps_timer = nullptr;
+int s_steps_opa = 255;  // the current segment's, as last drawn
+
+// Segment i of n, clockwise from the top.
+float steps_a0(int i, int n) { return 270 + 360.0f * i / n + STEPS_GAP / 2; }
+float steps_a1(int i, int n) { return 270 + 360.0f * (i + 1) / n - STEPS_GAP / 2; }
+
+int steps_breath() {
+    if (s_still) return 255;
+    const float t = (lv_tick_get() % STEPS_BREATH_MS) / (float)STEPS_BREATH_MS;
+    return 110 + (int)(145 * (0.5f - 0.5f * std::cos(t * 2 * paint::PI)));
+}
+
+void steps_draw(lv_event_t* e) {
+    paint::Painter p{lv_event_get_layer(e)};
+    const int n = std::max(1, s_steps.total);
+    for (int i = 0; i < n; i++) {
+        const int step = i + 1;
+        const uint32_t c = step < s_steps.current ? STEPS_DONE : step == s_steps.current ? STEPS_NOW : STEPS_TODO;
+        p.arc(paint::CX, paint::CY, STEPS_R, STEPS_W, steps_a0(i, n), steps_a1(i, n), c, step == s_steps.current ? s_steps_opa : 255);
+    }
+    const std::string count = std::to_string(s_steps.current) + " of " + std::to_string(s_steps.total);
+    p.text(paint::CX, 192, count.c_str(), 0x9C98B0);
+    p.text(paint::CX, 238, paint::fit(p, s_steps.name, 300, &font_rsvp_38).c_str(), 0xF2F0F8, &font_rsvp_38);
+    // Bright enough to read and compare: the label is what the page asks the person to find on the puck.
+    p.text(paint::CX, 288, paint::fit(p, s_steps.label, 300).c_str(), 0xB4B0C8);
+}
+
+// Only the breathing segment's box is drawn again.
+void steps_breathe(lv_timer_t*) {
+    const int opa = steps_breath();
+    if (!s_notice || s_steps.current < 1 || s_steps.current > s_steps.total || std::abs(opa - s_steps_opa) < 4) return;
+    s_steps_opa = opa;
+    const int i = s_steps.current - 1, n = s_steps.total;
+    float x0 = paint::W, y0 = paint::H, x1 = 0, y1 = 0;
+    for (int k = 0; k <= 16; k++) {
+        const float a = (steps_a0(i, n) + (steps_a1(i, n) - steps_a0(i, n)) * k / 16) * paint::PI / 180;
+        const float x = paint::CX + STEPS_R * std::cos(a), y = paint::CY + STEPS_R * std::sin(a);
+        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+    }
+    const int m = (int)(STEPS_W / 2) + 3;  // the stroke and its round ends
+    lv_area_t a = {(int32_t)x0 - m, (int32_t)y0 - m, (int32_t)x1 + m, (int32_t)y1 + m};
+    lv_obj_invalidate_area(s_notice, &a);
+}
+
+void steps_deleted(lv_event_t*) {
+    if (s_steps_timer) lv_timer_delete(s_steps_timer);
+    s_steps_timer = nullptr;
+}
+
 }  // namespace
 
 namespace ui {
@@ -2340,6 +2397,26 @@ void hide_notice() {
 }
 
 bool notice_visible() { return s_notice != nullptr; }
+
+void show_steps(const Steps& s) {
+    if (s_notice) lv_obj_delete(s_notice);
+    s_notice_text.clear();
+    s_notice_reveal.clear();
+    s_notice_body = nullptr;
+    s_steps = s;
+    s_steps_opa = steps_breath();
+    s_notice = lv_obj_create(lv_layer_top());
+    lockscreen::raise();  // the screen lock stays over it
+    lv_obj_remove_style_all(s_notice);
+    lv_obj_set_size(s_notice, W, H);
+    lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_notice, notice_event_cb, LV_EVENT_SHORT_CLICKED, nullptr);
+    lv_obj_add_event_cb(s_notice, steps_draw, LV_EVENT_DRAW_MAIN_END, nullptr);
+    lv_obj_add_event_cb(s_notice, steps_deleted, LV_EVENT_DELETE, nullptr);
+    s_steps_timer = lv_timer_create(steps_breathe, 50, nullptr);
+}
 
 }  // namespace ui
 

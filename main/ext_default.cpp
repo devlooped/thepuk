@@ -31,6 +31,9 @@ bool on_long_press() { return false; }
 void on_interrupted() {}
 void on_task_relayed() {}
 void on_reply_audio(uint32_t) {}
+void on_reply() {}
+bool steps_wanted(ui::Steps*) { return false; }
+bool hold_tutorial() { return false; }
 
 bool touch_override(int32_t*, int32_t*, bool*) { return false; }
 void on_speaker_frame(const int16_t*, size_t, bool) {}

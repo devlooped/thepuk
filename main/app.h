@@ -87,7 +87,8 @@ void trigger_button();
 void trigger_sleep();
 void trigger_action(ui::Action a);
 void trigger_setup_qr();
-void trigger_speak_up();
+// The bot shown speaks up on its own (a task's answer), for the simulator's scripts; with say, its reply starts too.
+void trigger_speak_up(const std::string& say = "");
 void mark_onboarding_seen();
 bool apply_settings_json(const std::string& json);
 bool select_bot_by_name(const std::string& name);

@@ -40,7 +40,8 @@ namespace {
 
 enum class Phase { Idle, Listen, Think, Speak };
 // Page: the setup page's QR (closed by a tap, or when what it was asked for is done: settle_setup_qr).
-enum class Notice { None, Setup, Busy, Page };
+// Steps: the extension's steps (update_steps), in place of the setup QRs while it wants them.
+enum class Notice { None, Setup, Busy, Page, Steps };
 
 struct Ev {
     enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin } kind;
@@ -659,6 +660,7 @@ void fail(const char* msg) {
 // --------------------------------------------------------------- notices ---
 
 void refresh_notice() {
+    if (s_notice == Notice::Steps) return;  // they stand in for the setup QRs (update_steps)
     Notice want = Notice::None;
     if (net::setup_mode() && !net::connected()) want = Notice::Setup;
     if (want == Notice::None && s_notice == Notice::Busy) return;  // cleared explicitly by the extension
@@ -1066,6 +1068,50 @@ void go_to_sleep() {
     if (ext::has_sleep() && settings::get().light_sleep_min > 0 && can_sleep()) doze_enter();
 }
 
+// ------------------------------------------------------------- the steps ---
+
+// The steps' notice (Notice::Steps): what it shows, and what a tap put away (not again until the extension wants
+// something else).
+ui::Steps s_steps_shown, s_steps_put_away;
+
+void hide_steps() {
+    s_notice = Notice::None;
+    with_ui([] { hide_notice(); });
+    apply_brightness();
+    refresh_notice();  // the setup hotspot's QR, if they stood in for it
+}
+
+// The extension's steps (ext::steps_wanted), each second. They come on an idle, awake screen with nothing up but the
+// setup QRs, which they take the place of; then they follow what it wants, waking the screen when they change, until it
+// wants none.
+void update_steps() {
+    ui::Steps want;
+    const bool wanted = ext::has_device_controls() && !guest() && ext::steps_wanted(&want);
+    if (!wanted || !(want == s_steps_put_away)) s_steps_put_away = {};
+    if (s_notice == Notice::Steps) {
+        if (!wanted) {
+            hide_steps();
+        } else if (!(want == s_steps_shown)) {
+            s_steps_shown = want;
+            if (!s_standby && !keypad_up()) wake_screen();
+            with_ui([&] { ui::show_steps(want); });
+        }
+        return;
+    }
+    if (!wanted || want == s_steps_put_away) return;
+    if (s_phase != Phase::Idle || s_standby || s_dim || keypad_up()) return;
+    bool room = s_notice == Notice::Page || s_notice == Notice::Setup;
+    if (s_notice == Notice::None) with_ui([&] { room = ui::screen_free(); });
+    if (!room) return;
+    s_notice = Notice::Steps;
+    s_steps_shown = want;
+    with_ui([&] {
+        ext::setup_qr_hide();  // the setup page's QR, if it was up
+        ui::show_steps(want);
+    });
+    apply_brightness();
+}
+
 bool first_wifi_setup();
 
 void on_tap() {
@@ -1076,6 +1122,11 @@ void on_tap() {
     if (first_wifi_setup()) return;
     if (ui::notice_visible()) {
         if (s_notice == Notice::Setup && !net::connected()) return;
+        if (s_notice == Notice::Steps) {  // put away until they change: the setup QR under them, if any, again
+            s_steps_put_away = s_steps_shown;
+            hide_steps();
+            return;
+        }
         with_ui([] { hide_notice(); });
         s_notice = Notice::None;
         apply_brightness();
@@ -1428,6 +1479,7 @@ void on_link(botlink::Event* ev) {
             Seg seg{ev->start};
             build_words(ev->text, &seg.words, &seg.units);
             s_segs.push_back(std::move(seg));
+            if (!s_spoke) ext::on_reply();
             s_spoke = true;
             if (s_phase == Phase::Think || s_phase == Phase::Listen) {
                 if (!talk_over()) {
@@ -1694,7 +1746,7 @@ void first_minutes() {
     Settings& st = settings::get();
     if (first_wifi_setup()) return;
     if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim || guest()) return;
-    if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active())) {
+    if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active()) && !ext::hold_tutorial()) {
         // Who says hello: the bot on the first page, or the assistant behind the HUD or custom scene.
         const std::string name = jarvis() ? std::string("Jarvis") : open_convo() ? provider::active().name() : s_bot.name;
         with_ui([&] { ui::start_tutorial(name); });  // seen when it ends (Ev::Tutorial)
@@ -1733,6 +1785,7 @@ void tick() {
         uint32_t idle = 0;
         with_ui([&] { idle = lv_display_get_inactive_time(nullptr); });
         if (s_dim == 0 && idle < now - s_last_touch) s_last_touch = now - idle;
+        update_steps();
         first_minutes();
     }
 
@@ -2489,12 +2542,18 @@ void trigger_setup_qr() {
     ::run_on_app([] { show_setup_page_qr(); });
 }
 
-void trigger_speak_up() {
-    ::run_on_app([] {
+void trigger_speak_up(const std::string& say) {
+    ::run_on_app([&] {
         botlink::Event ev{botlink::Event::Incoming};
         ev.turn = 0x5133;
         ev.text = s_bot.remote_id;
         on_link(&ev);
+        if (say.empty() || s_turn != ev.turn) return;
+        botlink::Event words{botlink::Event::SayStart};  // as its first sentence starts to play
+        words.turn = ev.turn;
+        words.text = say;
+        words.start = audio::played();
+        on_link(&words);
     });
 }
 
@@ -2560,7 +2619,7 @@ const char* screen_name() {
 }
 
 const char* notice_name() {
-    static const char* names[] = {"none", "setup", "update", "page"};
+    static const char* names[] = {"none", "setup", "update", "page", "steps"};
     return names[(int)s_notice];
 }
 
