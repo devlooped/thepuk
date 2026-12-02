@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 #include "grokbot.h"
 #include "net.h"
+#include "provider.h"
 #include "resample.h"
 #include "settings.h"
 #include "util.h"
@@ -444,12 +445,44 @@ void response_create(const std::string& instructions) {
     s_responding = true;  // until response.done; avoids a second create racing the first
 }
 
+// Speech into the mic's buffer (s_mic_mu held), without asking for memory that isn't there: an allocation that fails
+// restarts the puck. When the buffer would have to grow and PSRAM has no piece that big (890 KB free, in pieces, after
+// another assistant's slow call on a weak link, 2026-12-02), the oldest audio makes room instead.
+void mic_add(const int16_t* pcm, size_t n) {
+    if (s_mic.size() + n > s_mic.capacity()) {
+        const size_t grown = std::max(s_mic.capacity() * 2, s_mic.size() + n);
+        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < (grown + 1024) * sizeof(int16_t)) {
+            const size_t drop = std::min(s_mic.size(), n);
+            s_mic.erase(s_mic.begin(), s_mic.begin() + drop);
+            s_mic_done += drop;
+            if (s_mic.size() + n > s_mic.capacity()) return;  // no room even for this
+        }
+    }
+    s_mic.insert(s_mic.end(), pcm, pcm + n);
+}
+
+// Room in the mic's buffer for all it may hold, once (s_mic_mu held). Grown as it filled, the buffer doubled each
+// time: past 5 s of speech that asks for a megabyte in one piece while the half one is still held, and a puck short of
+// PSRAM (a slow call on a weak link, after other assistants' calls) restarted there, out of memory (2026-12-02).
+// Only when there is plainly room: an allocation that fails restarts the puck.
+void reserve_mic() {
+    const size_t want = PREBUF_MAX + RATE;
+    if (s_mic.capacity() >= want) return;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > 2 * want * sizeof(int16_t)) s_mic.reserve(want);
+}
+
 void hang_up(const char* why, bool graceful = true) {
     if (!s_sock) return;
     ESP_LOGI(TAG, "hang up (%s)", why);
     requeue_unspoken();
     set_call_agent("");
     s_gen++;
+    {
+        // The mic's buffer goes back with the call, before the socket is closed: closing takes seconds on a weak
+        // link, and another assistant's call may start meanwhile.
+        std::lock_guard<std::mutex> lk(s_mic_mu);
+        if (!s_mic_on && !s_mic_over) std::vector<int16_t>().swap(s_mic);
+    }
     ws::close(s_sock, graceful);
     s_sock = nullptr;
     s_ready = false;
@@ -459,6 +492,9 @@ void hang_up(const char* why, bool graceful = true) {
     s_caller_speaking = false;
     s_cuts_owed.clear();
     play_clear();
+    // The mic's buffer goes back with the call (half a megabyte): another assistant's call may be next.
+    std::lock_guard<std::mutex> lk(s_mic_mu);
+    if (!s_mic_on && !s_mic_over) std::vector<int16_t>().swap(s_mic);
 }
 
 std::string lang_hint(const Bot& b) {
@@ -711,6 +747,7 @@ void squeeze_silence(std::vector<int16_t>& pcm) {
     constexpr size_t F = RATE / 50;  // 20 ms frames
     constexpr size_t KEEP = 50;      // longest pause kept: 1 s
     const size_t frames = pcm.size() / F;
+    if (frames < 5) return;
     std::vector<float> r(frames);
     for (size_t f = 0; f < frames; f++) {
         double sum = 0;
@@ -723,36 +760,52 @@ void squeeze_silence(std::vector<int16_t>& pcm) {
     std::vector<float> sorted(r);
     std::nth_element(sorted.begin(), sorted.begin() + frames / 5, sorted.end());
     const float thr = std::max(3.0f * sorted[frames / 5], 300.0f);  // as trim_leading_silence
-    std::vector<int16_t> out;
-    out.reserve(pcm.size());
-    size_t quiet = 0;
+    // In place: the frames kept slide down over the cut ones. A second buffer as big as the held mic (175 KB for
+    // 3.6 s, 480 KB at most) restarted a puck at -90 dBm, where the mic piles up behind a send that waits while
+    // PSRAM is in pieces (2026-12-02; realtime.cpp's does the same since 2026-12-01).
+    size_t w = 0, quiet = 0;
     for (size_t f = 0; f < frames; f++) {
         quiet = r[f] > thr ? 0 : quiet + 1;
-        if (quiet <= KEEP) out.insert(out.end(), pcm.begin() + f * F, pcm.begin() + (f + 1) * F);
+        if (quiet > KEEP) continue;
+        if (w != f * F) memmove(&pcm[w], &pcm[f * F], F * sizeof(int16_t));
+        w += F;
     }
-    out.insert(out.end(), pcm.begin() + frames * F, pcm.end());
-    if (out.size() == pcm.size()) return;
-    ESP_LOGI(TAG, "mic held up: cut %u ms of pauses out of %u ms", (unsigned)((pcm.size() - out.size()) * 1000 / RATE),
+    const size_t rest = pcm.size() - frames * F;
+    if (rest && w != frames * F) memmove(&pcm[w], &pcm[frames * F], rest * sizeof(int16_t));
+    w += rest;
+    if (w == pcm.size()) return;
+    ESP_LOGI(TAG, "mic held up: cut %u ms of pauses out of %u ms", (unsigned)((pcm.size() - w) * 1000 / RATE),
              (unsigned)(pcm.size() * 1000 / RATE));
-    pcm.swap(out);
+    pcm.resize(w);
 }
 
-void flush_mic(bool force) {
-    if (!s_ready) return;
+// One pass of flush_mic: true when it sent some and more waits. A second of the mic at most (the passes are 20 ms
+// apart, so what was held still goes up 50 times faster than it was said): what a slow send or a connecting call had
+// piled up went out in one piece before, a copy of it, that again at the call's rate, again as bytes and again as
+// base64, most of a megabyte asked for at once where memory is shortest. Trimmed and squeezed where it is.
+bool flush_part(bool force) {
+    if (!s_ready) return false;
     std::vector<int16_t> pcm;
+    bool more = false;
     {
         std::lock_guard<std::mutex> lk(s_mic_mu);
-        if (s_mic.empty() || (!force && s_mic.size() < SEND_MIN)) return;
-        pcm.swap(s_mic);
+        if (s_mic.empty() || (!force && s_mic.size() < SEND_MIN)) return false;
+        static int64_t squeezed_at = 0;
+        const size_t before = s_mic.size();
+        if (s_first_flush) {
+            s_first_flush = false;
+            trim_leading_silence(s_mic);
+        } else if (s_mic.size() >= 2 * (size_t)RATE && mono_ms() - squeezed_at >= 1000) {
+            squeezed_at = mono_ms();
+            squeeze_silence(s_mic);
+        }
+        s_mic_done += before - s_mic.size();  // cut silence: nothing left to send of it
+        if (s_mic.empty()) return false;
+        const size_t take = std::min<size_t>(s_mic.size(), RATE);
+        pcm.assign(s_mic.begin(), s_mic.begin() + take);
+        s_mic.erase(s_mic.begin(), s_mic.begin() + take);  // in place: the buffer keeps its room (reserve_mic)
+        more = !s_mic.empty();
     }
-    const size_t taken = pcm.size();
-    if (s_first_flush) {
-        s_first_flush = false;
-        trim_leading_silence(pcm);
-    } else if (pcm.size() >= 2 * (size_t)RATE) {
-        squeeze_silence(pcm);
-    }
-    s_mic_done += taken - pcm.size();  // cut silence: nothing left to send of it
     std::vector<int16_t> out;
     std::vector<uint8_t> bytes;
     if (s_mic_ulaw) {
@@ -767,6 +820,7 @@ void flush_mic(bool force) {
     // Chunks of at most ~1 s so a long pre-roll does not make one huge frame.
     const size_t per_s = s_mic_ulaw ? 8000 : MIC_SEND_RATE * sizeof(int16_t);
     size_t counted = 0;
+    bool sent = true;
     for (size_t at = 0; at < bytes.size(); at += per_s) {
         const size_t n = std::min<size_t>(per_s, bytes.size() - at);
         std::string b64 = util::base64(bytes.data() + at, n);
@@ -775,12 +829,22 @@ void flush_mic(bool force) {
         frame = "{\"type\":\"input_audio_buffer.append\",\"audio\":\"";
         frame += b64;
         frame += "\"}";
-        if (!send(frame)) break;
+        if (!send(frame)) {
+            sent = false;
+            break;
+        }
         const size_t upto = pcm.size() * (at + n) / bytes.size();
         s_mic_done += upto - counted;
         counted = upto;
     }
     s_mic_done += pcm.size() - counted;  // a failed send: the call is going down, nothing is waiting on it
+    return more && sent;
+}
+
+// The mic's audio up. force: all of it now (the session came up, or your turn is being closed), whatever its size.
+void flush_mic(bool force) {
+    while (flush_part(force) && force) {
+    }
 }
 
 // The mic closes once server VAD says the user stopped, but the server may already have heard speech start again
@@ -844,7 +908,7 @@ bool over_gate(const int16_t* pcm, size_t n, uint32_t ms) {
         ESP_LOGI(TAG, "something over the bot (level %.0f, background %.0f): the mic goes up", rms, s_over_floor);
         s_over_open = true;
         s_over_quiet = 0;
-        s_mic.insert(s_mic.end(), s_over_pre.begin(), s_over_pre.end());
+        mic_add(s_over_pre.data(), s_over_pre.size());
         s_mic_captured += s_over_pre.size();
         s_over_pre.clear();
         return true;
@@ -1710,7 +1774,16 @@ void watch_task(void*) {
                     session = o.session;
                 }
         }
-        if (n % PEEK_EVERY == 0) peek_others(agent);
+        // Other bots' answers: only while Grok Bot is the assistant on the screen and no call is up. Each look reads a
+        // bot's chat (200 to 340 KB for its last 20 rows), and it went on every 16 s through the calls of every
+        // other assistant: at -88 dBm that is a good part of what the link carries, and its buffer, asked for in
+        // the middle of another assistant's memory, is what left ChatGPT's sphere without room (2026-12-02). Its
+        // dots show on Grok Bot's pages only, so nothing is lost: the first look comes with the first poll after
+        // coming back.
+        static bool peeking = false;
+        const bool may_peek = call_agent().empty() && strcmp(provider::active().id(), "grok") == 0;
+        if (may_peek && (!peeking || n % PEEK_EVERY == 0)) peek_others(agent);
+        peeking = may_peek;
         if (channels.empty()) continue;
         std::vector<grokbot::BotMessage> msgs, fresh;
         {
@@ -1819,6 +1892,7 @@ void start(uint32_t turn, const Bot& bot) {
         // Open the mic right away so nothing is lost while the call task catches up.
         std::lock_guard<std::mutex> lk(s_mic_mu);
         s_mic.clear();
+        reserve_mic();
         s_mic_on = true;
         s_mic_over = false;
         s_mic_turn = turn;
@@ -1842,7 +1916,7 @@ void feed(const int16_t* pcm, size_t n) {
     } else if (!over_gate(pcm, n, ms)) {
         return;
     }
-    s_mic.insert(s_mic.end(), pcm, pcm + n);
+    mic_add(pcm, n);
     s_mic_captured += n;
     if (s_mic.size() > PREBUF_MAX) {
         // Held too long (a call that takes ages to connect): cut the pauses before dropping anything, and then
@@ -1912,6 +1986,7 @@ void cancel(uint32_t turn) {
         std::lock_guard<std::mutex> lk(s_mic_mu);
         s_mic_on = s_mic_over = false;
         s_mic.clear();
+        if (call_agent().empty()) std::vector<int16_t>().swap(s_mic);  // the call is down already: its buffer goes back
     }
     Msg* m = new Msg{Msg::Cancel};
     m->turn = turn;

@@ -672,13 +672,27 @@ Err poll_messages(const std::string& agent_id, const std::string& session_id, Cu
                   std::vector<BotMessage>* out) {
     Creds c = creds();
     if (c.token.empty()) return Err::Unauthorized;
-    cJSON* b = cJSON_CreateObject();
-    cJSON_AddStringToObject(b, "agentId", agent_id.c_str());
-    cJSON_AddStringToObject(b, "sessionId", session_id.c_str());
-    cJSON_AddNumberToObject(b, "limit", 20);
-    cJSON* res;
-    Err e = rpc(c, "GrokBotService", "ListGrokBotTranscriptEntries", b, &res);
-    if (e != Err::Ok) return e;
+    // A look at the newest row first: the chat's last 20 rows are 200 to 340 KB, and this is asked every 4 s while a
+    // bot owes an answer. Nothing new since the cursor (as a rule), or no cursor yet (only the newest row's place is
+    // wanted): that one row was all it took. Something new: the 20, as before. At -88 dBm the 20 every 4 s, over a
+    // call, left the call's own stream with nothing for half a minute (2026-12-02).
+    cJSON* res = nullptr;
+    for (int limit : {1, 20}) {
+        cJSON* b = cJSON_CreateObject();
+        cJSON_AddStringToObject(b, "agentId", agent_id.c_str());
+        cJSON_AddStringToObject(b, "sessionId", session_id.c_str());
+        cJSON_AddNumberToObject(b, "limit", limit);
+        Err e = rpc(c, "GrokBotService", "ListGrokBotTranscriptEntries", b, &res);
+        if (e != Err::Ok) return e;
+        if (limit != 1) break;
+        const uint32_t g = (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(res, "generation"));
+        uint64_t newest = 0;
+        const cJSON* r;
+        cJSON_ArrayForEach(r, cJSON_GetObjectItemCaseSensitive(res, "entries")) newest = std::max(newest, entry_seq(r));
+        if (!cur->seq || g != cur->generation || newest <= cur->seq) break;  // this row says it all
+        cJSON_Delete(res);
+        res = nullptr;
+    }
     const uint32_t gen = (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(res, "generation"));
     const bool fresh = !cur->seq || gen != cur->generation;
     std::vector<std::pair<uint64_t, const cJSON*>> rows;
