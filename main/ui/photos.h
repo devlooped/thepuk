@@ -51,6 +51,11 @@ constexpr const char* UPLOAD_KEY = "up:";
 // The bot's picture, nullptr if it has none (or it isn't downloaded yet). Call with the LVGL lock held; valid until
 // the next sync() swaps it, which also happens under the lock.
 const lv_image_dsc_t* get(const std::string& agent_id);
+// The bot's saved picture into memory, from flash (its upload first, else its service's), when it isn't there: no
+// network. For the moment the puck switches to an assistant whose pictures left memory while another was on the
+// screen: they show at once, not after the roster's next sync (which waits for the network, and may fail). False when
+// none is saved. Reads a file and decodes a picture: not on the LVGL task.
+bool show_saved(const std::string& agent_id);
 
 // agentId -> picture key (changes with the picture) for every bot with a picture, in memory or saved (the assistants
 // not in use too), for the setup page.

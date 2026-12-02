@@ -2030,6 +2030,16 @@ void switch_provider() {
     s_pending_roster = nullptr;
     s_pending_prov = nullptr;
     bots::use(p.roster_key());
+    // Their saved pictures at once, from flash: they left memory while another assistant was on the screen, and the
+    // sync that brings them back waits for the network (a puck showed Muse's coloured disc instead of its picture
+    // for seconds after every switch, and for good while Muse couldn't be reached, 2026-12-02).
+    {
+        int n = 0;
+        for (const Bot& b : bots::all()) {
+            if (n++ >= photos::MAX_SHOWN) break;
+            photos::show_saved(b.remote_id);
+        }
+    }
     s_sync_started = false;  // the next tick syncs the new provider once it's signed in and online
     on_bots_changed();
 }
@@ -2583,8 +2593,24 @@ bool select_bot_by_name(const std::string& name) {
             s_phase = Phase::Idle;
             audio::set_capture(false);
             audio::flush();
-            s_bot = b;
-            botlink::set_viewing(b.remote_id);
+            // Its page comes up too, as after a swipe: the screen stayed on another bot's page while this one
+            // was called, and whoever watched a test saw one bot answer for all of them (2026-12-02).
+            int idx = 0;
+            bool shown = false;
+            for (const Bot* v : bots::visible()) {
+                if (v->remote_id == b.remote_id) {
+                    shown = true;
+                    break;
+                }
+                idx++;
+            }
+            if (shown && !jarvis()) {
+                with_ui([&] { ui::go_to(idx, false); });
+                select_bot(idx);
+            } else {
+                s_bot = b;
+                botlink::set_viewing(b.remote_id);
+            }
             reset_view();
             found = true;
             return;

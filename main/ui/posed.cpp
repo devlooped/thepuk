@@ -215,8 +215,18 @@ bool pose(Entry& e, const lv_image_dsc_t* src, float sx, float sy, float rot, in
 
 void next_frame() { s_frame++; }
 
+// The pages are other ones now (another roster, another assistant): the poses go, and their buffers with them, up to
+// 280 KB each. Kept, the four of them held over a megabyte of PSRAM after a few swipes between bots, whatever
+// assistant was on the screen after: with ChatGPT's sphere beside them a puck had 209 KB left, and no call could
+// start (2026-12-02). The next page that needs one makes it again.
 void clear() {
-    for (Entry& e : s_e) e.used = false, e.src = nullptr;
+    for (Entry& e : s_e) {
+        e.used = false;
+        e.src = nullptr;
+        heap_caps_free(e.buf);
+        e.buf = nullptr;
+        e.cap = 0;
+    }
 }
 
 const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,

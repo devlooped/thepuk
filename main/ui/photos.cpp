@@ -813,4 +813,21 @@ const lv_image_dsc_t* get(const std::string& agent_id) {
     return it == s_cache.end() ? nullptr : it->second.img;
 }
 
+bool show_saved(const std::string& agent_id) {
+    {
+        board::LvLock lk;
+        if (get(agent_id)) return true;
+    }
+    if (s_dir.empty()) return false;
+    for (const char* ext : {UPLOADED, SERVICE}) {
+        Saved saved;
+        lv_image_dsc_t* img = nullptr;
+        if (load_file(file_for(agent_id, ext), &saved, &img) != Load::Ok || !img) continue;
+        board::LvLock lk;
+        show(agent_id, saved.key, img);
+        return true;
+    }
+    return false;
+}
+
 }  // namespace photos

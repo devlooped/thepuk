@@ -110,6 +110,9 @@ struct CustomScene {
     // every screen.
     int disc_r = 0;
     uint32_t ink = 0xFFFFFF;
+    // The scene stops showing (another assistant's screen takes over): what it holds only to draw may go, and comes
+    // back with its next tick. LVGL task. nullptr: it holds nothing worth giving back.
+    void (*leave)() = nullptr;
 };
 // For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
 // callback can only weaken the base class's answer (lv_event_set_cover_res), so this writes it. Only for an object

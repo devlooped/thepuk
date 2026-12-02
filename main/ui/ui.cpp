@@ -1735,6 +1735,7 @@ struct Rows {
         if (r.y2 >= r.y1) y1 = std::min(y1, r.y1), y2 = std::max(y2, r.y2);
     }
 };
+bool s_building = false;  // build() is cleaning the tileview (its scroll events must not look at the pages)
 Rows s_band_now, s_band_was;
 int s_band_x = 0;  // the tileview's scroll the band is for
 
@@ -1764,6 +1765,7 @@ void scroll_band() {
     s_band_was = s_band_now;
 }
 void scroll_band_cb(lv_event_t* e) {
+    if (s_building) return;
     if (!s_scrolling || s_notice || shade::shown() || wizard::shown() || tutorial::shown()) return;
     if (ext::full_swipe_repaint()) return;
     lv_area_t* a = (lv_area_t*)lv_event_get_param(e);
@@ -1799,6 +1801,7 @@ void ready_neighbours() {
 constexpr int SWIPE_PX = 40;
 
 void tv_event_cb(lv_event_t* e) {
+    if (s_building) return;  // build() is cleaning the tileview: its pages are gone
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_SCROLL_THROW_BEGIN) {
         // The finger lifted mid-drag. LVGL turns the page only past half the screen (233 px) or on a flick it
@@ -2098,8 +2101,13 @@ void init(const Callbacks& cb) {
 }
 
 void build() {
-    lv_obj_clean(s_tv);
+    // The pages first: cleaning the tileview scrolls it back to its start, and what listens to that scroll looks at
+    // the pages (rows_at), whose objects the cleaning has just deleted. Switching assistants from another bot's page
+    // than the first restarted the puck there (2026-12-02).
     s_pages.clear();
+    s_building = true;
+    lv_obj_clean(s_tv);
+    s_building = false;
     posed::clear();  // the pages' ready-made poses: other bots now
     // With no Grok Bot roster yet, show one grey placeholder so taps (sign in) still land.
     static const Bot placeholder = [] {
@@ -2194,7 +2202,9 @@ void set_scene(Scene s, const CustomScene* custom) {
         drop_pull();
         shade::close(false);
     }
+    const CustomScene* was = s_custom;
     s_custom = s == Scene::Custom ? custom : nullptr;
+    if (was && was != s_custom && was->leave) was->leave();
     if (s_custom) {
         s_custom_last = s_custom;
         // Its own timer, made the first time a provider's scene shows (a build or puck that never shows one has
