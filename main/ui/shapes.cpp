@@ -194,6 +194,29 @@ const lv_image_dsc_t* body(Shape shape, uint32_t rgb) {
     return &e->dsc;
 }
 
+// Every body made was kept for good: after a look at Grok Bot's three bots, a third of a megabyte stayed with them
+// whatever assistant was on the screen after, and with what the other assistants left the same way Grok Bot's calls
+// had no memory to start (2026-12-02, found by who had asked for each block still in use).
+void keep(const std::vector<std::pair<Shape, uint32_t>>& used) {
+    for (auto it = s_cache.begin(); it != s_cache.end();) {
+        bool stays = false;
+        for (const auto& u : used) {
+            if (it->first == (((uint64_t)u.first << 32) | (u.second & 0xFFFFFF))) {
+                stays = true;
+                break;
+            }
+        }
+        if (stays) {
+            ++it;
+            continue;
+        }
+        Entry* e = it->second;
+        heap_caps_free((void*)e->dsc.data);  // LVGL keeps no copy (its image cache is off, and the pixels are used as is)
+        delete e;
+        it = s_cache.erase(it);
+    }
+}
+
 float span(Shape shape) {
 #ifdef THEPUK_AVATARS
     if (is_app_shape(shape)) return av::SPAN;

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include "bots.h"
 #include "esp_err.h"
 #include "esp_http_server.h"
@@ -136,6 +137,9 @@ struct PageRenderer {
                       bool sending, float vis, const float* bars, int bar_count, uint32_t now_ms);
     uint32_t (*look)(Shape, const lv_image_dsc_t*, const PagePose&) = nullptr;
     bool (*prepare)(Shape, uint32_t) = nullptr;
+    // The pages are other ones now: only these bodies (shape and colour, `n` of them) stay, and what the renderer
+    // kept for the others goes back. None when the pages aren't this renderer's.
+    void (*keep)(const std::pair<Shape, uint32_t>* used, size_t n) = nullptr;
 };
 
 const PageRenderer* custom_page_renderer();

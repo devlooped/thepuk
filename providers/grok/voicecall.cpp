@@ -850,17 +850,18 @@ void flush_mic(bool force) {
 // The mic closes once server VAD says the user stopped, but the server may already have heard speech start again
 // (a pause mid-sentence). Without more audio it would wait forever for that segment to end: send silence so it can.
 void pad_silence() {
-    static const std::string frame = [] {
-        std::vector<int16_t> zeros(PAD_SAMPLES * MIC_SEND_RATE / RATE, 0);
-        return "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" +
-               util::base64((const uint8_t*)zeros.data(), zeros.size() * sizeof(int16_t)) + "\"}";
-    }();
-    static const std::string frame8 = [] {
+    if (!s_ready) return;
+    // Made when it is sent, once a turn: kept ready, the two frames held 85 KB for good after the first call.
+    std::string frame = "{\"type\":\"input_audio_buffer.append\",\"audio\":\"";
+    if (s_mic_ulaw) {
         std::vector<uint8_t> quiet(PAD_SAMPLES / 3, 0xff);  // mu-law silence
-        return "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + util::base64(quiet.data(), quiet.size()) +
-               "\"}";
-    }();
-    if (s_ready) send(s_mic_ulaw ? frame8 : frame);
+        frame += util::base64(quiet.data(), quiet.size());
+    } else {
+        std::vector<int16_t> zeros(PAD_SAMPLES * MIC_SEND_RATE / RATE, 0);
+        frame += util::base64((const uint8_t*)zeros.data(), zeros.size() * sizeof(int16_t));
+    }
+    frame += "\"}";
+    send(frame);
 }
 
 void mic_off() {
@@ -1027,6 +1028,13 @@ void on_audio(const std::string& b64) {
     }
     std::string raw;
     if (!util::base64_decode(b64, &raw) || raw.size() < 2) return;
+    // Its memory first: an allocation that fails restarts the puck, and a reply with a piece missing doesn't.
+    const size_t need = s_spk_ulaw ? raw.size() * 6 : raw.size();
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < need + 32 * 1024) {
+        ESP_LOGW(TAG, "no memory for %u KB of the reply's audio (largest free block %u KB): dropped",
+                 (unsigned)(need / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+        return;
+    }
     std::vector<int16_t> pcm;
     if (s_spk_ulaw) {
         ulaw8_to_pcm24(raw, &pcm);
@@ -1412,7 +1420,17 @@ void call_task(void*) {
                 case Msg::Start: on_start(m); break;
                 case Msg::Commit: on_commit(); break;
                 case Msg::Cancel: on_cancel(m); break;
-                case Msg::HangUp: hang_up("sleep", false); break;
+                case Msg::HangUp: {
+                    hang_up("sleep", false);
+                    // ...and with no call left to hang up, the buffer goes back all the same (a turn that began
+                    // since keeps its own: it is listening).
+                    std::lock_guard<std::mutex> lk(s_mic_mu);
+                    if (!s_mic_on && !s_mic_over) {
+                        std::vector<int16_t>().swap(s_mic);
+                        std::vector<int16_t>().swap(s_over_pre);
+                    }
+                    break;
+                }
                 case Msg::Text:
                     if (m->gen == s_gen.load() && s_sock) {
                         s_rx_bytes += m->text.size();
@@ -1994,6 +2012,19 @@ void cancel(uint32_t turn) {
     enqueue(m, 1000);
 }
 
-void hang_up() { enqueue(new Msg{Msg::HangUp}, 1000); }
+void hang_up() {
+    {
+        // Hanging up ends the listening too. The app hangs up without cancelling the turn that listened, and the
+        // mic's buffer (half a megabyte, kept for a turn that is still listening) stayed here for good: with the
+        // other assistants' the same way, a megabyte was gone after a call with each, Grok Bot's calls couldn't
+        // start and a reply's audio restarted the puck (2026-12-02).
+        std::lock_guard<std::mutex> lk(s_mic_mu);
+        s_mic_on = s_mic_over = false;
+        s_mic.clear();
+        std::vector<int16_t>().swap(s_over_pre);  // the talk-over's pre-roll (64 KB): nothing is over the bot now
+        if (call_agent().empty()) std::vector<int16_t>().swap(s_mic);  // the call is down already
+    }
+    enqueue(new Msg{Msg::HangUp}, 1000);
+}
 
 }  // namespace voicecall

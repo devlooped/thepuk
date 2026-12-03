@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 #include "bots.h"
 #include "lvgl.h"
 
@@ -18,6 +20,9 @@ constexpr int IMG_SIZE = 168;  // rasterized size; drawn scaled
 
 // Anti-aliased ARGB8888 body image for a shape/color pair (cached in PSRAM).
 const lv_image_dsc_t* body(Shape shape, uint32_t rgb);
+// The pages are other ones now: only these bodies stay (shape and colour, as given to body()), and the others'
+// memory goes back, 112 KB each. From the UI's task, and not while it draws.
+void keep(const std::vector<std::pair<Shape, uint32_t>>& used);
 
 struct EyeLayout {
     float w, h;        // eye size, fraction of body size

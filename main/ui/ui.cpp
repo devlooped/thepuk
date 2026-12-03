@@ -2117,6 +2117,7 @@ void build() {
     }();
     std::vector<const Bot*> roster = bots::visible();
     if (roster.empty()) roster.push_back(&placeholder);
+    std::vector<std::pair<Shape, uint32_t>> bodies;  // the ones these pages draw: the others' memory goes back
     int col = 0;
     for (const Bot* bp : roster) {
         const Bot& b = *bp;
@@ -2133,6 +2134,7 @@ void build() {
         } else {
             pg.members.push_back({b.shape, pg.color, b.tilt, b.remote_id});
         }
+        for (const Member& m : pg.members) bodies.push_back({m.shape, m.color});
         pg.tile = lv_tileview_add_tile(s_tv, col, 0, (lv_dir_t)(LV_DIR_LEFT | LV_DIR_RIGHT));
         lv_obj_set_user_data(pg.tile, (void*)(intptr_t)col);
         lv_obj_set_style_bg_opa(pg.tile, LV_OPA_TRANSP, 0);
@@ -2157,6 +2159,9 @@ void build() {
         s_pages.push_back(pg);
         col++;
     }
+    shapes::keep(bodies);
+    if (const ext::PageRenderer* r = ext::custom_page_renderer(); r && r->keep)
+        r->keep(bodies.data(), s_style == ui::PageStyle::Custom ? bodies.size() : 0);
     if (s_page >= (int)s_pages.size()) s_page = 0;
     if (!s_pages.empty()) lv_tileview_set_tile_by_index(s_tv, s_page, 0, LV_ANIM_OFF);
     reset_anim();
