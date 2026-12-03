@@ -16,6 +16,8 @@ body{margin:0;background:var(--bg);color:var(--text);font:17px/1.45 -apple-syste
 a{color:var(--accent);text-underline-offset:3px}
 .ic{width:24px;height:24px;flex:none}
 .hidden{display:none!important}
+.hosted .puck-only{display:none!important}  /* hosted in another app: no Wi-Fi, volume, brightness or sleep of its own */
+.qr{display:block;width:200px;height:200px;margin:6px 0;border-radius:10px}  /* a sign-in link to scan, the page on the device's own screen */
 .code{font:700 30px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;color:var(--text)}
 
 .top{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px 12px}
@@ -244,7 +246,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 </header>
 <nav class="tabs" aria-label="Sections">
  <div class="in" role="tablist">
-  <button class="tab" role="tab" id="t-network" aria-controls="p-network" aria-selected="false"><svg class="ic"><use href="#i-wifi"/></svg><span>Network</span><span class="dot hidden"></span></button>
+  <button class="tab puck-only" role="tab" id="t-network" aria-controls="p-network" aria-selected="false"><svg class="ic"><use href="#i-wifi"/></svg><span>Network</span><span class="dot hidden"></span></button>
   <button class="tab" role="tab" id="t-device" aria-controls="p-device" aria-selected="false"><svg class="ic"><use href="#i-puck"/></svg><span>Device</span><span class="dot hidden"></span></button>
   <button class="tab" role="tab" id="t-bots" aria-controls="p-bots" aria-selected="false"><svg class="ic"><use href="#i-bots"/></svg><span>Assistant</span><span class="dot hidden"></span></button>
  </div>
@@ -268,7 +270,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
   </div>
  </section>
  <!-- Network -->
- <section id="p-network" role="tabpanel" aria-labelledby="t-network" hidden>
+ <section id="p-network" class="puck-only" role="tabpanel" aria-labelledby="t-network" hidden>
   <div class="group">
    <h2>Saved networks</h2>
    <ul class="saved" id="saved"></ul>
@@ -298,27 +300,27 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
   <div class="group">
     <h2>Sound and screen</h2>
    <div class="list">
-    <div class="item slider"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="0" max="100" step="1"></div>
+    <div class="item slider puck-only"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="0" max="100" step="1"></div>
     <div class="item slider"><div class="lab"><label for="mic_gain">Mic sensitivity</label><span class="val" id="mic_gainV"></span></div><input id="mic_gain" type="range" min="0" max="42" step="3"></div>
-    <div class="item slider"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
+    <div class="item slider puck-only"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
     <div class="item slider"><div class="lab"><label for="speed">Speech speed</label><span class="val" id="speedV"></span></div><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></div>
     </div>
    </div>
-   <div class="group">
+   <div class="group puck-only">
     <h2>Conversation</h2>
     <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="toLabel">Interrupt by voice</span><span class="role" id="toHint">Talk over the bot to interrupt it, or tap</span></span><button type="button" class="switch" role="switch" id="talk_over" aria-checked="true" aria-labelledby="toLabel"></button></div>
     <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
     </div>
    </div>
-   <div class="group">
+   <div class="group puck-only">
     <h2>Sleep</h2>
     <div class="list">
     <div class="item"><label class="f" for="light_sleep_min">Light sleep after</label><select id="light_sleep_min"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="0">Never</option></select></div>
     <div class="item"><label class="f" for="deep_sleep_min">Deep sleep after</label><select id="deep_sleep_min"><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="0">Never</option></select></div>
     </div>
    </div>
-   <div class="group">
+   <div class="group puck-only">
     <h2>Screen lock</h2>
     <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="lkLabel">Lock with a PIN</span><span class="role" id="lkHint">The puck asks for a 4-digit PIN after it sleeps</span></span><button type="button" class="switch" role="switch" id="lkSwitch" aria-checked="false" aria-labelledby="lkLabel"></button></div>
@@ -336,7 +338,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <div class="item hidden" id="lkForgot"><span style="display:block;font-size:14px;color:var(--dim);line-height:1.5">Forgot the PIN? Flash the firmware again over USB with the flash erased. That erases its settings, so it starts as new.</span></div>
     </div>
    </div>
-   <div class="group">
+   <div class="group puck-only">
     <h2>Settings lock</h2>
     <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="slLabel">Lock the settings</span><span class="role" id="slHint">Anyone can talk to it; only an 8-digit PIN changes it</span></span><button type="button" class="switch" role="switch" id="slSwitch" aria-checked="false" aria-labelledby="slLabel"></button></div>
@@ -364,7 +366,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
  <section id="p-bots" role="tabpanel" aria-labelledby="t-bots" hidden>
   <div class="group" id="provGroup">
    <div class="list" id="provList" aria-label="Assistants"></div>
-   <p class="foot">Tap one to sign in or change its settings. The puck talks to one at a time; the others stay signed in. Long press the puck to switch there too.</p>
+   <p class="foot">Tap one to sign in or change its settings. The puck talks to one at a time; the others stay signed in.<span class="puck-only"> Long press the puck to switch there too.</span></p>
   </div>
   <div class="group pg hidden" id="provHead">
    <button type="button" class="back" id="provBack"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>Assistants</button>
@@ -413,8 +415,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 
 <script>
 const $=id=>document.getElementById(id);
-let S={},BOTS=[],PHOTOS={},SIDE=null,NET={},PROVS=[],ACC={},accTimer={},booted=false,scanned=false,pick=null,botTimer=0,hsTouched=false;
-const TABS=["network","device","bots"];
+let S={},BOTS=[],PHOTOS={},SIDE=null,NET={},PROVS=[],ACC={},accTimer={},qrFor={},booted=false,scanned=false,pick=null,botTimer=0,hsTouched=false;
+let TABS=["network","device","bots"];
 const SLIDERS={volume:v=>v+"%",brightness:v=>v+"%",speed:v=>(+v).toFixed(2)+"×",mic_gain:v=>v+" dB"};
 const SLEEPS=["light_sleep_min","deep_sleep_min"];
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -515,16 +517,42 @@ function fillSettings(){
  renderSaved();formState();
  $("api_key").placeholder=S.api_key_set?"Saved. Paste a new one to replace it":"xai-…";
 }
+// Hosted in another app (net.hosted): the host owns Wi-Fi, volume and brightness, updates as a whole, shows the page
+// full screen on its own screen and closes it itself (its X or back). net.device: what to call it.
+// (No ?. or ??: hosts can have old WebViews, Chrome 74, and one syntax they don't know leaves the whole page blank.)
+let NOUN="puck";
+function hostedMode(noun){
+ if(document.body.classList.contains("hosted"))return;
+ NOUN=noun||"device";
+ document.body.classList.add("hosted");TABS=TABS.filter(t=>t!=="network");
+ $("rebootBtn").textContent="Restart the puk";
+ // The page is written for the puck: hosted, it says the host's word for it, in what's drawn later too.
+ const fix=n=>{if(n.nodeType===3){const t=dev(n.nodeValue);if(t!==n.nodeValue)n.nodeValue=t;return}
+  if(n.nodeType!==1)return;
+  for(const a of ["aria-label","title","placeholder"])if(n.hasAttribute&&n.hasAttribute(a)){const v=n.getAttribute(a),t=dev(v);if(t!==v)n.setAttribute(a,t)}
+  for(const c of n.childNodes)fix(c)};
+ fix(document.body);
+ new MutationObserver(ms=>{for(const m of ms){if(m.type==="characterData")fix(m.target);else m.addedNodes.forEach(fix)}})
+  .observe(document.body,{childList:true,subtree:true,characterData:true});
+}
+const hosted=()=>document.body.classList.contains("hosted");
+function dev(t){return hosted()?t.replace(/\bpuck\b/g,NOUN).replace(/\bPuck\b/g,NOUN.charAt(0).toUpperCase()+NOUN.slice(1)):t}
+// A sign-in link as a QR code from the device (/api/qr): hosted, the page is on the device's own screen, and a phone
+// has to scan the link (the puck's page is already on your phone, which opens the link).
+function qrImg(p){return`<img class="qr" alt="QR code of the sign-in link" src="${esc(withS(`/api/qr/${encodeURIComponent(p)}?t=${Date.now()}`))}">`}
+// The QR already shown (kept across the refreshes, not fetched again), or a new one.
+function keepQr(id,p){const q=$(id).querySelector(".qr");return q?q.outerHTML:qrImg(p)}
 async function load(){
  try{
   const lseq=lkSeq,st=await api("/api/state"),lkept=NET.lock;
   if(st.locked){showLocked(st);return}
   unlockedView();
   S=st.settings;NET=st.net;if(lseq!==lkSeq)NET.lock=lkept;SIDE=st.sidebar||null;PHOTOS=st.photos||{};PROVS=st.providers||[];
+  if(NET.hosted)hostedMode(NET.device);
   if(!document.querySelector(".bots.sorting")){LIVE=st.bots;BOTS=shownBots()}
   renderStatus();fillSettings();renderProviders();renderBots();renderLock();attention();
   if(!booted){booted=true;const h=location.hash.slice(1);
-   showTab(TABS.includes(h)?h:(NET.setup||!NET.connected)?"network":"bots")}
+   showTab(TABS.includes(h)?h:(!hosted()&&(NET.setup||!NET.connected))?"network":"bots")}
   for(const p of PROVS)loadAccount(p.id);
   if(!inUse())loadRoster(P().id);
  }catch(e){
@@ -876,9 +904,12 @@ function renderAccount(){
  if(A.login==="waiting"){const url=webUrl(A.url),host=url.replace(/^https?:\/\//,"");
   // A sign-in with no page to open (pairing from a phone app): the provider's own words, then the code.
   if(A.prompt)s=`<span class="wait" style="flex-basis:100%">${esc(A.prompt)}</span>${A.code?`<span class="code">${esc(A.code)}</span>`:""}`;
-  else if(A.code){s=`<span class="wait" style="flex-basis:100%">Sign in at ${esc(host.split("/")[0])} and enter this code:</span><button type="button" class="code copy" data-act="copy" title="Copy the code" aria-label="Copy the code ${esc(A.code)}">${esc(A.code)}<svg class="ic"><use href="#i-copy"/></svg></button>`}
-  else s=`<span class="wait">Waiting for you to sign in…</span>`;
-  b=(url?`<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"${A.code?` data-act="copy-quiet"`:""}>Open the sign-in page</a>`:"")+
+  else if(A.code){s=hosted()?`<span>Scan with your phone (or open ${esc(host)}), sign in and enter this code:</span>${A.code!==qrFor[id]?qrImg(id):keepQr("acctStatus",id)}<span class="code">${esc(A.code)}</span>`
+    :`<span class="wait" style="flex-basis:100%">Sign in at ${esc(host.split("/")[0])} and enter this code:</span><button type="button" class="code copy" data-act="copy" title="Copy the code" aria-label="Copy the code ${esc(A.code)}">${esc(A.code)}<svg class="ic"><use href="#i-copy"/></svg></button>`;
+   qrFor[id]=A.code}
+  else s=hosted()?`<span>Scan with your phone to sign in:</span>${keepQr("acctStatus",id)}`
+   :`<span class="wait">Waiting for you to sign in…</span>`;
+  b=(url&&!hosted()?`<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"${A.code?` data-act="copy-quiet"`:""}>Open the sign-in page</a>`:"")+
    `<button class="btn" data-act="acct" data-a="cancel">Cancel</button>`}
  else if(A.linked){s=`<span class="badge ok">Signed in</span>`+(A.sync==="syncing"?`<span style="color:var(--dim)">Syncing…</span>`:"")+err+facts(p,A);
   b=((p.caps||{}).many_assistants?`<button class="btn" data-act="acct" data-a="sync"${A.sync==="syncing"?" disabled":""}>Sync bots</button>`:"")+
