@@ -955,13 +955,13 @@ std::string scan_json() {
         const char* ssid = (const char*)recs[i].ssid;
         if (!*ssid) continue;
         bool dup = false;
-        cJSON* it;
-        cJSON_ArrayForEach(it, arr) {
-            if (!strcmp(cJSON_GetObjectItem(it, "ssid")->valuestring, ssid)) dup = true;
-        }
+        for (int j = 0; j < i && !dup; j++) dup = !strcmp((const char*)recs[j].ssid, ssid);
         if (dup) continue;
         cJSON* o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "ssid", ssid);
+        if (!cJSON_AddStringToObject(o, "ssid", ssid)) {  // out of memory: leave this one out
+            cJSON_Delete(o);
+            continue;
+        }
         cJSON_AddNumberToObject(o, "rssi", recs[i].rssi);
         cJSON_AddBoolToObject(o, "secure", recs[i].authmode != WIFI_AUTH_OPEN);
         cJSON_AddItemToArray(arr, o);
