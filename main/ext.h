@@ -43,6 +43,11 @@ void on_task_relayed();
 void on_reply_audio(uint32_t ms);
 // A turn's reply started to play, whatever the assistant (its first sentence; app task).
 void on_reply();
+// How each conversation the person opened (a tap on the idle screen) went, for an extension that counts them: Started
+// when it opens, then one end: Answered once a reply has started to play in it, Failed when it ended in an error before
+// any reply, Quiet when it ended with neither (nobody spoke, or the person left first). App task.
+enum class Conversation { Started, Answered, Failed, Quiet };
+void on_conversation(Conversation what);
 
 // ---- Crash reports (crash.h) ----
 // The puck restarted after a crash and its record was just written (crash::record(); the core dump: crash::read_dump()).

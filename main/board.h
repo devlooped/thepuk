@@ -29,6 +29,7 @@ void set_ref_gain(int db);        // the reference slot's own gain; 0..36 dB
 int battery_mv();       // last reading (every 5 s), 0 if none
 int battery_percent();  // 0..100, -1 without a battery (main/battery.h)
 bool charging();        // the charger's status pin: true while it charges, false on battery and once full
+bool on_cable();        // the cable is in: charging, or the battery full with the charger stopped (battery::Level)
 bool boot_button_down();
 void set_ui_task_priority(int priority);
 

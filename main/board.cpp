@@ -102,6 +102,7 @@ uint32_t batt_keep_check(const BattKeep& k) {
 }
 std::atomic<int> s_batt_mv{0};
 std::atomic<int> s_batt_pct{-1};
+std::atomic<bool> s_batt_full{false};  // battery::Level::full(): on the cable with the charger stopped
 
 const sh8601_lcd_init_cmd_t kLcdInit[] = {
     {0xFE, (uint8_t[]){0x00}, 1, 0},
@@ -385,6 +386,7 @@ void battery_sample(void*) {
     const bool chg = gpio_get_level(PIN_CHARGE) == 0;
     s_batt_mv = mv;
     s_batt_pct = s_batt.update(esp_timer_get_time() / 1000, mv, chg);
+    s_batt_full = s_batt.full();
     s_batt_keep.magic = BATT_KEEP_MAGIC;
     s_batt_keep.saved = s_batt.save();
     s_batt_keep.check = batt_keep_check(s_batt_keep);
@@ -696,6 +698,7 @@ void set_ref_gain(int db) {
 int battery_mv() { return s_batt_mv.load(); }
 
 bool charging() { return gpio_get_level(PIN_CHARGE) == 0; }
+bool on_cable() { return charging() || s_batt_full.load(); }
 
 int battery_percent() { return s_batt_pct.load(); }
 void set_ui_task_priority(int priority) {

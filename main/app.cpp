@@ -85,6 +85,8 @@ Bot s_bot;  // empty remote_id = no bots yet (placeholder page)
 Phase s_phase = Phase::Idle;
 float s_send_shown = -1;  // the sending progress last given to the screen (-1: not sending)
 std::atomic<bool> s_call_open{false};  // a voice call is connected, as of the last app tick (read by net's radio timer)
+// A conversation the person opened is on (ext::on_conversation): whether a reply played in it, whether it failed.
+bool s_convo = false, s_convo_replied = false, s_convo_failed = false;
 bool s_heard = false;
 uint32_t s_listen_deadline = 0;
 // Safety net: a turn that hears nothing from the bot for this long while thinking gives up. (On a call whose cancel
@@ -652,6 +654,7 @@ void select_bot(int idx) {
 
 void fail(const char* msg) {
     ESP_LOGW(TAG, "%s", msg);
+    if (s_convo && !s_convo_replied) s_convo_failed = true;
     go_idle();
     reset_view();
     set_status(msg, 4000);
@@ -760,8 +763,25 @@ void update_levels() {
 
 // ------------------------------------------------------------- handlers ---
 
+// The end of a conversation the person opened (the app's tick, once it's idle again): how it went.
+void convo_close() {
+    if (!s_convo) return;
+    s_convo = false;
+    ext::on_conversation(s_convo_replied  ? ext::Conversation::Answered
+                         : s_convo_failed ? ext::Conversation::Failed
+                                          : ext::Conversation::Quiet);
+}
+
+void convo_open() {
+    convo_close();
+    s_convo = true;
+    s_convo_replied = s_convo_failed = false;
+    ext::on_conversation(ext::Conversation::Started);
+}
+
 // Sleep only when nothing needs the puck: idle, no notice, not charging (on the cable the battery doesn't matter,
-// and the USB console stays up), no voice call, the setup page not in use.
+// and the USB console stays up), no voice call, the setup page not in use. Deep sleep also waits for the cable to go
+// (board::on_cable(): full with the charger stopped counts too), so a puck on its charger stays on Wi-Fi.
 bool can_sleep() {
     if (!ext::has_sleep() || !ext::can_sleep()) return false;
     return s_phase == Phase::Idle && s_notice == Notice::None && !board::charging() && !net::radio_kept_awake() &&
@@ -1136,7 +1156,10 @@ void on_tap() {
         case Phase::Idle:
             // Muted (the quick panel's Mute) the conversation starts all the same, with nothing going up: the call's
             // Mute shows lit, a tap on it to talk. Without the pill (call_buttons off), the badge does that.
-            if (preflight()) start_listen(true);
+            if (preflight()) {
+                convo_open();
+                start_listen(true);
+            }
             break;
         // In a conversation a tap never ends it: a hand holding the puck touches the screen too easily. The call's
         // Hang up button does (on_action), or nobody talking for the listen window.
@@ -1481,6 +1504,7 @@ void on_link(botlink::Event* ev) {
             s_segs.push_back(std::move(seg));
             if (!s_spoke) ext::on_reply();
             s_spoke = true;
+            if (s_convo) s_convo_replied = true;
             if (s_phase == Phase::Think || s_phase == Phase::Listen) {
                 if (!talk_over()) {
                     audio::set_capture(false);
@@ -1824,6 +1848,7 @@ void tick() {
             fail(done.c_str());
         }
     }
+    if (s_convo && s_phase == Phase::Idle) convo_close();
     if (s_phase == Phase::Idle && s_pending_roster) {
         std::vector<Bot>* r = s_pending_roster;
         s_pending_roster = nullptr;
@@ -1919,7 +1944,7 @@ void tick() {
             doze_enter();
         }
         if (st.deep_sleep_min > 0 && now_ms() - s_last_touch > (uint32_t)st.deep_sleep_min * 60000u && can_sleep() &&
-            !botlink::work_pending())
+            !board::on_cable() && !botlink::work_pending())
             deep_sleep();
     }
 

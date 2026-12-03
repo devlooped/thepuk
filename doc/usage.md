@@ -109,7 +109,8 @@ Screen dims after 2 minutes idle. Default timers (configurable on the **Device**
 - **Light sleep (10 min):** screen, speaker, and mic power down while Wi-Fi stays connected so incoming task results still arrive. Tap or press BOOT to wake immediately.
 - **Deep sleep (1 hour):** full low-power sleep once no tasks are pending. Tap or press BOOT to restart in a few seconds.
 
-Neither sleep activates while charging, during setup/sign-in, or while the setup page is active.
+Neither sleep activates while charging, during setup/sign-in, or while the setup page is active. Deep sleep also waits
+for the cable to come out: a puck on its charger with the battery full stays in light sleep, on Wi-Fi.
 
 ## First-run tutorial
 

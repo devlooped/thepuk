@@ -22,6 +22,9 @@ public:
     // Returns the level to show, 0..100, or -1 without a battery.
     int update(int64_t now_ms, int mv, bool charging);
     int level() const { return shown_; }
+    // The charger stopped with the battery full and its voltage still up: the cable is in, though the charger's pin
+    // says "not charging".
+    bool full() const { return full_; }
 
     // What survives a restart (an update, a crash): carried in memory the restart leaves alone (board.cpp), so a
     // puck that restarts on the cable keeps its level and the measured charge lift instead of guessing.
