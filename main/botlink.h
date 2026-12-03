@@ -54,6 +54,20 @@ bool call_open();                                // a voice call is connected, e
 float send_progress();  // voice call: you stopped talking and 0..1 of it has gone up; -1 otherwise (provider.h)
 bool call_ready();                               // and set up: the mic reaches the server
 void hang_up();                                  // close the voice call now (sleep)
+// A call's check: whether a call with a bot can be set up now, without a conversation. check_begin() opens the active
+// provider's voice session as a turn would, with the mic closed, and returns the check's id; 0 with *err (short) when
+// a turn or another check is on, or the provider can't call. check_state() follows it. check_end() hangs up, unless a
+// turn took the call over meanwhile (start(): the check gives way to it). The check's events never reach the handler.
+// check_begin() and check_end() on the task that starts the turns; check_state() on any.
+enum class Check {
+    Pending,  // the call is being set up
+    Ready,    // it is set up: the mic would reach the server
+    Failed,   // it couldn't be (*err; *auth: the provider's sign-in no longer works)
+    Gone,     // not this check any more: a turn started, the call was hung up, or it was ended
+};
+uint32_t check_begin(const Bot& bot, std::string* err);
+Check check_state(uint32_t id, std::string* err = nullptr, bool* auth = nullptr);
+void check_end(uint32_t id);
 std::vector<std::string> news();                 // bots with a task answer waiting
 bool work_pending();                             // a task or an owed answer still on its way
 void set_viewing(const std::string& agent_id);   // the bot whose page is shown

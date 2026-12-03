@@ -2411,6 +2411,44 @@ void run_on_app(const std::function<void()>& fn) { ::run_on_app(fn); }
 
 void request_sync() { s_sync_wanted = true; }  // the app's next tick syncs, once no other sync runs
 
+CallCheck check_call(uint32_t timeout_ms) {
+    CallCheck r;
+    uint32_t id = 0;
+    ::run_on_app([&] {
+        if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
+        provider::Provider& p = provider::active();
+        r.assistant = p.id();
+        if (!net::connected()) r.error = "The puck isn't on Wi-Fi";
+        else if (s_standby || keypad_up()) r.busy = true, r.error = s_standby ? "The puck is in standby" : "The puck is locked";
+        else if (s_phase != Phase::Idle || s_turn) r.busy = true, r.error = "A conversation is on";
+        else if (!allowed(p)) r.error = std::string(p.name()) + " isn't turned on for this puck";
+        else if (!linked(p)) r.error = std::string("Sign in to ") + p.name();
+        else if (!have_bot()) r.error = p.no_assistant_hint();
+        else {
+            wake_screen();  // as a tap: the audio is on again after a light sleep
+            r.bot = s_bot.name;
+            id = botlink::check_begin(s_bot, &r.error);
+            if (!id && botlink::current()) r.busy = true;
+        }
+    });
+    if (!id) return r;
+    const uint32_t t0 = now_ms();
+    botlink::Check st = botlink::Check::Pending;
+    while (st == botlink::Check::Pending && now_ms() - t0 < timeout_ms) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        st = botlink::check_state(id, &r.error, &r.auth);
+    }
+    r.ms = now_ms() - t0;
+    ::run_on_app([&] { botlink::check_end(id); });
+    if (st == botlink::Check::Ready) r.ok = true;
+    else if (st == botlink::Check::Gone) r.busy = true, r.error = "A conversation started";
+    else if (st == botlink::Check::Pending) r.error = "The call took too long to set up";
+    else if (r.error.empty()) r.error = "Couldn't start the voice call";
+    ESP_LOGI(TAG, "call check: %s in %u ms%s%s", r.ok ? "ready" : "not ready", (unsigned)r.ms, r.error.empty() ? "" : ": ",
+             r.error.c_str());
+    return r;
+}
+
 void post_ext(int code) {
     Ev* e = new Ev{Ev::Ext};
     e->i = code;

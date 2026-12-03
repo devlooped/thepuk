@@ -87,8 +87,26 @@ struct Say {
 
 bool live(uint32_t turn) { return turn && s_turn.load() == turn; }
 
+// A call's check (check_begin): its turn, 0 when none runs, and how it failed (s_check_mu).
+std::atomic<uint32_t> s_check{0};
+std::mutex s_check_mu;
+bool s_check_failed = false, s_check_auth = false;
+std::string s_check_err;
+
+void check_failed(const std::string& why, bool auth) {
+    std::lock_guard<std::mutex> lk(s_check_mu);
+    if (s_check_failed) return;  // the first reason is the one
+    s_check_failed = true;
+    s_check_auth = auth;
+    s_check_err = why;
+}
+
 void post(Event::Type type, uint32_t turn, const std::string& text = {}, uint32_t start = 0, uint32_t samples = 0,
           bool auth = false) {
+    if (turn && turn == s_check.load()) {  // a call's check: nobody talks, so only a failure counts
+        if (type == Event::Error) check_failed(text, auth);
+        return;
+    }
     if (!s_handler) return;
     Event* e = new Event{type};
     e->turn = turn;
@@ -582,6 +600,7 @@ uint32_t vc_adopt(const std::string& agent) {
 bool have_key() { return !settings::get().api_key.empty(); }
 
 void vc_fallback(uint32_t turn) {
+    if (turn && turn == s_check.load()) return check_failed("Couldn't start the voice call", false);  // the call is what's checked
     if (!prov().caps().classic_fallback || !have_key()) {  // no classic path without an xAI key
         if (live(turn)) post(Event::Error, turn, "Couldn't start the voice call");
         return;
@@ -621,6 +640,8 @@ void init(Handler h) {
 }
 
 uint32_t start(const Bot& bot) {
+    // A call's check gives way: the call it was setting up serves this turn.
+    if (const uint32_t was = s_check.exchange(0)) prov().cancel(was);
     provider::Provider& p = provider::active();
     uint32_t turn;
     const bool rt = p.usable();
@@ -740,7 +761,75 @@ bool voice_call() { return s_rt.load(); }
 bool call_open() { return prov().call_open(); }
 float send_progress() { return s_rt.load() ? prov().send_progress() : -1; }
 bool call_ready() { return prov().call_ready(); }
+
+uint32_t check_begin(const Bot& bot, std::string* err) {
+    std::string why;
+    if (!err) err = &why;
+    provider::Provider& p = provider::active();
+    if (!p.usable()) {
+        *err = p.linked() ? std::string("Couldn't start the voice call") : std::string("Sign in to ") + p.name();
+        return 0;
+    }
+    uint32_t turn;
+    {
+        std::lock_guard<std::mutex> lk(s_mu);
+        if (s_turn.load() || s_check.load()) {
+            *err = "A conversation is on";
+            return 0;
+        }
+        turn = ++s_seq;
+        if (!turn) turn = ++s_seq;
+        s_bot = bot;
+        s_stt = Stt::Abort;
+        s_rt = true;
+        s_prov = &p;
+        {
+            std::lock_guard<std::mutex> ck(s_check_mu);
+            s_check_failed = s_check_auth = false;
+            s_check_err.clear();
+        }
+        s_check = turn;
+        s_turn = turn;
+    }
+    ESP_LOGI(TAG, "call check %u with %s", (unsigned)turn, bot.name.c_str());
+    p.start(turn, bot);
+    return turn;
+}
+
+Check check_state(uint32_t id, std::string* err, bool* auth) {
+    if (!id || s_check.load() != id) return Check::Gone;
+    {
+        std::lock_guard<std::mutex> lk(s_check_mu);
+        if (s_check_failed) {
+            if (err) *err = s_check_err;
+            if (auth) *auth = s_check_auth;
+            return Check::Failed;
+        }
+    }
+    if (!live(id)) return Check::Gone;
+    return prov().call_ready() ? Check::Ready : Check::Pending;
+}
+
+void check_end(uint32_t id) {
+    uint32_t want = id;
+    if (!id || !s_check.compare_exchange_strong(want, 0)) return;  // a turn took the call over, or it was hung up
+    if (!live(id)) return;
+    cancel();
+    hang_up();
+    audio::flush();  // an assistant that greets as its call comes up may have queued its first words
+}
+
 void hang_up() {
+    // A call's check ends with its call (check_state(): Gone).
+    if (const uint32_t was = s_check.exchange(0)) {
+        bool mine;
+        {
+            std::lock_guard<std::mutex> lk(s_mu);
+            mine = s_turn.load() == was;
+            if (mine) s_turn = 0;
+        }
+        if (mine) prov().cancel(was);
+    }
     prov().hang_up();
     s_prov = nullptr;  // the next turn goes to the active provider (it may have changed)
 }

@@ -60,6 +60,20 @@ void refresh_quick();
 // Any task.
 void request_sync();
 
+// Whether a call with the assistant in use can be set up now, without a conversation: its voice session is opened as
+// a tap would, with the mic closed, and hung up once it is ready (botlink::check_begin). For a setup page that says
+// the puck works before anyone has talked to it. Blocking, up to timeout_ms; not from the app task.
+struct CallCheck {
+    bool ok = false;
+    bool busy = false;      // not checked: a conversation is on or started meanwhile, or the puck is locked or in standby
+    bool auth = false;      // the assistant's sign-in no longer works
+    std::string error;      // short, for a person ("" when ok)
+    uint32_t ms = 0;        // how long the call took to set up
+    std::string assistant;  // its id
+    std::string bot;        // the bot the call was with
+};
+CallCheck check_call(uint32_t timeout_ms = 20000);
+
 // Programmatic control & inspection.
 struct StatusSnapshot {
     const char* phase = "idle";
