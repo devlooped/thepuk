@@ -239,7 +239,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 </svg>
 
 <header class="top">
- <h1 class="brand"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#0e0c17" stroke="#9b7cff" stroke-width="7"/><rect x="22" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/><rect x="34.1" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="46.25" y="26.5" width="7.5" height="47" rx="3.75" fill="#5cf2c6"/><rect x="58.4" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="70.5" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/></svg>the puk</h1>
+ <h1 class="brand" data-brand><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#0e0c17" stroke="#9b7cff" stroke-width="7"/><rect x="22" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/><rect x="34.1" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="46.25" y="26.5" width="7.5" height="47" rx="3.75" fill="#5cf2c6"/><rect x="58.4" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="70.5" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/></svg>the puk</h1>
  <div class="chips" id="status" aria-live="polite"><span class="chip">Connecting to the puk…</span></div>
  <div class="banner hidden" id="banner" role="status"></div>
  <div class="banner hidden" id="slBar" role="status"><span><b>Settings locked for guests.</b> Unlocked on this page.</span> <button type="button" class="btn sm" id="slEnd">Lock this page</button></div>
@@ -358,7 +358,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    </div>
   </div>
   <div class="group">
-   <button class="btn" id="rebootBtn" style="width:100%">Restart puk</button>
+   <button class="btn" id="rebootBtn" data-brand style="width:100%">Restart puk</button>
   </div>
  </section>
 
@@ -527,7 +527,9 @@ function hostedMode(noun){
  document.body.classList.add("hosted");TABS=TABS.filter(t=>t!=="network");
  $("rebootBtn").textContent="Restart the puk";
  // The page is written for the puck: hosted, it says the host's word for it, in what's drawn later too.
- const fix=n=>{if(n.nodeType===3){const t=dev(n.nodeValue);if(t!==n.nodeValue)n.nodeValue=t;return}
+ // The brand ("the puk") and Restart (it restarts the puk, not the device) keep the word: data-brand.
+ const keep=n=>{const e=n.nodeType===1?n:n.parentElement;return !!(e&&e.closest("[data-brand]"))};
+ const fix=n=>{if(keep(n))return;if(n.nodeType===3){const t=dev(n.nodeValue);if(t!==n.nodeValue)n.nodeValue=t;return}
   if(n.nodeType!==1)return;
   for(const a of ["aria-label","title","placeholder"])if(n.hasAttribute&&n.hasAttribute(a)){const v=n.getAttribute(a),t=dev(v);if(t!==v)n.setAttribute(a,t)}
   for(const c of n.childNodes)fix(c)};
