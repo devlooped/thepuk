@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include "portal.h"
+#include "provider.h"
 #include "util.h"
 
 extern const char portal_html_start[] asm("_binary_portal_html_start");
@@ -103,8 +104,18 @@ const char* portal_device_noun() { return "puck"; }
 bool portal_trusted(httpd_req_t*) { return true; }
 bool is_extra_secret_blob(const char*) { return false; }
 
-const PageRenderer* custom_page_renderer() { return nullptr; }
-bool custom_shape_from_str(const char*, Shape*) { return false; }
-const char* custom_shape_to_str(Shape) { return "circle"; }
+// The pages an assistant draws itself (Provider::page_renderer()), and its avatars' words in the saved roster.
+const PageRenderer* custom_page_renderer() { return provider::active().page_renderer(); }
+bool custom_shape_from_str(const char* s, Shape* out) {
+    for (provider::Provider* p : provider::all())
+        if (const PageRenderer* r = p->page_renderer(); r && r->shape_from_key && r->shape_from_key(s, out)) return true;
+    return false;
+}
+const char* custom_shape_to_str(Shape s) {
+    for (provider::Provider* p : provider::all())
+        if (const PageRenderer* r = p->page_renderer(); r && r->shape_key)
+            if (const char* k = r->shape_key(s)) return k;
+    return "circle";
+}
 
 }  // namespace ext

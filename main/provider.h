@@ -18,6 +18,10 @@
 #include "bots.h"
 #include "ui.h"
 
+namespace ext {
+struct PageRenderer;  // ext.h
+}
+
 namespace provider {
 
 struct Caps {
@@ -216,6 +220,9 @@ public:
     // How the bot pages (Scene::Bots) draw each bot: built-in avatars, or an extension renderer (Custom).
     virtual ui::PageStyle page_style() { return ui::PageStyle::Grok; }
     virtual const char* page_style_name() { return "default"; }
+    // An assistant that draws its bot pages itself (page_style() Custom): its renderer (ext.h). None: the
+    // extension's (ext::custom_page_renderer()).
+    virtual const ext::PageRenderer* page_renderer() { return nullptr; }
     // The screen it draws itself, when scene() is ui::Scene::Custom.
     virtual const ui::CustomScene* custom_scene() { return nullptr; }
 

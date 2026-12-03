@@ -85,6 +85,10 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
                 esp_http_client_set_timeout_ms(s_kept, req.timeout_ms);
                 esp_http_client_set_user_data(s_kept, resp);
                 esp_http_client_delete_all_headers(s_kept);
+                // That took the headers esp_http_client_init() set too, and set_url() sets Host again only for a
+                // new host: put them back, or the request goes out without a Host (a 400 from most servers).
+                esp_http_client_set_header(s_kept, "Host", host.substr(host.find("://") + 3).c_str());
+                esp_http_client_set_header(s_kept, "User-Agent", "ESP32 HTTP Client/1.0");
                 c = s_kept;
             }
             s_kept_busy = kept = true;
@@ -161,10 +165,15 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
     } while (false);
     free(buf);
     esp_http_client_close(c);
-    if (kept) {
+    if (kept && rc >= 0) {
         std::lock_guard<std::mutex> lk(s_kept_mu);
         s_kept = c;
         s_kept_host = host;
+        s_kept_busy = false;
+    } else if (kept) {  // a client that failed isn't kept: the next request makes a new one
+        esp_http_client_cleanup(c);
+        std::lock_guard<std::mutex> lk(s_kept_mu);
+        if (s_kept == c) s_kept = nullptr;
         s_kept_busy = false;
     } else {
         esp_http_client_cleanup(c);

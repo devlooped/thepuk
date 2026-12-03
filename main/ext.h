@@ -145,6 +145,11 @@ struct PageRenderer {
     // The pages are other ones now: only these bodies (shape and colour, `n` of them) stay, and what the renderer
     // kept for the others goes back. None when the pages aren't this renderer's.
     void (*keep)(const std::pair<Shape, uint32_t>* used, size_t n) = nullptr;
+    // The avatars it brings, when it has some of its own (an assistant's renderer, Provider::page_renderer()): the
+    // saved roster's word for one and back, and the colour one comes in when nothing else says.
+    bool (*shape_from_key)(const char* key, Shape* out) = nullptr;
+    const char* (*shape_key)(Shape) = nullptr;
+    uint32_t (*shape_colour)(Shape) = nullptr;
 };
 
 const PageRenderer* custom_page_renderer();
