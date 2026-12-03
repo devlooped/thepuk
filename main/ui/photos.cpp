@@ -689,12 +689,12 @@ void erase() {
 
 bool upload(const std::string& owner, const std::string& agent_id, const std::string& bytes, std::string* err) {
     if (s_dir.empty()) {
-        *err = "This puck has no room for pictures yet: flash it over USB once";
+        *err = "This puk has no room for pictures yet: flash it over USB once";
         return false;
     }
     lv_image_dsc_t* img = decode(bytes, IMG_SIZE);
     if (!img) {
-        *err = "The puck can't read this picture";
+        *err = "The puk can't read this picture";
         return false;
     }
     uint32_t h = 2166136261u;  // the key changes with the picture: the setup page asks for the new one
@@ -704,7 +704,7 @@ bool upload(const std::string& owner, const std::string& agent_id, const std::st
     const std::string key = std::string(UPLOAD_KEY) + k;
     if (!save(file_for(agent_id, UPLOADED), Saved{agent_id, key, owner}, img)) {
         free_image(img);
-        *err = "No room on the puck for another picture";
+        *err = "No room on the puk for another picture";
         return false;
     }
     ESP_LOGI(TAG, "%s: picture uploaded (%u KB, %d px)", agent_id.c_str(), (unsigned)(bytes.size() / 1024),

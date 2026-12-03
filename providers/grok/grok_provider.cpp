@@ -252,7 +252,7 @@ public:
     std::string no_assistant_hint() override { return "Create a bot in the Grok Bot app"; }
     std::string chief_label() override { return "Chief in the Grok Bot app"; }
     std::string unlink_confirm() override {
-        return "Sign out of Grok Bot? Its bots are removed from the puck (they stay in the app).";
+        return "Sign out of Grok Bot? Its bots are removed from the puk (they stay in the app).";
     }
 
     // ---- the screen ----

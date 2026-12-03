@@ -100,7 +100,7 @@ std::string portal_net_extra_json() { return {}; }
 std::string portal_state_extra_json() { return {}; }
 int portal_extra_route_count() { return 0; }
 void portal_register_routes(httpd_handle_t, const net::Callbacks&) {}
-const char* portal_device_noun() { return "puck"; }
+const char* portal_device_noun() { return "puk"; }
 bool portal_trusted(httpd_req_t*) { return true; }
 bool is_extra_secret_blob(const char*) { return false; }
 

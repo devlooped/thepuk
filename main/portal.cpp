@@ -561,7 +561,7 @@ bool allowed(httpd_req_t* req, Need need) {
 esp_err_t refuse(httpd_req_t* req) {
     ESP_LOGI(TAG, "settings lock: %s refused", req->uri);
     httpd_resp_set_status(req, "403 Forbidden");
-    return send_json(req, "{\"ok\":false,\"locked\":true,\"error\":\"This puck is locked by its owner.\"}");
+    return send_json(req, "{\"ok\":false,\"locked\":true,\"error\":\"This puk is locked by its owner.\"}");
 }
 
 esp_err_t send_json(httpd_req_t* req, const std::string& body) {

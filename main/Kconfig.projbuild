@@ -18,10 +18,10 @@ menu "thepuk"
             Anything compiled in here ends up in the firmware image.
 
     config THEPUK_AP_PASSWORD
-        string "Setup hotspot password (empty = random per puck)"
+        string "Setup hotspot password (empty = random per puk)"
         default ""
         help
-            Empty: each puck makes its own random password the first time, keeps it in NVS, and puts it only
+            Empty: each puk makes its own random password the first time, keeps it in NVS, and puts it only
             in the setup QR code (hold the setup screen to see it). 8+ characters: that fixed password.
             1-7 characters: an open hotspot (no password).
 

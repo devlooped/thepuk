@@ -240,7 +240,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 
 <header class="top">
  <h1 class="brand"><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="#0e0c17" stroke="#9b7cff" stroke-width="7"/><rect x="22" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/><rect x="34.1" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="46.25" y="26.5" width="7.5" height="47" rx="3.75" fill="#5cf2c6"/><rect x="58.4" y="34" width="7.5" height="32" rx="3.75" fill="#f2f0f8"/><rect x="70.5" y="42" width="7.5" height="16" rx="3.75" fill="#f2f0f8"/></svg>the puk</h1>
- <div class="chips" id="status" aria-live="polite"><span class="chip">Connecting to the puck…</span></div>
+ <div class="chips" id="status" aria-live="polite"><span class="chip">Connecting to the puk…</span></div>
  <div class="banner hidden" id="banner" role="status"></div>
  <div class="banner hidden" id="slBar" role="status"><span><b>Settings locked for guests.</b> Unlocked on this page.</span> <button type="button" class="btn sm" id="slEnd">Lock this page</button></div>
 </header>
@@ -256,8 +256,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
  <!-- The settings lock (doc/settings-lock.md): what the page shows without its PIN -->
  <section id="p-locked" class="hidden" aria-labelledby="slTitle">
   <div class="group">
-   <h2 id="slTitle">This puck is locked by its owner</h2>
-   <p class="foot" id="slAway">To change it, open its setup page from the puck: hold its top button for 5 seconds, type the settings PIN, and scan the QR.</p>
+   <h2 id="slTitle">This puk is locked by its owner</h2>
+   <p class="foot" id="slAway">To change it, open its setup page from the puk: hold its top button for 5 seconds, type the settings PIN, and scan the QR.</p>
    <div class="list hidden" id="slPinForm">
     <div class="item">
      <label class="f" for="slPin">Settings PIN</label>
@@ -266,7 +266,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
      <div class="actions"><button class="btn primary" id="slUnlock">Unlock</button></div>
     </div>
    </div>
-   <p class="foot hidden" id="slWifiNote">You can add a Wi-Fi network for the puck below. To switch between the networks it knows, use Wi-Fi in its quick panel.</p>
+   <p class="foot hidden" id="slWifiNote">You can add a Wi-Fi network for the puk below. To switch between the networks it knows, use Wi-Fi in its quick panel.</p>
   </div>
  </section>
  <!-- Network -->
@@ -323,7 +323,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    <div class="group puck-only">
     <h2>Screen lock</h2>
     <div class="list">
-    <div class="item hsrow"><span class="who"><span class="name" id="lkLabel">Lock with a PIN</span><span class="role" id="lkHint">The puck asks for a 4-digit PIN after it sleeps</span></span><button type="button" class="switch" role="switch" id="lkSwitch" aria-checked="false" aria-labelledby="lkLabel"></button></div>
+    <div class="item hsrow"><span class="who"><span class="name" id="lkLabel">Lock with a PIN</span><span class="role" id="lkHint">The puk asks for a 4-digit PIN after it sleeps</span></span><button type="button" class="switch" role="switch" id="lkSwitch" aria-checked="false" aria-labelledby="lkLabel"></button></div>
     <div class="item hidden" id="lkAfterRow"><label class="f" for="lkAfter">Lock after the screen goes off</label><select id="lkAfter"><option value="0">Right away</option><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div>
     <div class="item hidden" id="lkForm">
      <label class="f" id="lkWhat"></label>
@@ -343,14 +343,14 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="slLabel">Lock the settings</span><span class="role" id="slHint">Anyone can talk to it; only an 8-digit PIN changes it</span></span><button type="button" class="switch" role="switch" id="slSwitch" aria-checked="false" aria-labelledby="slLabel"></button></div>
     <div class="item hidden" id="slVolRow"><label class="f" for="slMaxVol">Top volume for guests</label><select id="slMaxVol"><option value="100">No limit</option><option value="80">80%</option><option value="60">60%</option><option value="40">40%</option></select></div>
-    <div class="item hsrow hidden" id="slWifiRow"><span class="who"><span class="name" id="slWifiLabel">Guests can change the Wi-Fi</span><span class="role">Switch between saved networks and add one, for a puck that travels</span></span><button type="button" class="switch" role="switch" id="slWifi" aria-checked="false" aria-labelledby="slWifiLabel"></button></div>
+    <div class="item hsrow hidden" id="slWifiRow"><span class="who"><span class="name" id="slWifiLabel">Guests can change the Wi-Fi</span><span class="role">Switch between saved networks and add one, for a puk that travels</span></span><button type="button" class="switch" role="switch" id="slWifi" aria-checked="false" aria-labelledby="slWifiLabel"></button></div>
     <div class="item hidden" id="slForm">
      <label class="f" id="slWhat"></label>
      <div style="display:grid;gap:8px">
       <input id="slNew" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="New PIN, 8 digits" aria-label="New settings PIN">
       <input id="slNew2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="New PIN again" aria-label="New settings PIN again">
      </div>
-     <p class="foot" id="slKeys" style="margin:8px 0 0">Guests keep talking, Mute, volume and brightness, and swiping between the agents you leave visible. On Grok Bot or ChatGPT they talk to your account, with its memory and history. The lock is soft: someone who takes the puck and installs it again over USB gets past it, so use agent keys you can cancel.</p>
+     <p class="foot" id="slKeys" style="margin:8px 0 0">Guests keep talking, Mute, volume and brightness, and swiping between the agents you leave visible. On Grok Bot or ChatGPT they talk to your account, with its memory and history. The lock is soft: someone who takes the puk and installs it again over USB gets past it, so use agent keys you can cancel.</p>
      <div class="actions"><button class="btn" id="slCancel">Cancel</button><button class="btn primary" id="slSave">Save</button></div>
     </div>
     <div class="item hidden" id="slChangeRow"><button class="btn sm" id="slChange">Change PIN</button></div>
@@ -358,7 +358,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    </div>
   </div>
   <div class="group">
-   <button class="btn" id="rebootBtn" style="width:100%">Restart puck</button>
+   <button class="btn" id="rebootBtn" style="width:100%">Restart puk</button>
   </div>
  </section>
 
@@ -366,11 +366,11 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
  <section id="p-bots" role="tabpanel" aria-labelledby="t-bots" hidden>
   <div class="group" id="provGroup">
    <div class="list" id="provList" aria-label="Assistants"></div>
-   <p class="foot">Tap one to sign in or change its settings. The puck talks to one at a time; the others stay signed in.<span class="puck-only"> Long press the puck to switch there too.</span></p>
+   <p class="foot">Tap one to sign in or change its settings. The puk talks to one at a time; the others stay signed in.<span class="puck-only"> Long press the puk to switch there too.</span></p>
   </div>
   <div class="group pg hidden" id="provHead">
    <button type="button" class="back" id="provBack"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>Assistants</button>
-   <div class="phead"><h2 id="provName"></h2><span class="inuse" id="provInUse">In use on the puck</span><button class="btn primary sm" id="useBtn">Use on the puck</button></div>
+   <div class="phead"><h2 id="provName"></h2><span class="inuse" id="provInUse">In use on the puk</span><button class="btn primary sm" id="useBtn">Use on the puk</button></div>
   </div>
   <div class="group pg">
    <div class="list" id="setList">
@@ -380,9 +380,9 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
   </div>
   <div class="group pg" id="botsGroup">
    <div class="chief hidden" id="chiefHero"></div>
-   <h2>On the puck</h2>
+   <h2>On the puk</h2>
    <ul class="bots" id="bots"></ul>
-   <p class="foot" id="botFoot">Drag <svg class="ic" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-grip"/></svg> to reorder. Remove only takes a bot off the puck.</p>
+   <p class="foot" id="botFoot">Drag <svg class="ic" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-grip"/></svg> to reorder. Remove only takes a bot off the puk.</p>
   </div>
   <div class="group pg hidden" id="hidGroup">
    <button class="hidhead" id="hidHead" aria-expanded="false" aria-controls="hidBody"><span>Other bots <span class="aside" id="hidCount"></span></span><svg class="ic chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -406,7 +406,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <div class="pw"><input id="api_key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xai-…" aria-label="xAI API key"><button type="button" class="reveal" data-for="api_key" aria-label="Show key" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button></div>
     <div class="actions"><button class="btn" id="keyBtn">Save key</button></div>
    </div></div>
-   <p class="foot">Optional. If a voice call fails, the puck uses this key to keep talking (billed by xAI). Get one at <a href="https://console.x.ai" target="_blank" rel="noopener">console.x.ai</a>.</p>
+   <p class="foot">Optional. If a voice call fails, the puk uses this key to keep talking (billed by xAI). Get one at <a href="https://console.x.ai" target="_blank" rel="noopener">console.x.ai</a>.</p>
   </div>
  </section>
  <dialog class="ask" id="ask" aria-labelledby="askT" aria-describedby="askB"><h3 id="askT"></h3><p id="askB"></p><div class="row"><button type="button" class="btn" id="askNo">Cancel</button><button type="button" class="btn primary" id="askYes">OK</button></div></dialog>
@@ -520,7 +520,7 @@ function fillSettings(){
 // Hosted in another app (net.hosted): the host owns Wi-Fi, volume and brightness, updates as a whole, shows the page
 // full screen on its own screen and closes it itself (its X or back). net.device: what to call it.
 // (No ?. or ??: hosts can have old WebViews, Chrome 74, and one syntax they don't know leaves the whole page blank.)
-let NOUN="puck";
+let NOUN="puk";
 function hostedMode(noun){
  if(document.body.classList.contains("hosted"))return;
  NOUN=noun||"device";
@@ -536,7 +536,8 @@ function hostedMode(noun){
   .observe(document.body,{childList:true,subtree:true,characterData:true});
 }
 const hosted=()=>document.body.classList.contains("hosted");
-function dev(t){return hosted()?t.replace(/\bpuck\b/g,NOUN).replace(/\bPuck\b/g,NOUN.charAt(0).toUpperCase()+NOUN.slice(1)):t}
+// (Not a name that holds the word: puk.bot, thepuk.local, puk-7F3A.)
+function dev(t){return hosted()?t.replace(/(^|[^.\w-])([Pp])uk(?![\w-]|\.\w)/g,(m,a,p)=>a+(p==="P"?NOUN.charAt(0).toUpperCase()+NOUN.slice(1):NOUN)):t}
 // A sign-in link as a QR code from the device (/api/qr): hosted, the page is on the device's own screen, and a phone
 // has to scan the link (the puck's page is already on your phone, which opens the link).
 function qrImg(p){return`<img class="qr" alt="QR code of the sign-in link" src="${esc(withS(`/api/qr/${encodeURIComponent(p)}?t=${Date.now()}`))}">`}
@@ -556,7 +557,7 @@ async function load(){
   for(const p of PROVS)loadAccount(p.id);
   if(!inUse())loadRoster(P().id);
  }catch(e){
-  $("status").innerHTML=`<span class="chip warn">Can't reach the puck</span>`;
+  $("status").innerHTML=`<span class="chip warn">Can't reach the puk</span>`;
   if(!booted)showTab("network");
  }
 }
@@ -599,7 +600,7 @@ $("saved").onclick=async e=>{
  const sw=e.target.closest(".switch"),x=e.target.closest(".x");if(!sw&&!x)return;
  const w=WIFIS()[+(sw||x).dataset.i];if(!w)return;
  if(x){const on=NET.connected&&NET.ssid===w.ssid;
-  if(!await ask(`Forget ${w.ssid}?`+(on?" The puck is using it now and will switch to another saved network.":""),"Forget",true))return;
+  if(!await ask(`Forget ${w.ssid}?`+(on?" The puk is using it now and will switch to another saved network.":""),"Forget",true))return;
   try{await api("/api/settings",{wifi_forget:w.ssid});toast(`Forgot ${w.ssid}`);load()}catch(err){toast("Couldn't forget: "+err.message)}
   return}
  w.hotspot=!w.hotspot;renderSaved();$("saved").querySelector(`.switch[data-i="${sw.dataset.i}"]`).focus();
@@ -618,21 +619,21 @@ function joinMsg(t,bad){const e=$("joinStatus");e.textContent=t||"";e.classList.
 let joinPending=null,joinGen=0;
 function passProblem(p){
  if(!p||/^[0-9a-fA-F]{64}$/.test(p))return"";
- if(/[^\x20-\x7e]/.test(p))return"The puck can only use Wi-Fi passwords made of plain letters, digits, spaces and symbols (no accents or emoji).";
+ if(/[^\x20-\x7e]/.test(p))return"The puk can only use Wi-Fi passwords made of plain letters, digits, spaces and symbols (no accents or emoji).";
  return p.length<8||p.length>63?"Wi-Fi passwords have 8 to 63 characters.":""}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function checkWifi(ssid,pass){
  const r=await api("/api/wifi/test",{ssid,pass});
- joinMsg(r.leaves?`Checking the password… The puck leaves ${NET.ssid||"its network"} for a few seconds; this page carries on by itself.`:"Checking the password…");
+ joinMsg(r.leaves?`Checking the password… The puk leaves ${NET.ssid||"its network"} for a few seconds; this page carries on by itself.`:"Checking the password…");
  const end=Date.now()+60000;
  while(Date.now()<end){await sleep(1500);
   try{const t=(await api("/api/state")).net.wifi_test;if(t&&t.ssid===ssid&&t.state!=="testing")return t}catch(e){}}
- return{state:"failed",reason:"the puck didn't answer"}}
+ return{state:"failed",reason:"the puk didn't answer"}}
 async function saveWifi({ssid,pass,hotspot,known}){
  const body={wifi_ssid:ssid,hotspot};if(pass)body.wifi_pass=pass;else if(pick&&!pick.secure)body.wifi_pass_clear=true;
  const r=await api("/api/settings",body);$("wifi_pass").value="";joinPending=null;joinMsg("");
- if(r.reboot){banner(`Restarting to join ${ssid}. Reconnect your phone to that Wi-Fi, then open http://thepuk.local or scan the setup QR from the puck.`);toast("Saved. The puck is restarting…",4000)}
- else{toast(known?`Updated ${ssid}`:`Saved ${ssid}. The puck uses it whenever it's the best network in range.`,3500);
+ if(r.reboot){banner(`Restarting to join ${ssid}. Reconnect your phone to that Wi-Fi, then open http://thepuk.local or scan the setup QR from the puk.`);toast("Saved. The puk is restarting…",4000)}
+ else{toast(known?`Updated ${ssid}`:`Saved ${ssid}. The puk uses it whenever it's the best network in range.`,3500);
   pick=null;hsTouched=false;renderNets();formState();load()}}
 $("joinBtn").onclick=async()=>{
  if(!pick)return;
@@ -649,9 +650,9 @@ $("joinBtn").onclick=async()=>{
   if(pass){const t=await checkWifi(ssid,pass);
    if(gen!==joinGen)return;
    if(t.state!=="ok"){joinPending=job;
-    joinMsg(t.state==="wrong_password"?`The puck couldn't join ${ssid}: the password looks wrong. Check it and try again (on a very weak signal this can also happen).`
-     :t.state==="not_found"?`The puck can't see ${ssid} from where it is. If it's hidden, or a phone hotspot that's off right now, save it anyway.`
-     :`The puck couldn't join ${ssid}${t.reason?` (${t.reason})`:""}.`,true);
+    joinMsg(t.state==="wrong_password"?`The puk couldn't join ${ssid}: the password looks wrong. Check it and try again (on a very weak signal this can also happen).`
+     :t.state==="not_found"?`The puk can't see ${ssid} from where it is. If it's hidden, or a phone hotspot that's off right now, save it anyway.`
+     :`The puk couldn't join ${ssid}${t.reason?` (${t.reason})`:""}.`,true);
     return}}
   await saveWifi(job)}
  catch(e){joinPending=job;joinMsg((pass?"Couldn't check the password: ":"Couldn't save: ")+e.message,true)}
@@ -693,13 +694,13 @@ async function lockRefresh(){if(lkBusy){lkAgain=true;return}lkBusy=true;
 function lockWatch(){const l=LK(),live=l.pending>0||l.wait>0;
  if(live&&!lkPoll)lkPoll=setInterval(lockRefresh,1500);
  if(!live&&lkPoll){clearInterval(lkPoll);lkPoll=0}
- if(lkWas>0&&!(l.pending>0))toast(l.on?"Screen lock on":"The PIN wasn't typed on the puck, so the lock is still off",4000);
+ if(lkWas>0&&!(l.pending>0))toast(l.on?"Screen lock on":"The PIN wasn't typed on the puk, so the lock is still off",4000);
  lkWas=l.pending||0}
 function renderLock(){const l=LK(),f=LKF,wait=l.pending>0&&!l.on;
  lockWatch();renderSL();
  $("lkSwitch").setAttribute("aria-checked",f==="on"||wait||(l.on&&f!=="off"));
- $("lkHint").textContent=wait?`Now type the PIN on the puck to turn the lock on (${l.pending} s left)`
-  :l.wait>0?`Too many wrong PINs: the puck takes the next one in ${l.wait>=60?Math.ceil(l.wait/60)+" min":l.wait+" s"}`:"The puck asks for a 4-digit PIN after it sleeps";
+ $("lkHint").textContent=wait?`Now type the PIN on the puk to turn the lock on (${l.pending} s left)`
+  :l.wait>0?`Too many wrong PINs: the puk takes the next one in ${l.wait>=60?Math.ceil(l.wait/60)+" min":l.wait+" s"}`:"The puk asks for a 4-digit PIN after it sleeps";
  if(document.activeElement!==$("lkAfter")&&f!=="after"&&f!=="on")$("lkAfter").value=String(l.after_min||0);
  $("lkAfterRow").classList.toggle("hidden",!(l.on||f==="on")||f==="off");
  $("lkChangeRow").classList.toggle("hidden",!l.on||!!f);
@@ -707,18 +708,18 @@ function renderLock(){const l=LK(),f=LKF,wait=l.pending>0&&!l.on;
  $("lkForm").classList.toggle("hidden",!f);
  $("lkOld").classList.toggle("hidden",!l.on||SL().on);  // the settings PIN's session outranks it
  $("lkNew").classList.toggle("hidden",f!=="on"&&f!=="change");$("lkNew2").classList.toggle("hidden",f!=="on"&&f!=="change");
- $("lkWhat").textContent={on:"Choose a PIN for the puck",change:"Change the PIN",off:"Turn the lock off",after:"Change when it locks"}[f]||"";
+ $("lkWhat").textContent={on:"Choose a PIN for the puk",change:"Change the PIN",off:"Turn the lock off",after:"Change when it locks"}[f]||"";
  $("lkSave").textContent=f==="off"?"Turn off":"Save"}
 function lockForm(f){LKF=f;for(const k of["lkOld","lkNew","lkNew2"])$(k).value="";renderLock();
  if(f)(LK().on?$("lkOld"):$("lkNew")).focus()}
-$("lkSwitch").onclick=()=>{if(LK().pending>0&&!LK().on){toast("Type the PIN on the puck, or press its top button to cancel",3500);return}
+$("lkSwitch").onclick=()=>{if(LK().pending>0&&!LK().on){toast("Type the PIN on the puk, or press its top button to cancel",3500);return}
  lockForm(LKF?"":LK().on?"off":"on")};
 $("lkChange").onclick=()=>lockForm("change");
 $("lkAfter").onchange=()=>{if(LK().on&&LKF!=="change")lockForm("after")};
 $("lkCancel").onclick=()=>lockForm("");
 for(const k of["lkOld","lkNew","lkNew2"])$(k).addEventListener("keydown",e=>{if(e.key==="Enter")$("lkSave").click()});
 $("lkSave").onclick=async()=>{const f=LKF,old=$("lkOld").value.trim(),pin=$("lkNew").value.trim(),again=$("lkNew2").value.trim(),pinOk=v=>/^[0-9]{4}$/.test(v);
- if(LK().on&&!SL().on&&!pinOk(old)){toast("Type the puck's current PIN");$("lkOld").focus();return}
+ if(LK().on&&!SL().on&&!pinOk(old)){toast("Type the puk's current PIN");$("lkOld").focus();return}
  if(f==="on"||f==="change"){
   if(!pinOk(pin)){toast("The PIN is 4 digits");$("lkNew").focus();return}
   if(pin!==again){toast("The two PINs aren't the same");$("lkNew2").focus();return}}
@@ -731,7 +732,7 @@ $("lkSave").onclick=async()=>{const f=LKF,old=$("lkOld").value.trim(),pin=$("lkN
   const l=LK();
   NET.lock=f==="off"?{on:false,after_min:0,wait:0,pending:0}:r.confirm?{...l,on:false,pending:60,after_min:body.after_min}:{...l,on:true,after_min:body.after_min};
   LKF="";lkWas=0;renderLock();lkWas=LK().pending||0;
-  toast(r.confirm?"Now type the PIN on the puck":f==="off"?"Screen lock off":"Saved",r.confirm?3500:1800)}
+  toast(r.confirm?"Now type the PIN on the puk":f==="off"?"Screen lock off":"Saved",r.confirm?3500:1800)}
  catch(e){lkSeq++;toast(e.message,3500);$("lkOld").value="";if(LK().on)$("lkOld").focus()}
  finally{$("lkSave").disabled=false;lockRefresh()}};
 
@@ -774,13 +775,13 @@ $("slEnd").onclick=async()=>{await api("/api/unlock",{end:true}).catch(()=>{});S
 function slWatch(){const l=SL(),live=l.pending>0&&!l.on;
  if(live&&!slPoll)slPoll=setInterval(()=>{if(!SESS||SL().pending)load()},1500);
  if(!live&&slPoll){clearInterval(slPoll);slPoll=0}
- if(slWas>0&&!(l.pending>0))toast(l.on?"Settings lock on. This page needs its PIN from now on":"The PIN wasn't typed on the puck, so the settings stay open",4500);
+ if(slWas>0&&!(l.pending>0))toast(l.on?"Settings lock on. This page needs its PIN from now on":"The PIN wasn't typed on the puk, so the settings stay open",4500);
  slWas=l.pending||0}
 function renderSL(){const l=SL(),f=SLF,wait=l.pending>0&&!l.on;
  slWatch();
  $("slBar").classList.toggle("hidden",!l.on||!SESS);
  $("slSwitch").setAttribute("aria-checked",f==="on"||wait||l.on);
- $("slHint").textContent=wait?`Now type the PIN on the puck to lock the settings (${l.pending} s left)`:"Anyone can talk to it; only an 8-digit PIN changes it";
+ $("slHint").textContent=wait?`Now type the PIN on the puk to lock the settings (${l.pending} s left)`:"Anyone can talk to it; only an 8-digit PIN changes it";
  const opts=l.on||f==="on"||wait;  // while the PIN waits for the puck: what was chosen
  $("slVolRow").classList.toggle("hidden",!opts);$("slWifiRow").classList.toggle("hidden",!opts);
  if(document.activeElement!==$("slMaxVol")&&f!=="on")$("slMaxVol").value=String([100,80,60,40].includes(l.max_volume)?l.max_volume:100);
@@ -792,7 +793,7 @@ function renderSL(){const l=SL(),f=SLF,wait=l.pending>0&&!l.on;
  $("slWhat").textContent={on:"Choose a settings PIN",change:"Change the settings PIN"}[f]||""}
 function slForm(f){SLF=f;$("slNew").value=$("slNew2").value="";renderSL();if(f)$("slNew").focus()}
 $("slSwitch").onclick=()=>{const l=SL();
- if(l.pending>0&&!l.on){toast("Type the PIN on the puck, or press its top button to cancel",3500);return}
+ if(l.pending>0&&!l.on){toast("Type the PIN on the puk, or press its top button to cancel",3500);return}
  if(l.on){slTurnOff();return}
  slForm(SLF?"":"on")};
 $("slChange").onclick=()=>slForm("change");
@@ -801,7 +802,7 @@ for(const k of["slNew","slNew2"])$(k).addEventListener("keydown",e=>{if(e.key===
 async function slSend(body,done){
  try{const r=await api("/api/settingslock",body);
   if(r.confirm){NET.settings_lock={...SL(),pending:60,max_volume:body.max_volume,guest_wifi:body.guest_wifi};slWas=0}
-  SLF="";renderSL();slWas=SL().pending||0;toast(r.confirm?"Now type the PIN on the puck":done,r.confirm?3500:2000);load()}
+  SLF="";renderSL();slWas=SL().pending||0;toast(r.confirm?"Now type the PIN on the puk":done,r.confirm?3500:2000);load()}
  catch(e){toast(e.message,3500)}}
 $("slSave").onclick=async()=>{const f=SLF,pin=$("slNew").value.trim(),again=$("slNew2").value.trim();
  if(!/^[0-9]{8}$/.test(pin)){toast("The settings PIN is 8 digits");$("slNew").focus();return}
@@ -810,13 +811,13 @@ $("slSave").onclick=async()=>{const f=SLF,pin=$("slNew").value.trim(),again=$("s
  await slSend({pin,max_volume:+$("slMaxVol").value,guest_wifi:$("slWifi").getAttribute("aria-checked")==="true"},f==="change"?"Settings PIN changed. Unlock the page again":"Saved");
  if(f==="change"){SESS=""}
  $("slSave").disabled=false};
-async function slTurnOff(){if(!await ask("Turn the settings lock off? Anyone near the puck can change its settings again, and its setup page opens to anyone on the Wi-Fi.","Turn off",true))return;
+async function slTurnOff(){if(!await ask("Turn the settings lock off? Anyone near the puk can change its settings again, and its setup page opens to anyone on the Wi-Fi.","Turn off",true))return;
  await slSend({off:true},"Settings lock off")}
 $("slMaxVol").onchange=()=>{if(SL().on)slSend({max_volume:+$("slMaxVol").value},"Saved")};
 $("slWifi").onclick=()=>{const v=$("slWifi").getAttribute("aria-checked")!=="true";$("slWifi").setAttribute("aria-checked",v);
  if(SL().on)slSend({guest_wifi:v},"Saved")};
 
-$("rebootBtn").onclick=async()=>{if(!await ask("Restart the puck? It's back in a few seconds.","Restart"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
+$("rebootBtn").onclick=async()=>{if(!await ask("Restart the puk? It's back in a few seconds.","Restart"))return;await api("/api/reboot",{}).catch(()=>{});toast("Restarting…",4000)};
 
 /* ---------- assistants (providers): each describes its own settings and account (/api/state providers[]) ---------- */
 let VIEW=sessionStorage.getItem("assistant")||"";
@@ -840,7 +841,7 @@ function renderProviders(){
  const list=PROVS.length>=2&&!viewed(),p=P(),on=inUse();
  $("p-bots").classList.toggle("listmode",list);
  const chev=`<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
- $("provList").innerHTML=PROVS.map(x=>`<button type="button" class="item prow" data-act="view" data-id="${esc(x.id)}" aria-label="${esc(x.name)}${x.id===prov()?", in use on the puck":""}"><span class="who"><span class="name">${esc(x.name)}</span></span>${x.id===prov()?`<span class="inuse">In use</span>`:provState(x)}${chev}</button>`).join("");
+ $("provList").innerHTML=PROVS.map(x=>`<button type="button" class="item prow" data-act="view" data-id="${esc(x.id)}" aria-label="${esc(x.name)}${x.id===prov()?", in use on the puk":""}"><span class="who"><span class="name">${esc(x.name)}</span></span>${x.id===prov()?`<span class="inuse">In use</span>`:provState(x)}${chev}</button>`).join("");
  $("provHead").classList.toggle("hidden",PROVS.length<2);
  $("provName").textContent=p.name||"";
  $("provInUse").classList.toggle("hidden",!on);
@@ -915,7 +916,7 @@ function renderAccount(){
   b=((p.caps||{}).many_assistants?`<button class="btn" data-act="acct" data-a="sync"${A.sync==="syncing"?" disabled":""}>Sync bots</button>`:"")+
    (/expired/.test(A.sync_msg||"")?`<button class="btn" data-act="acct" data-a="login">Sign in again</button>`:"")+`<button class="btn danger" data-act="unlink">Sign out</button>`}
  else{s=A.login==="denied"?`<span class="err">Sign-in was denied</span>`:A.login==="failed"?`<span class="err">Sign-in failed or timed out</span>`:"";
-  if(!NET.connected)b=`<span style="color:var(--dim);font-size:16px">Connect the puck to Wi-Fi first (Network tab).</span>`;
+  if(!NET.connected)b=`<span style="color:var(--dim);font-size:16px">Connect the puk to Wi-Fi first (Network tab).</span>`;
   else if(p.link_kind==="paste")b=`<div class="pw" style="flex-basis:100%"><input id="pasteIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here" aria-label="What to paste for ${esc(p.name||"")}"></div><button class="btn primary" data-act="paste">Sign in</button>`;
   else if(p.link_kind==="email"&&A.login==="email_sent"){
    s+=`<span>We emailed <b>${esc(A.code||"you")}</b>. Enter the 6-digit code below.</span>`;
@@ -953,7 +954,7 @@ function facts(p,A){
  const rows=(Array.isArray(A.summary)?A.summary:[]).filter(r=>Array.isArray(r)&&r[1]);
  if((p.caps||{}).many_assistants&&A.bots)rows.push(["Bots",String(A.bots)]);
  return rows.length?`<dl class="facts">${rows.map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl>`:""}
-async function unlinkAcct(){const p=P();if(await ask(p.unlink_confirm||`Sign out of ${p.name} on the puck?`,"Sign out",true))acct("unlink")}
+async function unlinkAcct(){const p=P();if(await ask(p.unlink_confirm||`Sign out of ${p.name} on the puk?`,"Sign out",true))acct("unlink")}
 const ACTS={view:b=>viewProv(b.dataset.id),copy:()=>copyCode(),"copy-quiet":()=>copyCode(1),acct:b=>acct(b.dataset.a),
  unlink:()=>unlinkAcct(),paste:()=>pasteSignIn(),email:()=>emailSignIn()};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(b&&ACTS[b.dataset.act])ACTS[b.dataset.act](b)});
@@ -975,20 +976,20 @@ function renderBots(){
   <button class="grip" data-p="${p}" aria-label="Reorder ${esc(b.name)}, position ${p+1} of ${shown}. Use the arrow keys.">${icon("grip")}</button>
   <span class="av">${avatarSVG(b,40)}</span>
   <span class="who"><span class="name">${esc(b.name)}</span>${r?`<span class="role">${esc(r)}</span>`:""}</span>
-  <button class="btn sm hide" data-i="${i}" aria-label="Remove ${esc(b.name)} from the puck">Remove</button></li>`}).join("");
+  <button class="btn sm hide" data-i="${i}" aria-label="Remove ${esc(b.name)} from the puk">Remove</button></li>`}).join("");
  $("hidCount").textContent=`· ${nh}`;
  $("hidFind").classList.toggle("hidden",nh<7);
  const ch=appChief(),hero=$("chiefHero");
  hero.classList.toggle("hidden",!ch);
  if(ch){const ci=BOTS.indexOf(ch);
   hero.innerHTML=`<span class="av">${avatarSVG(ch,76)}<span class="star" title="${esc(P().chief_label||"Chief")}"><svg viewBox="0 0 24 24"><path fill="#fff" d="M12 2.8l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 16.8l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></span></span>
-  <span class="name">${esc(ch.name)}</span><span class="role">${esc(P().chief_label||"Chief")}${ch.hidden?"":" · on the puck"}</span>
-  ${ch.hidden?`<button class="btn sm add" data-i="${ci}" aria-label="Add ${esc(ch.name)} to the puck">Add to the puck</button>`:""}`}
+  <span class="name">${esc(ch.name)}</span><span class="role">${esc(P().chief_label||"Chief")}${ch.hidden?"":" · on the puk"}</span>
+  ${ch.hidden?`<button class="btn sm add" data-i="${ci}" aria-label="Add ${esc(ch.name)} to the puk">Add to the puk</button>`:""}`}
  const row=([b,i])=>{const r=role(b);
   return`<li class="bot" data-i="${i}" data-q="${esc((b.name+" "+r).toLowerCase())}">
   <span class="av">${avatarSVG(b,32)}</span>
   <span class="who"><span class="name">${esc(b.name)}</span>${r?`<span class="role">${esc(r)}</span>`:""}</span>
-  <button class="btn sm add" data-i="${i}" aria-label="Add ${esc(b.name)} to the puck">Add</button></li>`};
+  <button class="btn sm add" data-i="${i}" aria-label="Add ${esc(b.name)} to the puk">Add</button></li>`};
  const hidden=BOTS.map((b,i)=>[b,i]).filter(x=>x[0].hidden),az=(x,y)=>x[0].name.localeCompare(y[0].name);
  if(!SIDE||!SIDE.sections||!SIDE.sections.length){$("hidBots").innerHTML=hidden.sort(az).map(row).join("")}
  else{
@@ -1023,10 +1024,10 @@ $("hidBots").onclick=e=>{const a=e.target.closest(".add");if(!a)return;const b=B
  const next=$("hidBots").querySelector(".bot:not(.hidden) .add");if(next)next.focus()};
 function saveBots(){clearTimeout(botTimer);botTimer=setTimeout(async()=>{
  const id=P().id,on=inUse();if(!on)ROSTER[id]=BOTS;
- try{await api(on?"/api/bots":"/api/bots/"+encodeURIComponent(id),BOTS);toast("Saved to the puck",1400)}catch(e){toast("Couldn't save: "+e.message);load()}},250)}
+ try{await api(on?"/api/bots":"/api/bots/"+encodeURIComponent(id),BOTS);toast("Saved to the puk",1400)}catch(e){toast("Couldn't save: "+e.message);load()}},250)}
 $("bots").onclick=e=>{
  const sw=e.target.closest(".hide");if(!sw)return;const b=BOTS[+sw.dataset.i];
- if(!b.hidden&&BOTS.filter(x=>!x.hidden).length<=1){toast("Keep at least one bot on the puck");return}
+ if(!b.hidden&&BOTS.filter(x=>!x.hidden).length<=1){toast("Keep at least one bot on the puk");return}
  const p=shownIdx().indexOf(+sw.dataset.i);b.hidden=true;renderBots();saveBots();
  const hs=[...$("bots").querySelectorAll(".hide")];(hs[Math.min(p,hs.length-1)]||$("hidHead")).focus()};
 $("bots").onkeydown=e=>{const g=e.target.closest(".grip");if(!g||(e.key!=="ArrowUp"&&e.key!=="ArrowDown"))return;

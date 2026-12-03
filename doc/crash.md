@@ -1,6 +1,6 @@
 # The last crash
 
-When *the puck* crashes (a panic, a task stuck for 10 seconds, an interrupt watchdog, a brownout), it restarts. It
+When *the puk* crashes (a panic, a task stuck for 10 seconds, an interrupt watchdog, a brownout), it restarts. It
 keeps what it needs to tell why across that restart, so the crash can be looked at later without a cable and a serial
 monitor open at the time. The code is [main/crash.h](../main/crash.h) and [main/crash.cpp](../main/crash.cpp).
 
@@ -10,7 +10,7 @@ monitor open at the time. The code is [main/crash.h](../main/crash.h) and [main/
 | --- | --- | --- |
 | The core dump: every task's registers and stack, as an ELF with a SHA-256 checksum | the `coredump` partition (see [partitions.csv](../partitions.csv)) | until the next crash overwrites it, or it is sent |
 | The last 16 KB of log lines | a ring in PSRAM that a restart doesn't clear | until a power cut |
-| What the puck was doing: the assistant in use, a call open, uptime, the lowest free internal RAM and PSRAM, and which firmware it was (its version and its ELF's SHA-256) | RTC memory | until a power cut |
+| What the puk was doing: the assistant in use, a call open, uptime, the lowest free internal RAM and PSRAM, and which firmware it was (its version and its ELF's SHA-256) | RTC memory | until a power cut |
 | One record of the last crash, and summaries of the last 8 | NVS, namespace `crash` | until the next crash, or a factory reset |
 
 ESP-IDF writes the dump during the panic. The dump leaves out most of RAM: it wouldn't fit, and RAM holds every token
@@ -43,8 +43,8 @@ in the summaries instead.
 
 ## Safe mode
 
-Three crashes in a row, each within 60 seconds of starting, start the puck in safe mode: no assistant answers, and
-none fetches its bots. The setup page and USB work, so the puck stays up long enough to look at the crash, and an
+Three crashes in a row, each within 60 seconds of starting, start the puk in safe mode: no assistant answers, and
+none fetches its bots. The setup page and USB work, so the puk stays up long enough to look at the crash, and an
 update can fix it. A normal restart or a power cut ends safe mode. Brownouts don't count (another restart doesn't fix
 a flat battery), and neither does a firmware still on probation after an update over Wi-Fi: the bootloader goes back
 to the previous firmware instead, and that crash doesn't count against the previous firmware either.
@@ -59,4 +59,4 @@ however it's read, over USB too.
 
 `crash::log_tail()` returns this run's log lines, for a console or a page.
 
-Off the puck (a simulator, a hosted build) every call does nothing.
+Off the puk (a simulator, a hosted build) every call does nothing.

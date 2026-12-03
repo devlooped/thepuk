@@ -31,21 +31,21 @@ idf.py build flash monitor
 
 If flashing fails to connect: hold **BOOT**, press **PWR**, release BOOT, and flash again.
 
-## 2. Connect the puck to Wi-Fi
+## 2. Connect the puk to Wi-Fi
 
-1. Power on the puck. With no Wi-Fi saved, it displays **the puk setup** and a QR code.
+1. Power on the puk. With no Wi-Fi saved, it displays **the puk setup** and a QR code.
 2. Scan the QR code with your phone camera to join **`thepuk-XXXX`** (hold the setup screen to reveal the password if connecting from a laptop).
 3. The setup page opens automatically, or browse to `http://192.168.4.1`.
 4. On the **Network** tab, pick your 2.4 GHz Wi-Fi from the scan list (or tap **Not listed?**) and enter its password.
-5. Tap **Save and join**. The puck connects to your Wi-Fi and displays the local setup QR code.
+5. Tap **Save and join**. The puk connects to your Wi-Fi and displays the local setup QR code.
 
-You can save up to 5 networks, including a phone hotspot marked **Phone hotspot** so the puck prefers home Wi-Fi whenever it is in range.
+You can save up to 5 networks, including a phone hotspot marked **Phone hotspot** so the puk prefers home Wi-Fi whenever it is in range.
 
 ## 3. Sign in to Grok Bot
 
 Sign in on the setup page: open the setup QR (swipe down → **Setup**, or visit `http://thepuk.local`), go to the **Assistant** tab, tap **Grok Bot**, and press **Sign in to Grok Bot**. The sign-in's link and code show on the page.
 
-From the puck, tap the placeholder screen ("Tap to set up Grok Bot") and scan the QR: it opens the setup page at Grok Bot.
+From the puk, tap the placeholder screen ("Tap to set up Grok Bot") and scan the QR: it opens the setup page at Grok Bot.
 
 Once linked, your bots sync with their names, avatars, custom photos, and voices, followed by an interactive gesture tutorial (tap **Skip** any time; replay the card from **Settings → Tutorial**).
 
@@ -55,17 +55,17 @@ Optionally paste an **xAI API key** on Grok Bot's page for classic STT/TTS fallb
 
 1. Swipe left or right to pick a bot.
 2. **Tap** the screen. After the chime, speak naturally.
-3. Pause to let the puck send, or tap again to send immediately.
+3. Pause to let the puk send, or tap again to send immediately.
 4. The bot answers out loud. Turn on **Show words** (Assistant tab or on-device Settings) to stream each word in a pill above the avatar.
-5. After the reply, the puck listens for follow-ups for a few seconds. Talk over the bot to interrupt it, or tap **Hang up** to end the call.
+5. After the reply, the puk listens for follow-ups for a few seconds. Talk over the bot to interrupt it, or tap **Hang up** to end the call.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | `thepuk-XXXX` hotspot doesn't appear | Hold **BOOT** for 5 s while offline to reopen setup mode. |
-| Puck can't join Wi-Fi | Confirm the network is 2.4 GHz and the password is correct. After 60 s without reaching a saved network, the puck reopens `thepuk-XXXX`. |
-| `thepuk.local` doesn't load | Swipe down from the top, tap **Setup**, and scan the QR code to open the puck's IP directly on the same LAN. |
+| Puk can't join Wi-Fi | Confirm the network is 2.4 GHz and the password is correct. After 60 s without reaching a saved network, the puk reopens `thepuk-XXXX`. |
+| `thepuk.local` doesn't load | Swipe down from the top, tap **Setup**, and scan the QR code to open the puk's IP directly on the same LAN. |
 | "Couldn't start the voice call" | Try again, or add an xAI API key on Grok Bot's page for STT/TTS fallback. |
 | "Sign in to Grok Bot again" | Your sign-in expired. Tap **Sign in again** on the setup page. |
 | "Didn't catch that" | Speak closer or raise **Mic sensitivity** on the Device tab. |

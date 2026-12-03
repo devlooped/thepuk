@@ -589,7 +589,7 @@ bool preflight() {
     if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
     provider::Provider& p = provider::active();
     if (guest() && (!allowed(p) || !p.linked())) {  // a sign-in is the owner's (doc/settings-lock.md)
-        set_status("This agent isn't available. Ask the puck's owner", 5000);
+        set_status("This agent isn't available. Ask the puk's owner", 5000);
         return false;
     }
     if (!allowed(p)) {
@@ -686,7 +686,7 @@ void refresh_notice() {
         // Setup needs a phone camera: step 1 joins the hotspot (the password is only in the QR), step 2 opens the
         // setup page. One short line under the QR, as big as the title.
         if (guest() && !settingslock::guest_wifi()) {  // the hotspot's password only after the settings PIN
-            with_ui([&] { show_notice("No Wi-Fi", "Ask the puck's owner", "", ""); });
+            with_ui([&] { show_notice("No Wi-Fi", "Ask the puk's owner", "", ""); });
             apply_brightness();
             return;
         }
@@ -2443,10 +2443,10 @@ CallCheck check_call(uint32_t timeout_ms) {
         if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
         provider::Provider& p = provider::active();
         r.assistant = p.id();
-        if (!net::connected()) r.error = "The puck isn't on Wi-Fi";
-        else if (s_standby || keypad_up()) r.busy = true, r.error = s_standby ? "The puck is in standby" : "The puck is locked";
+        if (!net::connected()) r.error = "The puk isn't on Wi-Fi";
+        else if (s_standby || keypad_up()) r.busy = true, r.error = s_standby ? "The puk is in standby" : "The puk is locked";
         else if (s_phase != Phase::Idle || s_turn) r.busy = true, r.error = "A conversation is on";
-        else if (!allowed(p)) r.error = std::string(p.name()) + " isn't turned on for this puck";
+        else if (!allowed(p)) r.error = std::string(p.name()) + " isn't turned on for this puk";
         else if (!linked(p)) r.error = std::string("Sign in to ") + p.name();
         else if (!have_bot()) r.error = p.no_assistant_hint();
         else {

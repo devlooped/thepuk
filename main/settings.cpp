@@ -431,7 +431,7 @@ bool wifi_pass_valid(const std::string& p, std::string* err) {
     if (p.size() == 64 && std::all_of(p.begin(), p.end(), [](char c) { return isxdigit((unsigned char)c) != 0; }))
         return true;
     if (!std::all_of(p.begin(), p.end(), [](char c) { return c >= 0x20 && c <= 0x7e; })) {
-        if (err) *err = "The puck can only use Wi-Fi passwords made of plain letters, digits, spaces and symbols (no accents or emoji).";
+        if (err) *err = "The puk can only use Wi-Fi passwords made of plain letters, digits, spaces and symbols (no accents or emoji).";
         return false;
     }
     if (p.size() < 8 || p.size() > 63) {

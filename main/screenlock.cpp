@@ -61,7 +61,7 @@ bool check_old(const std::string& old, int* status, std::string* err, uint32_t* 
             return false;
         default:
             *status = 403;
-            *err = "That isn't the puck's PIN.";
+            *err = "That isn't the puk's PIN.";
             *wait_s = (pincode::left_ms(s_page) + 999) / 1000;
             return false;
     }

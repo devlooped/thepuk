@@ -54,7 +54,7 @@ function Find-Esp32Port {
             $ports | ForEach-Object { Write-Host "  $($_.Port) - $($_.Name)" }
             throw "Pass -Port COMx to choose which device to flash."
         }
-        throw "No ESP32-S3 USB serial port detected. Plug the puck into USB-C and try again (or pass -Port COMx)."
+        throw "No ESP32-S3 USB serial port detected. Plug the puk into USB-C and try again (or pass -Port COMx)."
     }
     $dev = @(Get-ChildItem '/dev/ttyACM*', '/dev/ttyUSB*', '/dev/cu.usbmodem*', '/dev/cu.usbserial*' -ErrorAction SilentlyContinue)
     if ($dev.Count -eq 1) {
@@ -66,7 +66,7 @@ function Find-Esp32Port {
         $dev | ForEach-Object { Write-Host "  $($_.FullName)" }
         throw "Pass -Port <path> to choose which device to flash."
     }
-    throw "No ESP32-S3 USB serial port detected. Plug the puck into USB-C and pass -Port <path>."
+    throw "No ESP32-S3 USB serial port detected. Plug the puk into USB-C and pass -Port <path>."
 }
 
 # 1. Ensure ESP-IDF submodule is present (unless IDF_PATH points to an existing external checkout).

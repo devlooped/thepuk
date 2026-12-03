@@ -275,7 +275,7 @@ const char* test_outcome(int reason, std::string* detail) {
             return "not_found";
         case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
         case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
-            *detail = "the network's security doesn't match (open, or a mode the puck doesn't support)";
+            *detail = "the network's security doesn't match (open, or a mode the puk doesn't support)";
             return "failed";
         default:
             *detail = "reason " + std::to_string(reason);
@@ -978,7 +978,7 @@ std::string scan_json() {
 
 bool test_wifi(const std::string& ssid, const std::string& pass, std::string* err) {
     if (s_cb.busy && s_cb.busy()) {
-        *err = "The puck is in a conversation. Try again when it's done.";
+        *err = "The puk is in a conversation. Try again when it's done.";
         return false;
     }
     std::lock_guard<std::mutex> lk(s_test_mu);

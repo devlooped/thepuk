@@ -20,7 +20,7 @@
 
 ### Jarvis mode
 
-Enable **Jarvis mode** on Grok Bot's page (setup page → **Assistant**) and pick a **Chief bot** (any bot, hidden ones included). The puck switches to a J.A.R.V.I.S.-style HUD ring where every tap talks to the chief bot:
+Enable **Jarvis mode** on Grok Bot's page (setup page → **Assistant**) and pick a **Chief bot** (any bot, hidden ones included). The puk switches to a J.A.R.V.I.S.-style HUD ring where every tap talks to the chief bot:
 
 | State | Word | Look |
 |---|---|---|
@@ -54,9 +54,9 @@ Close settings by tapping **X**, holding still on the screen, tapping **Done**, 
 
 ### Screen lock
 
-A 4-digit PIN on the puck, set on the setup page's **Device** tab (**Lock with a PIN**, under **Deep sleep after**). The lock turns on once you type
-that PIN on the puck too: the puck shows its keypad ("Type the new PIN") for a minute, and its top button cancels.
-Once it's on, the puck locks when its screen goes off (light sleep, a short press of BOOT) or after a time you choose
+A 4-digit PIN on the puk, set on the setup page's **Device** tab (**Lock with a PIN**, under **Deep sleep after**). The lock turns on once you type
+that PIN on the puk too: the puk shows its keypad ("Type the new PIN") for a minute, and its top button cancels.
+Once it's on, the puk locks when its screen goes off (light sleep, a short press of BOOT) or after a time you choose
 (**Lock after the screen goes off**: right away, 5 min, 15 min or 1 hour), and it starts locked after a restart.
 Waking it shows the keypad: the 10 digits round the edge, 1 at the top, and 4 dots in the middle. The 4th digit
 unlocks it, with no OK; **Delete** takes back a digit. A wrong PIN shakes the dots. From the 5th wrong PIN in a row,
@@ -67,21 +67,21 @@ settings, or setup QR (BOOT held 5 s does nothing). A bot that speaks up on its 
 in standby. A sign-in started from the setup page waits under the keypad until the PIN.
 
 Changing the PIN or when it locks, or turning it off, asks for the current PIN on the setup page. Wrong ones there make
-the page wait the same way, but never the puck's keypad. The page is plain http, so a PIN typed there crosses the
+the page wait the same way, but never the puk's keypad. The page is plain http, so a PIN typed there crosses the
 Wi-Fi unencrypted, like the Wi-Fi passwords and keys typed there. Forgot it? Flash the firmware again over USB with the
 flash erased: that erases its settings (Wi-Fi, sign-ins and keys too) and it starts as new. The lock keeps people who
-pick up the puck out; it isn't encryption, and it doesn't close the setup page to people on your Wi-Fi.
+pick up the puk out; it isn't encryption, and it doesn't close the setup page to people on your Wi-Fi.
 
 ### Settings lock
 
-The puck keeps talking, and only its owner changes it (a child's puck, a shared one). Set on the setup page's
+The puk keeps talking, and only its owner changes it (a child's puk, a shared one). Set on the setup page's
 **Device** tab (**Lock the settings**): an 8-digit settings PIN, a **Top volume for guests**, and whether **Guests can
-change the Wi-Fi**. It turns on once you type that PIN on the puck too ("New settings PIN", for a minute; the top
+change the Wi-Fi**. It turns on once you type that PIN on the puk too ("New settings PIN", for a minute; the top
 button cancels).
 
 Locked, a guest keeps talking, Mute, volume up to the top volume, brightness, the levels, swiping between the visible
 bots, and the top button's standby; the quick panel has only Mute and the levels (and Wi-Fi when guests can change
-it). Holding the screen, or the top button 5 s, asks for the settings PIN, and the puck is yours until the screen dims.
+it). Holding the screen, or the top button 5 s, asks for the settings PIN, and the puk is yours until the screen dims.
 With the screen lock on too, its keypad has an **Owner** key: the settings PIN unlocks both. The setup page asks for
 the settings PIN before anything else. It's plain http, so the PIN crosses the Wi-Fi unencrypted, as the passwords
 typed there do. Forgot it? Flash the firmware again with the flash erased.
@@ -110,7 +110,7 @@ Screen dims after 2 minutes idle. Default timers (configurable on the **Device**
 - **Deep sleep (1 hour):** full low-power sleep once no tasks are pending. Tap or press BOOT to restart in a few seconds.
 
 Neither sleep activates while charging, during setup/sign-in, or while the setup page is active. Deep sleep also waits
-for the cable to come out: a puck on its charger with the battery full stays in light sleep, on Wi-Fi.
+for the cable to come out: a puk on its charger with the battery full stays in light sleep, on Wi-Fi.
 
 ## First-run tutorial
 
@@ -119,8 +119,8 @@ On first setup, after your bots sync, an interactive tutorial walks through each
 ## Talking, tasks, and interrupting
 
 - **Realtime voice calls:** streams 24 kHz PCM over WebSocket to xAI realtime with full acoustic echo cancellation (AEC) so you can talk over the bot naturally to interrupt it (toggle **Interrupt by voice** on the Device tab).
-- **Tasks:** requests requiring tools (web search, mail, other bots) are handed to the bot's Grok Bot chat. When a result lands, the puck speaks it if you are on that bot's page, or marks that bot with a coloured dot until you swipe back.
-- **Classic fallback:** if a voice call cannot connect and an xAI API key is saved, the puck falls back to xAI STT → Grok Bot chat → xAI TTS for 5 minutes.
+- **Tasks:** requests requiring tools (web search, mail, other bots) are handed to the bot's Grok Bot chat. When a result lands, the puk speaks it if you are on that bot's page, or marks that bot with a coloured dot until you swipe back.
+- **Classic fallback:** if a voice call cannot connect and an xAI API key is saved, the puk falls back to xAI STT → Grok Bot chat → xAI TTS for 5 minutes.
 
 ## Setup page
 
