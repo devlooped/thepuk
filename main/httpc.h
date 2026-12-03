@@ -26,6 +26,7 @@ struct Response {
     std::string content_type;
     long long length = -1;  // Content-Length, -1 if the server sent none (chunked)
     std::vector<std::string> set_cookies;  // each Set-Cookie header, whole ("name=value; Path=/; ...")
+    std::string location;  // the Location header, as sent ("" if none)
 };
 
 // A URL for the log: without its query, which may carry credentials (presigned S3 links do).

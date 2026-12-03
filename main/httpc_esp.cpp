@@ -23,6 +23,7 @@ esp_err_t on_event(esp_http_client_event_t* e) {
         auto* r = static_cast<httpc::Response*>(e->user_data);
         if (!strcasecmp(e->header_key, "content-type")) r->content_type = e->header_value;
         else if (!strcasecmp(e->header_key, "set-cookie") && r->set_cookies.size() < 16) r->set_cookies.push_back(e->header_value);
+        else if (!strcasecmp(e->header_key, "location")) r->location = e->header_value;
     }
     return ESP_OK;
 }
