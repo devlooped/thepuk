@@ -555,7 +555,15 @@ void deep_sleep(bool touch_wakes) {
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // keeps those pull-ups
     esp_sleep_enable_ext1_wakeup_io((1ULL << PIN_BOOT) | (touch_wakes ? 1ULL << PIN_TP_INT : 0), ESP_EXT1_WAKEUP_ANY_LOW);
     vTaskDelay(pdMS_TO_TICKS(50));  // the log line out
-    esp_deep_sleep_start();
+    // With pins held, esp_deep_sleep_start() asserts unless its caller's stack is in internal RAM, and the caller's
+    // (the app task's) may be in PSRAM: it starts from a task of its own, whose stack xTaskCreate takes from internal
+    // RAM. This one waits for the sleep.
+    if (xTaskCreate([](void*) { esp_deep_sleep_start(); }, "deep_sleep", 4096, nullptr, configMAX_PRIORITIES - 1,
+                    nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "deep sleep: no memory for its task, restarting instead");
+        esp_restart();
+    }
+    for (;;) vTaskDelay(portMAX_DELAY);
 }
 
 const char* woke_by() { return s_woke_by; }
