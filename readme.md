@@ -9,6 +9,8 @@
 
 **Open-source ESP32-S3 voice puk firmware, which we affectionately call the puk.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
 
+This repository is the open core of the puk, with Grok built in. The puk itself lives at [puk.bot](https://puk.bot): there you can see it in use, buy the board it runs on, and install it from your browser without building anything. That version also works with ChatGPT, Claude and Muse.
+
 <p align="center">
   <img src="doc/media/jarvis.png" width="220" alt="Jarvis mode: one chief bot behind a HUD ring">
   <img src="doc/media/bot.png" width="220" alt="A bot with its own avatar shape and colour">
