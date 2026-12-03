@@ -1091,6 +1091,55 @@ function dropdown(sel){
  new MutationObserver(sync).observe(sel,{childList:true,subtree:true,characterData:true,attributes:true});
  sync()}
 document.querySelectorAll("select").forEach(dropdown);
+// Old WebViews (before Chrome 84, such as Android 10's own on photo frames) ignore gap in a flex box, which spaces most
+// rows here: there, gapFix() turns each flex box's gap into margins on its items, again after every change.
+function flexGapOk(){const d=document.createElement("div");d.style.cssText="display:flex;flex-direction:column;row-gap:1px;position:absolute";
+ d.appendChild(document.createElement("div"));d.appendChild(document.createElement("div"));document.body.appendChild(d);
+ const ok=d.scrollHeight===1;d.remove();return ok}
+function gapFix(){
+ // The boxes that may have a gap: what the page's rules give one, and inline styles with one.
+ const sels=['[style*="gap"]'];
+ const walk=rs=>{for(const r of rs){if(r.style&&r.selectorText&&(r.style.rowGap||r.style.columnGap))sels.push(r.selectorText);
+  if(r.cssRules)walk(r.cssRules)}};  // a style rule has cssRules too in browsers with CSS nesting
+ for(const sh of document.styleSheets){try{walk(sh.cssRules)}catch(e){}}
+ const sel=sels.join(","),SIDE={l:"marginLeft",r:"marginRight",t:"marginTop"};
+ // What a side's margin already is: null for auto (it spaces the item itself), else px.
+ const margin=(e,s)=>{const css={l:"margin-left",r:"margin-right",t:"margin-top"}[s];
+  if(e.computedStyleMap){const v=e.computedStyleMap().get(css);if(!v||v.value==="auto")return null;if(v.unit!=="px")return null;return v.value}
+  return parseFloat(getComputedStyle(e)[SIDE[s]])||0};
+ const add=(e,s,g)=>{if(!g||e.style[SIDE[s]])return;const m=margin(e,s);if(m===null)return;
+  e.style[SIDE[s]]=(m+g)+"px";e.dataset.gapfix=(e.dataset.gapfix||"")+s};
+ let queued=false;
+ const run=()=>{queued=false;
+  for(const e of document.querySelectorAll("[data-gapfix]")){for(const s of e.dataset.gapfix)e.style[SIDE[s]]="";delete e.dataset.gapfix}
+  for(const b of document.querySelectorAll("[data-gapbox]")){const v=b.dataset.gapbox.split("|");
+   b.style.removeProperty("row-gap");b.style.removeProperty("column-gap");
+   if(v[0])b.style.rowGap=v[0];if(v[1])b.style.columnGap=v[1];delete b.dataset.gapbox}
+  for(const box of document.querySelectorAll(sel)){const cs=getComputedStyle(box);if(!/flex/.test(cs.display))continue;
+   const rg=parseFloat(cs.rowGap)||0,cg=parseFloat(cs.columnGap)||0;if(!rg&&!cg)continue;
+   const col=cs.flexDirection==="column";
+   // The items it lays out: elements shown in its flow, and text with something in it.
+   const items=[];
+   for(const n of box.childNodes){if(n.nodeType===3){if(n.nodeValue.trim())items.push(n);continue}
+    if(n.nodeType!==1)continue;const c=getComputedStyle(n);
+    if(c.display!=="none"&&c.display!=="contents"&&c.position!=="absolute"&&c.position!=="fixed")items.push(n)}
+   if(items.length<2)continue;
+   // The box's own gap off while the margins stand in for it (a no-op where gap was ignored; it matters in a test).
+   box.dataset.gapbox=box.style.rowGap+"|"+box.style.columnGap;
+   box.style.setProperty("row-gap","0px","important");box.style.setProperty("column-gap","0px","important");
+   if(col){for(let i=1;i<items.length;i++)if(items[i].nodeType===1)add(items[i],"t",rg);continue}
+   // Each pair side by side: the margin goes on an element of the two (text can't have one).
+   for(let i=1;i<items.length;i++){const a=items[i-1],b=items[i];
+    if(a.nodeType===1)add(a,"r",cg);else if(b.nodeType===1)add(b,"l",cg)}
+   // Wrapped: the items of each line after the first get the row gap above them.
+   if(cs.flexWrap!=="nowrap"&&rg){let left=-1e9,line=0;
+    for(const e of items){if(e.nodeType!==1)continue;const x=e.getBoundingClientRect().left;
+     if(x<left)line++;left=x;if(line)add(e,"t",rg)}}}};
+ const later=()=>{if(!queued){queued=true;requestAnimationFrame(run)}};
+ new MutationObserver(later).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["class","hidden"]});
+ addEventListener("resize",later);
+ run()}
+if(!flexGapOk())gapFix();
 load();
 </script>
 </body>
