@@ -92,7 +92,7 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 | Gesture | What it does |
 |---|---|
 | **Swipe left / right** | Switch bot (normal mode) or go back (Settings: to the list, then out) |
-| **Swipe down / tap top** | Open quick panel (the X in its centre, or a swipe up, closes it) |
+| **Swipe down / tap top** | Open quick panel (the X in its centre, a tap on its status, or a swipe up, closes it) |
 | **Tap** (idle) | Start listening |
 | **Tap** (listening) | Send immediately |
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |
