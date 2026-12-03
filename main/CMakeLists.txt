@@ -31,6 +31,7 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)
+thepuk_ws_task_hooks()
 
 # Size over speed for app/network/portal logic; -O2 for UI rendering, audio, echo canceller and display flush.
 if(NOT CMAKE_SCRIPT_MODE_FILE AND NOT THEPUK_APP_O2)

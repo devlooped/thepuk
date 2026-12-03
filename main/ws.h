@@ -33,6 +33,10 @@ struct Options {
     // record, the socket's receive timeout ran out, and mbedTLS treats that as a failed read.
     int io_timeout_ms = 30000;
     OnBinary on_binary;  // empty: binary messages are dropped
+    // The client's task takes its stack from PSRAM (device), for a socket that stays open beside others: a task's
+    // stack is 8 KB of internal RAM in one piece otherwise, which a second socket may not find. The callbacks run on
+    // that stack, so they must never write flash.
+    bool psram_stack = false;
 };
 
 // Blocks until the handshake completes. Returns nullptr (and *err) on failure.

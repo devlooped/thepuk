@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "ext.h"
 #include "esp_transport.h"
@@ -12,6 +13,7 @@
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "ws.h"
@@ -242,7 +244,34 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
     }
 }
 
+// One esp_websocket_client_start() at a time: where its task's stack goes (Options::psram_stack).
+std::mutex s_start_mu;
+bool s_start_psram = false;
+
 }  // namespace
+
+// The WebSocket client makes its task with xTaskCreatePinnedToCore, whose stack is internal RAM, and ends it with
+// vTaskDelete; release 1.8.0 has no option for another place. So its source is compiled with these two in place of
+// those calls (thepuk_ws_task_hooks, thepuk_sources.cmake): the same for every socket, but the one that asks for a
+// stack in PSRAM. What removes them: the client's own CONFIG_ESP_WS_CLIENT_TASK_STACK_IN_EXT_RAM, in its repository
+// and no release yet, which puts every socket's task there (the calls' too: their callbacks must not write flash
+// then either).
+extern "C" BaseType_t thepuk_ws_task_create(TaskFunction_t fn, const char* name, configSTACK_DEPTH_TYPE stack, void* arg,
+                                            UBaseType_t priority, TaskHandle_t* task, BaseType_t core) {
+    // Within esp_websocket_client_start(), on the task that called it. Internal RAM if PSRAM has none.
+    if (s_start_psram && xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, priority, task, core,
+                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
+        return pdPASS;
+    return xTaskCreatePinnedToCore(fn, name, stack, arg, priority, task, core);
+}
+
+// The client's task ends itself (task is null). A stack that was allocated apart from the task is freed apart.
+extern "C" void thepuk_ws_task_delete(TaskHandle_t task) {
+    StackType_t* stack;
+    StaticTask_t* tcb;
+    if (xTaskGetStaticBuffers(task, &stack, &tcb) == pdTRUE) vTaskDeleteWithCaps(task);
+    else vTaskDelete(task);
+}
 
 // The transports made here for a socket, once its client is gone: the websocket one, and the TLS one kept or not.
 static void free_transports(Client* c, bool keep) {
@@ -326,7 +355,14 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
         return nullptr;
     }
     esp_websocket_register_events(c->h, WEBSOCKET_EVENT_ANY, on_event, c);
-    if (esp_websocket_client_start(c->h) != ESP_OK) {
+    esp_err_t started;
+    {
+        std::lock_guard<std::mutex> lk(s_start_mu);
+        s_start_psram = opt.psram_stack;
+        started = esp_websocket_client_start(c->h);
+        s_start_psram = false;
+    }
+    if (started != ESP_OK) {
         *err = "start failed";
         esp_websocket_client_destroy(c->h);
         free_transports(c, false);
