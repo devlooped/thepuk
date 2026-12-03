@@ -41,10 +41,10 @@ namespace {
 enum class Phase { Idle, Listen, Think, Speak };
 // Page: the setup page's QR (closed by a tap, or when what it was asked for is done: settle_setup_qr).
 // Steps: the extension's steps (update_steps), in place of the setup QRs while it wants them.
-enum class Notice { None, Setup, Busy, Page, Steps };
+enum class Notice { None, Setup, Busy, Page, Steps, Question };
 
 struct Ev {
-    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin } kind;
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin, Answer, Answered } kind;
     botlink::Event* bl = nullptr;
     std::vector<Bot>* roster = nullptr;
     provider::Provider* prov = nullptr;  // Roster: whose bots they are
@@ -52,7 +52,7 @@ struct Ev {
     ui::Setting setting = ui::Setting::Volume;  // Setting: which one (its value in i)
     const std::function<void()>* fn = nullptr;
     SemaphoreHandle_t done = nullptr;
-    std::string text;  // Pin: the 4 digits typed
+    std::string text;  // Pin: the 4 digits typed. Answered: "yes", or "" for no (the question's id in i)
 };
 
 struct Word {
@@ -143,7 +143,7 @@ bool s_confirming = false;
 // changes it. The settings PIN typed on the keypad (s_sl_keypad: opened by holding the screen or the top button 5 s)
 // opens the puck as if unlocked (s_owner_open) until the screen dims, then it's locked for guests again by itself;
 // s_sl_then: what opens after the PIN. A PIN set on the setup page waits to be typed on the puck (s_sl_confirming).
-enum class AfterPin { Settings, SetupQr };
+enum class AfterPin { Settings, SetupQr, Question };
 bool s_sl_keypad = false, s_sl_confirming = false, s_owner_open = false;
 AfterPin s_sl_then = AfterPin::Settings;
 bool s_wifi_only = false;  // the settings opened as the guests' Wi-Fi page alone (Action::Wifi)
@@ -561,18 +561,38 @@ bool wake_screen();
 
 // ---------------------------------------------- the setup page's QR ---
 
-// Any other notice, and none: the setup page's QR is gone. Under the LVGL lock, as ui's.
+// A question an extension asked (app::ask), until it is answered: its id (0: none), whether its Yes is the owner's
+// alone, and when nobody answering counts as No.
+int s_question = 0;
+bool s_question_owner = false;
+uint32_t s_question_until = 0;
+
+// The question is over. Its answer reaches the extension through the app's queue, not from here: this also runs under
+// the LVGL lock, when another notice takes the screen.
+void question_over(bool yes) {
+    if (!s_question) return;
+    Ev* e = new Ev{Ev::Answered};
+    e->i = s_question;
+    e->text = yes ? "yes" : "";
+    s_question = 0;
+    post(e);
+}
+
+// Any other notice, and none: the setup page's QR is gone, and a question is answered No. Under the LVGL lock, as ui's.
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
                  bool over_lock = false) {
     ext::setup_qr_hide();
+    question_over(false);
     ui::show_notice(title, body, qr, reveal, over_lock);
 }
 void hide_notice() {
     ext::setup_qr_hide();
+    question_over(false);
     ui::hide_notice();
 }
 
 void show_page_qr(const std::string& title, const std::string& body, const std::string& url, const std::string& reveal) {
+    question_over(false);
     if (ext::setup_qr_show(title, body, url, reveal)) return;
     with_ui([&] { ui::show_notice(title, body, url, reveal); });
 }
@@ -668,6 +688,7 @@ void refresh_notice() {
     if (net::setup_mode() && !net::connected()) want = Notice::Setup;
     if (want == Notice::None && s_notice == Notice::Busy) return;  // cleared explicitly by the extension
     if (want == Notice::None && s_notice == Notice::Page) return;  // closed by a tap, or settled
+    if (want == Notice::None && s_notice == Notice::Question) return;  // until it is answered
     if (want == Notice::None && s_notice != Notice::Setup) {
         if (s_notice != Notice::None) with_ui([] { hide_notice(); });
         s_notice = Notice::None;
@@ -931,9 +952,35 @@ void close_sl_keypad() {
     });
 }
 
+void answer_question(bool yes);
+
 void after_owner_pin() {
-    if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr();
+    if (s_sl_then == AfterPin::Question) answer_question(true);
+    else if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr();
     else open_settings();
+}
+
+// A question's answer (app::ask): it goes from the screen, and the extension hears of it.
+void answer_question(bool yes) {
+    if (!s_question) return;
+    question_over(yes);  // first: putting its notice away below isn't a No
+    if (s_notice != Notice::Question) return;
+    with_ui([] { hide_notice(); });
+    s_notice = Notice::None;
+    apply_brightness();
+    refresh_notice();
+}
+
+// No or Yes was tapped. A Yes that is the owner's alone, on a puck locked for guests: the settings PIN first, and the
+// question waits under its keypad.
+void on_answer(bool yes) {
+    if (!s_question || keypad_up()) return;
+    if (yes && s_question_owner && guest()) {
+        s_question_until = now_ms() + 60000;
+        open_sl_keypad(AfterPin::Question);
+        return;
+    }
+    answer_question(yes);
 }
 
 // The keypad for a settings PIN set on the setup page: typed here, it turns the lock on.
@@ -1055,6 +1102,10 @@ void boot_press() {
         close_sl_keypad();
         return;
     }
+    if (s_question) {  // a question: No
+        answer_question(false);
+        return;
+    }
     bool past = false, left = false;
     with_ui([&] {
         left = ui::close_settings();  // first: the tutorial's hold opens them over its lessons
@@ -1142,6 +1193,7 @@ void on_tap() {
     if (first_wifi_setup()) return;
     if (ui::notice_visible()) {
         if (s_notice == Notice::Setup && !net::connected()) return;
+        if (s_notice == Notice::Question) return;  // only its buttons answer it
         if (s_notice == Notice::Steps) {  // put away until they change: the setup QR under them, if any, again
             s_steps_put_away = s_steps_shown;
             hide_steps();
@@ -1760,6 +1812,12 @@ void handle(Ev* e) {
         case Ev::Pin:
             on_pin(e->text);
             break;
+        case Ev::Answer:
+            on_answer(e->i != 0);
+            break;
+        case Ev::Answered:
+            ext::on_answer(e->i, !e->text.empty());
+            break;
     }
     delete e;
 }
@@ -1782,6 +1840,8 @@ void tick() {
     update_rsvp();
     ext::setup_qr_tick(now);
     ext::on_tick(now);
+    // A question nobody answers is a No; while its Yes waits for the settings PIN, the keypad's own time counts.
+    if (s_question && !s_sl_keypad && (int32_t)(now - s_question_until) >= 0) answer_question(false);
 
     // Answers that landed for a bot while no call with it was up: a dot on its page, a hint when idle on it.
     static uint32_t news_checked = 0;
@@ -2401,6 +2461,11 @@ void start(bool setup_mode) {
         e->text = pin;
         post(e);
     };
+    cb.on_answer = [](bool yes) {
+        Ev* e = new Ev{Ev::Answer};
+        e->i = yes;
+        post(e);
+    };
     with_ui([&] {
         ui::set_page_style(provider::active().page_style());
         ui::set_scene(provider::active().scene(), provider::active().custom_scene());
@@ -2558,6 +2623,29 @@ void show_busy_steps(const ui::Steps& steps) {
     });
 }
 
+bool ask(int id, const std::string& title, const std::string& body, bool owner_only, uint32_t timeout_ms) {
+    bool asked = false;
+    ::run_on_app([&] {
+        if (!id || s_question || s_phase != Phase::Idle || s_standby || keypad_up()) return;
+        if (s_notice != Notice::None && s_notice != Notice::Page) return;  // setup, an update, the steps: they stay
+        wake_screen();
+        with_ui([&] {
+            ext::setup_qr_hide();
+            ui::close_panel();
+            ui::close_settings();
+            ui::hide_assistants();
+            ui::show_question(title, body);
+        });
+        s_notice = Notice::Question;
+        s_question = id;
+        s_question_owner = owner_only;
+        s_question_until = now_ms() + timeout_ms;
+        apply_brightness();
+        asked = true;
+    });
+    return asked;
+}
+
 void set_status_message(const std::string& text, uint32_t hide_ms) {
     ::run_on_app([&] { set_status(text, hide_ms); });
 }
@@ -2606,6 +2694,10 @@ const char* settings_lock_state() {
         out = s_sl_confirming ? "confirm" : s_sl_keypad ? "keypad" : !settingslock::on() ? "off" : s_owner_open ? "owner" : "guest";
     });
     return out;
+}
+
+void trigger_answer(bool yes) {
+    ::run_on_app([yes] { on_answer(yes); });
 }
 
 void trigger_button() {
@@ -2717,7 +2809,7 @@ const char* screen_name() {
 }
 
 const char* notice_name() {
-    static const char* names[] = {"none", "setup", "update", "page", "steps"};
+    static const char* names[] = {"none", "setup", "update", "page", "steps", "question"};
     return names[(int)s_notice];
 }
 

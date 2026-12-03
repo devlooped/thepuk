@@ -34,6 +34,7 @@ void on_task_relayed() {}
 void on_reply_audio(uint32_t) {}
 void on_reply() {}
 void on_conversation(Conversation) {}
+void on_answer(int, bool) {}
 bool steps_wanted(ui::Steps*) { return false; }
 bool hold_tutorial() { return false; }
 

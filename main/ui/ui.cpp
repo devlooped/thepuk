@@ -2456,6 +2456,56 @@ void hide_notice() {
 
 bool notice_visible() { return s_notice != nullptr; }
 
+void show_question(const std::string& title, const std::string& body) {
+    if (s_notice) lv_obj_delete(s_notice);
+    s_notice_text.clear();
+    s_notice_reveal.clear();
+    s_notice_body = nullptr;
+    s_notice = lv_obj_create(lv_layer_top());
+    lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
+    lv_obj_remove_style_all(s_notice);
+    lv_obj_set_size(s_notice, W, H);
+    lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);  // a tap beside the buttons goes nowhere
+    lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_notice, 14, 0);
+
+    lv_obj_t* t = make_label(s_notice, &font_ui_24, paint::G1);
+    lv_obj_set_width(t, 330);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(t, title.c_str());
+    lv_obj_t* b = make_label(s_notice, &font_rsvp_38, 0xFFFFFF);
+    lv_obj_set_width(b, 380);
+    lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(b, body.c_str());
+
+    lv_obj_t* row = lv_obj_create(s_notice);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 20, 0);
+    lv_obj_set_style_pad_top(row, 10, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    struct Button { const char* text; uint32_t bg, fg; bool yes; };
+    for (const Button& k : {Button{"No", paint::G3, 0xFFFFFF, false}, Button{"Yes", 0x9B7CFF, 0x000000, true}}) {
+        lv_obj_t* btn = lv_obj_create(row);
+        lv_obj_remove_style_all(btn);
+        lv_obj_set_size(btn, 114, 72);
+        lv_obj_set_style_radius(btn, 36, 0);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(k.bg), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(
+            btn, [](lv_event_t* e) { if (s_cb.on_answer) s_cb.on_answer(lv_event_get_user_data(e) != nullptr); },
+            LV_EVENT_SHORT_CLICKED, k.yes ? (void*)&s_notice : nullptr);
+        lv_obj_t* l = make_label(btn, &font_rsvp_38, k.fg);
+        lv_label_set_text(l, k.text);
+        lv_obj_center(l);
+    }
+}
+
 void show_steps(const Steps& s) {
     if (s_notice && s_steps_timer && s.progress >= 0) {  // the steps that are up, further on: that segment alone
         Steps same = s;

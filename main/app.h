@@ -57,6 +57,15 @@ void show_busy_notice(bool on, const std::string& title = "", const std::string&
 // The busy notice as a ring of steps (ui::show_steps), for work that is one step of a path the person walks elsewhere.
 // show_busy_notice(false) takes it away.
 void show_busy_steps(const ui::Steps& steps);
+// A yes/no question on the screen, for an extension: a title ("Add puk-B21C?"), a line to read under it (a code to
+// compare) and No and Yes (ui::show_question). It wakes the screen and stays until it is answered; a tap beside the
+// buttons doesn't put it away. The answer goes to ext::on_answer(id, yes) on the app task, exactly once: No too when
+// nobody answers within timeout_ms, at the top button, and when another notice takes the screen.
+// owner_only: Yes is the owner's to give, so with the settings lock on it asks for the settings PIN first
+// (doc/settings-lock.md). id: the extension's own, not 0.
+// False: it can't be asked now (a conversation, standby, a keypad, another question, a notice that must stay): the
+// extension asks again later.
+bool ask(int id, const std::string& title, const std::string& body, bool owner_only = false, uint32_t timeout_ms = 60000);
 void set_status_message(const std::string& text, uint32_t hide_ms = 0);
 void refresh_quick();
 // Syncs the active assistant's roster again soon (an assistant whose name or picture changed over its own connection).
@@ -96,6 +105,7 @@ void trigger_tap();
 void trigger_lock();
 void trigger_unlock();
 void trigger_pin(const std::string& pin);
+void trigger_answer(bool yes);  // a question's Yes or No (app::ask), as a tap on its button
 const char* lock_state();
 // The settings lock (doc/settings-lock.md): "off", "guest" (locked for guests), "owner" (its PIN typed on the puck),
 // "keypad" (asking for its PIN) or "confirm" (a PIN set on the setup page, to type on the puck).
@@ -112,6 +122,6 @@ bool select_bot_by_name(const std::string& name);
 StatusSnapshot status_snapshot();
 const char* phase_name();   // "idle", "listen", "think", "speak"
 const char* screen_name();  // "on", "dim", "off"
-const char* notice_name();  // "none", "setup", "update", "page"
+const char* notice_name();  // "none", "setup", "update", "page", "steps", "question"
 
 }  // namespace app
