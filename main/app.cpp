@@ -2549,6 +2549,15 @@ void show_busy_notice(bool on, const std::string& title, const std::string& body
     ::run_on_app([&] { on_busy_notice(on, title, body); });
 }
 
+void show_busy_steps(const ui::Steps& steps) {
+    ::run_on_app([&] {
+        s_notice = Notice::Busy;
+        wake_screen();
+        with_ui([&] { ui::show_steps(steps); });
+        apply_brightness();
+    });
+}
+
 void set_status_message(const std::string& text, uint32_t hide_ms) {
     ::run_on_app([&] { set_status(text, hide_ms); });
 }

@@ -54,6 +54,9 @@ enum class SetupFor : uint8_t { Page, SignIn, Configure, Buy };
 bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body,
                    bool only_if_awake = false);
 void show_busy_notice(bool on, const std::string& title = "", const std::string& body = "");
+// The busy notice as a ring of steps (ui::show_steps), for work that is one step of a path the person walks elsewhere.
+// show_busy_notice(false) takes it away.
+void show_busy_steps(const ui::Steps& steps);
 void set_status_message(const std::string& text, uint32_t hide_ms = 0);
 void refresh_quick();
 // Syncs the active assistant's roster again soon (an assistant whose name or picture changed over its own connection).

@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -258,10 +259,18 @@ bool notice_visible();
 // A path of steps the puck follows while it is walked elsewhere (a page, a cable): a ring of `total` segments round
 // the screen, the ones before `current` done (mint), `current` breathing (violet), the rest dim; in the middle
 // "<current> of <total>", the step's name, and a label under it. It is a notice (notice_visible, hide_notice, a tap
-// goes to on_tap), and only its breathing segment is drawn again as it breathes.
+// goes to on_tap), and only its breathing segment is drawn again as it breathes. still: it doesn't breathe (a screen
+// that is about to stop drawing, and stays as it is). wifi: the Wi-Fi symbol over the count, for a step that joins a
+// network: dim (None), its fan filling up again and again (Connecting), lit in green as far as the signal goes (Weak,
+// Fair, Good), or struck through (Lost). progress: 0 to 100, the current segment lit that far from its start, for
+// a step that says how far it is (it doesn't breathe then); showing the same steps with another progress draws that
+// segment alone again.
 struct Steps {
     int current = 0, total = 0;
     std::string name, label;
+    bool still = false;
+    std::optional<Wifi> wifi;
+    int progress = -1;
     bool operator==(const Steps&) const = default;
 };
 void show_steps(const Steps& s);

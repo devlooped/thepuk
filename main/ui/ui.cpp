@@ -1888,13 +1888,15 @@ constexpr uint32_t STEPS_BREATH_MS = 2400;  // one breath of the current segment
 ui::Steps s_steps;
 lv_timer_t* s_steps_timer = nullptr;
 int s_steps_opa = 255;  // the current segment's, as last drawn
+constexpr float STEPS_WIFI_Y = 138, STEPS_WIFI = 56;  // the Wi-Fi symbol (Steps::wifi): its middle and its size
+int s_steps_fan = -1;   // its fan while connecting, as last drawn
 
 // Segment i of n, clockwise from the top.
 float steps_a0(int i, int n) { return 270 + 360.0f * i / n + STEPS_GAP / 2; }
 float steps_a1(int i, int n) { return 270 + 360.0f * (i + 1) / n - STEPS_GAP / 2; }
 
 int steps_breath() {
-    if (s_still) return 255;
+    if (s_still || s_steps.still || s_steps.progress >= 0) return 255;
     const float t = (lv_tick_get() % STEPS_BREATH_MS) / (float)STEPS_BREATH_MS;
     return 110 + (int)(145 * (0.5f - 0.5f * std::cos(t * 2 * paint::PI)));
 }
@@ -1905,7 +1907,19 @@ void steps_draw(lv_event_t* e) {
     for (int i = 0; i < n; i++) {
         const int step = i + 1;
         const uint32_t c = step < s_steps.current ? STEPS_DONE : step == s_steps.current ? STEPS_NOW : STEPS_TODO;
-        p.arc(paint::CX, paint::CY, STEPS_R, STEPS_W, steps_a0(i, n), steps_a1(i, n), c, step == s_steps.current ? s_steps_opa : 255);
+        const float a0 = steps_a0(i, n), a1 = steps_a1(i, n);
+        if (step == s_steps.current && s_steps.progress >= 0) {  // lit as far as it is
+            p.arc(paint::CX, paint::CY, STEPS_R, STEPS_W, a0, a1, STEPS_TODO, 255);
+            const float lit = (a1 - a0) * std::min(s_steps.progress, 100) / 100;
+            if (lit > 0) p.arc(paint::CX, paint::CY, STEPS_R, STEPS_W, a0, a0 + lit, c, 255);
+            continue;
+        }
+        p.arc(paint::CX, paint::CY, STEPS_R, STEPS_W, a0, a1, c, step == s_steps.current ? s_steps_opa : 255);
+    }
+    if (s_steps.wifi) {
+        const ui::Wifi w = *s_steps.wifi;
+        const bool joined = w == ui::Wifi::Weak || w == ui::Wifi::Fair || w == ui::Wifi::Good;
+        p.wifi(paint::CX, STEPS_WIFI_Y, STEPS_WIFI, status::fan(w), joined ? STEPS_DONE : 0xF2F0F8, 255, status::fan_t());
     }
     const std::string count = std::to_string(s_steps.current) + " of " + std::to_string(s_steps.total);
     p.text(paint::CX, 192, count.c_str(), 0x9C98B0);
@@ -1914,11 +1928,9 @@ void steps_draw(lv_event_t* e) {
     p.text(paint::CX, 288, paint::fit(p, s_steps.label, 300).c_str(), 0xB4B0C8);
 }
 
-// Only the breathing segment's box is drawn again.
-void steps_breathe(lv_timer_t*) {
-    const int opa = steps_breath();
-    if (!s_notice || s_steps.current < 1 || s_steps.current > s_steps.total || std::abs(opa - s_steps_opa) < 4) return;
-    s_steps_opa = opa;
+// The current segment's box, drawn again.
+void steps_invalidate_current() {
+    if (!s_notice || s_steps.current < 1 || s_steps.current > s_steps.total) return;
     const int i = s_steps.current - 1, n = s_steps.total;
     float x0 = paint::W, y0 = paint::H, x1 = 0, y1 = 0;
     for (int k = 0; k <= 16; k++) {
@@ -1929,6 +1941,23 @@ void steps_breathe(lv_timer_t*) {
     const int m = (int)(STEPS_W / 2) + 3;  // the stroke and its round ends
     lv_area_t a = {(int32_t)x0 - m, (int32_t)y0 - m, (int32_t)x1 + m, (int32_t)y1 + m};
     lv_obj_invalidate_area(s_notice, &a);
+}
+
+// Only the breathing segment's box is drawn again.
+void steps_breathe(lv_timer_t*) {
+    if (s_notice && s_steps.wifi == ui::Wifi::Connecting) {  // and the symbol's box, as its fan fills
+        const int fan = (int)(status::fan_t() * 4);
+        if (fan != s_steps_fan) {
+            s_steps_fan = fan;
+            const int r = (int)(STEPS_WIFI / 2) + 6;
+            lv_area_t a = {(int32_t)paint::CX - r, (int32_t)STEPS_WIFI_Y - r, (int32_t)paint::CX + r, (int32_t)STEPS_WIFI_Y + r};
+            lv_obj_invalidate_area(s_notice, &a);
+        }
+    }
+    const int opa = steps_breath();
+    if (std::abs(opa - s_steps_opa) < 4) return;
+    s_steps_opa = opa;
+    steps_invalidate_current();
 }
 
 void steps_deleted(lv_event_t*) {
@@ -2426,6 +2455,15 @@ void hide_notice() {
 bool notice_visible() { return s_notice != nullptr; }
 
 void show_steps(const Steps& s) {
+    if (s_notice && s_steps_timer && s.progress >= 0) {  // the steps that are up, further on: that segment alone
+        Steps same = s;
+        same.progress = s_steps.progress;
+        if (same == s_steps) {
+            s_steps.progress = s.progress;
+            steps_invalidate_current();
+            return;
+        }
+    }
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text.clear();
     s_notice_reveal.clear();
