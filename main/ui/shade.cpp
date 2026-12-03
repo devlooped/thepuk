@@ -7,7 +7,8 @@
 // with a marker across the band where each stands, and the status is in its lettering. The buttons are the same on
 // every home screen. A provider's screen that doesn't say where its disc is gets a sheet instead, unrolled from the
 // top edge (status row, four tiles, Settings, a handle). A swipe up closes it (a short flick will do), as does a tap
-// on the middle or on no control of the sheet, 10 s untouched, or the screen dimming.
+// on the middle, on the status (as a tap on the home screen's status opened it) or on no control of the sheet, 10 s
+// untouched, or the screen dimming.
 // While it is open or moving its object takes every touch: nothing reaches the home screen under it.
 #include <algorithm>
 #include <vector>
@@ -54,7 +55,7 @@ int s_drawn_fan = -1;       // connecting: the fan's step drawn
 constexpr int ROW_TOP = 30, ROW_BOTTOM = 130;  // the status's band (the sheet's row at 68, the dial's lines at 58 and 98)
 
 // The panel's own touch.
-enum class Hit { None, Mute, Sleep, Assistant, Setup, Settings, Wifi, Disc, Volume, Brightness };
+enum class Hit { None, Mute, Sleep, Assistant, Setup, Settings, Wifi, Disc, Status, Volume, Brightness };
 lv_point_t s_down{};
 float s_down_open = 1;
 Hit s_down_hit = Hit::None;
@@ -425,6 +426,7 @@ Hit dial_hit(lv_point_t pt) {
         if (s_volume >= 0 && a >= 100 && a <= 260) return Hit::Volume;
         if (s_brightness >= 0 && (a >= 280 || a <= 80)) return Hit::Brightness;
     }
+    if (pt.y >= ROW_TOP && pt.y <= ROW_BOTTOM) return Hit::Status;  // the battery and the network, over the middle
     Button b[5];
     const int n = buttons(b);
     for (int i = 0; i < n; i++) {
@@ -546,8 +548,8 @@ void touch_cb(lv_event_t* e) {
     }
     if (code == LV_EVENT_PRESSED) {
         s_down_hit = dial_look() ? dial_hit(pt) : sheet_hit(pt);
-        // The center can dismiss the dial as soon as it appears. Other controls wait until it settles.
-        if (s_open < 1 && s_down_hit != Hit::Disc) s_down_hit = Hit::None;
+        // The center and the status can dismiss the dial as soon as it appears. Other controls wait until it settles.
+        if (s_open < 1 && s_down_hit != Hit::Disc && s_down_hit != Hit::Status) s_down_hit = Hit::None;
         if (s_down_hit == Hit::Volume || s_down_hit == Hit::Brightness) {
             s_value = s_down_hit;
             move_value(pt);
@@ -582,8 +584,9 @@ void touch_cb(lv_event_t* e) {
         return;
     }
     if (code == LV_EVENT_PRESS_LOST || std::abs(dx) >= SLOP || std::abs(dy) >= SLOP) return;
-    // The middle is the way back; on the sheet, so is a tap on no control (the handle, the margins, under Settings).
-    if (s_down_hit == Hit::Disc || (s_down_hit == Hit::None && !dial_look() && s_down_open >= 1)) shade::close(true);
+    // The middle and the status are the way back; on the sheet, so is a tap on no control (the handle, the margins,
+    // under Settings, the status row).
+    if (s_down_hit == Hit::Disc || s_down_hit == Hit::Status || (s_down_hit == Hit::None && !dial_look() && s_down_open >= 1)) shade::close(true);
     else act(s_down_hit);
 }
 
