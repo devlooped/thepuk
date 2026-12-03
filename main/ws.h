@@ -16,7 +16,8 @@ struct Client;
 
 // Called on the client's own task/thread with each complete text message. Don't send from it: on a link that stalls
 // a send waits for room in the socket, on the client's task, and close() waits for that task to stop (a puck whose
-// call engine answered a service's pings from here took no more calls: realtime.cpp, el_is_ping).
+// call engine answered a service's pings from here took no more calls: realtime.cpp, el_is_ping). Don't write flash
+// from it either (settings, files), nor from the two below: on the puck that task's stack is in PSRAM (ws_esp.cpp).
 using OnText = std::function<void(std::string&& msg)>;
 // Called once when the connection drops or the server closes it (not after close()).
 using OnClose = std::function<void(int code, const std::string& reason)>;
@@ -33,10 +34,6 @@ struct Options {
     // record, the socket's receive timeout ran out, and mbedTLS treats that as a failed read.
     int io_timeout_ms = 30000;
     OnBinary on_binary;  // empty: binary messages are dropped
-    // The client's task takes its stack from PSRAM (device), for a socket that stays open beside others: a task's
-    // stack is 8 KB of internal RAM in one piece otherwise, which a second socket may not find. The callbacks run on
-    // that stack, so they must never write flash.
-    bool psram_stack = false;
 };
 
 // Blocks until the handshake completes. Returns nullptr (and *err) on failure.

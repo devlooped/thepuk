@@ -1783,6 +1783,20 @@ void scroll_band_cb(lv_event_t* e) {
     a->y2 = std::clamp(r.y2 + 2, 0, H - 1) | 1;
 }
 
+// Only the bodies of the page on screen and of the AROUND ones on each side stay (shape and colour, as the pages
+// draw them): the others' memory goes back, and their page makes them again when it comes. Kept for every page
+// looked at until the next roster, they added up, 112 KB a bot without a picture: after three pages a call had no
+// memory to start (2026-12-03). From the UI's task, and not while it draws.
+constexpr int AROUND = 2;  // as far as ready_neighbours() prepares
+void keep_near() {
+    std::vector<std::pair<Shape, uint32_t>> bodies;
+    for (int i = std::max(0, s_page - AROUND); i <= s_page + AROUND && i < (int)s_pages.size(); i++)
+        for (const Member& m : s_pages[i].members) bodies.push_back({m.shape, m.color});
+    shapes::keep(bodies);
+    if (const ext::PageRenderer* r = ext::custom_page_renderer(); r && r->keep)
+        r->keep(bodies.data(), s_style == ui::PageStyle::Custom ? bodies.size() : 0);
+}
+
 // A custom avatar's body is drawn from its outline the first time its page shows: that was a hitch at the start of
 // every first swipe to an agent. The two pages each side of this one get theirs while this one rests, one a tick
 // (the next first: the way most swipes go).
@@ -1828,6 +1842,7 @@ void tv_event_cb(lv_event_t* e) {
         int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
         if (idx != s_page) {
             s_page = idx;
+            keep_near();
             reset_anim();
             s_want_pill = s_want_you = false;
             s_status_text.clear();
@@ -2117,7 +2132,6 @@ void build() {
     }();
     std::vector<const Bot*> roster = bots::visible();
     if (roster.empty()) roster.push_back(&placeholder);
-    std::vector<std::pair<Shape, uint32_t>> bodies;  // the ones these pages draw: the others' memory goes back
     int col = 0;
     for (const Bot* bp : roster) {
         const Bot& b = *bp;
@@ -2134,7 +2148,6 @@ void build() {
         } else {
             pg.members.push_back({b.shape, pg.color, b.tilt, b.remote_id});
         }
-        for (const Member& m : pg.members) bodies.push_back({m.shape, m.color});
         pg.tile = lv_tileview_add_tile(s_tv, col, 0, (lv_dir_t)(LV_DIR_LEFT | LV_DIR_RIGHT));
         lv_obj_set_user_data(pg.tile, (void*)(intptr_t)col);
         lv_obj_set_style_bg_opa(pg.tile, LV_OPA_TRANSP, 0);
@@ -2159,10 +2172,8 @@ void build() {
         s_pages.push_back(pg);
         col++;
     }
-    shapes::keep(bodies);
-    if (const ext::PageRenderer* r = ext::custom_page_renderer(); r && r->keep)
-        r->keep(bodies.data(), s_style == ui::PageStyle::Custom ? bodies.size() : 0);
     if (s_page >= (int)s_pages.size()) s_page = 0;
+    keep_near();  // other bots now: the bodies of the pages before go
     if (!s_pages.empty()) lv_tileview_set_tile_by_index(s_tv, s_page, 0, LV_ANIM_OFF);
     reset_anim();
     apply_visibility();
@@ -2186,6 +2197,7 @@ void go_to(int index, bool animate) {
     lv_tileview_set_tile_by_index(s_tv, index, 0, animate ? LV_ANIM_ON : LV_ANIM_OFF);
     if (!animate && index != s_page) {
         s_page = index;
+        keep_near();
         reset_anim();
         apply_visibility();
     }

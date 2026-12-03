@@ -5,6 +5,7 @@
 // 0.6 px of size); between those, and all through a swipe (the poses hold still), a frame only copies it.
 //
 // A few buffers, the least recently used one remade for a new picture: the page on screen and the one sliding in.
+// One that nothing has drawn for two seconds gives its memory back.
 
 #include "lvgl.h"
 
@@ -21,7 +22,7 @@ const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, fl
 // Once before each frame (ui's tick): from now a pose may be remade. Not during a frame: its strips would show two.
 void next_frame();
 
-// Forgets every pose (the pages were rebuilt, a picture was replaced). The buffers stay for the next ones.
+// Forgets every pose (the pages were rebuilt, a picture was replaced), and gives their buffers back.
 void clear();
 
 }  // namespace posed

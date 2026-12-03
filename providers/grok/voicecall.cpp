@@ -54,7 +54,7 @@ constexpr int64_t NO_REPLY_MS = 12000;       // give up on a turn the server nev
 // ...but once its reply is coming in, a weak link pauses: at -85 dBm a story stopped arriving for 12 s mid-reply
 // and the turn was given up while it would have carried on. As long as the socket (ws.h io_timeout_ms).
 constexpr int64_t STALL_MS = 30000;
-constexpr size_t PLAY_MAX = RATE * 240;      // bot audio held beyond the speaker ring (~45 s) for long replies,
+constexpr size_t PLAY_MAX = RATE * 240;      // bot audio held beyond the speaker ring (10 s) for long replies,
 constexpr size_t PLAY_BLOCK = RATE;          // in 1 s blocks, as many as PSRAM has room for...
 constexpr size_t PLAY_SPARE = 1024 * 1024;   // ...leaving this much free (events, TLS, the UI)
 constexpr int64_t FOLLOW_MS = 5 * 60000;     // chat-relay fallback: after a task, keep passing on what the bot says
@@ -783,6 +783,11 @@ void squeeze_silence(std::vector<int16_t>& pcm) {
 // apart, so what was held still goes up 50 times faster than it was said): what a slow send or a connecting call had
 // piled up went out in one piece before, a copy of it, that again at the call's rate, again as bytes and again as
 // base64, most of a megabyte asked for at once where memory is shortest. Trimmed and squeezed where it is.
+// The part is as long as memory has room for: while it goes up it is held as samples, as those at the call's rate, as
+// bytes and twice as base64 (the text and its frame), PART_BYTES a sample at the most. With no room for even the
+// shortest, it waits where it is for a later pass (a reply playing out gives memory back), and a turn that never gets
+// its speech up ends as one with no reply. Taken regardless, it restarted the puck (2026-12-03).
+constexpr size_t PART_BYTES = 9;
 bool flush_part(bool force) {
     if (!s_ready) return false;
     std::vector<int16_t> pcm;
@@ -790,6 +795,16 @@ bool flush_part(bool force) {
     {
         std::lock_guard<std::mutex> lk(s_mic_mu);
         if (s_mic.empty() || (!force && s_mic.size() < SEND_MIN)) return false;
+        const size_t fits = util::room() / PART_BYTES;
+        if (fits < SEND_MIN) {
+            static int64_t told_at = 0;
+            if (mono_ms() - told_at >= 2000) {
+                told_at = mono_ms();
+                ESP_LOGW(TAG, "no memory to send the mic (largest free block %u KB): it waits",
+                         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+            }
+            return false;
+        }
         static int64_t squeezed_at = 0;
         const size_t before = s_mic.size();
         if (s_first_flush) {
@@ -801,7 +816,7 @@ bool flush_part(bool force) {
         }
         s_mic_done += before - s_mic.size();  // cut silence: nothing left to send of it
         if (s_mic.empty()) return false;
-        const size_t take = std::min<size_t>(s_mic.size(), RATE);
+        const size_t take = std::min({s_mic.size(), (size_t)RATE, fits});
         pcm.assign(s_mic.begin(), s_mic.begin() + take);
         s_mic.erase(s_mic.begin(), s_mic.begin() + take);  // in place: the buffer keeps its room (reserve_mic)
         more = !s_mic.empty();
@@ -1012,7 +1027,7 @@ void drain_play() {
     if (!s_play_n) play_clear();
 }
 
-void on_audio(const std::string& b64) {
+void on_audio(const char* b64) {
     if (s_drop_response) return;
     if (s_caller_speaking && audio::duplex()) {
         // Talk-over: nothing is played over the person while they speak (as the app). The reply is dropped whole,
@@ -1026,15 +1041,18 @@ void on_audio(const std::string& b64) {
         s_drop_response = true;
         return;
     }
-    std::string raw;
-    if (!util::base64_decode(b64, &raw) || raw.size() < 2) return;
-    // Its memory first: an allocation that fails restarts the puck, and a reply with a piece missing doesn't.
-    const size_t need = s_spk_ulaw ? raw.size() * 6 : raw.size();
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < need + 32 * 1024) {
+    // Its memory first: an allocation that fails restarts the puck, and a reply with a piece missing doesn't. The
+    // audio is held as bytes and as samples beside them (six times the bytes when it comes as 8 kHz mu-law). Asked
+    // only once the bytes were taken, it restarted the puck there (2026-12-03).
+    const size_t len = strlen(b64), bytes = len * 3 / 4;
+    const size_t need = bytes + (s_spk_ulaw ? bytes * 6 : bytes);
+    if (util::room() < need) {
         ESP_LOGW(TAG, "no memory for %u KB of the reply's audio (largest free block %u KB): dropped",
                  (unsigned)(need / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         return;
     }
+    std::string raw;
+    if (!util::base64_decode(b64, len, &raw) || raw.size() < 2) return;
     std::vector<int16_t> pcm;
     if (s_spk_ulaw) {
         ulaw8_to_pcm24(raw, &pcm);

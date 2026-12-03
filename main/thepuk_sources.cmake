@@ -5,7 +5,8 @@
 #   THEPUK_CORE_INC_DIRS   core include directories
 #   THEPUK_PORTAL_HTML     default uncompressed setup portal HTML path
 # Defines:
-#   thepuk_ws_task_hooks() call it after idf_component_register(): without it, ws::Options::psram_stack does nothing
+#   thepuk_ws_task_hooks() call it after idf_component_register(): without it, a socket's task has its stack in
+#                          internal RAM
 
 set(_tp_main "${CMAKE_CURRENT_LIST_DIR}")
 if(CMAKE_SCRIPT_MODE_FILE)
@@ -19,7 +20,7 @@ set(THEPUK_CORE_INC_DIRS "${_tp_main}" "${_tp_main}/ui")
 set(THEPUK_PORTAL_HTML "${_tp_main}/web/portal.html")
 
 # Compiles the WebSocket client with ws_esp.cpp's two functions in place of the calls that make and end its task, so a
-# socket's task can take its stack from PSRAM (ws_esp.cpp says why, and what removes this).
+# socket's task takes its stack from PSRAM (ws_esp.cpp says why, and what removes this).
 function(thepuk_ws_task_hooks)
     idf_component_get_property(_ws espressif__esp_websocket_client COMPONENT_LIB)
     target_compile_definitions(${_ws} PRIVATE

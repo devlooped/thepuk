@@ -61,6 +61,7 @@ struct SocketTuning {
     int core = -1;
     int connect_priority = 4;
     bool resume_tls = true;
+    bool psram_stack = true;  // the socket's task takes its stack from PSRAM (ws_esp.cpp)
 };
 SocketTuning socket_tuning();
 void on_speaker_underrun();
@@ -142,8 +143,8 @@ struct PageRenderer {
                       bool sending, float vis, const float* bars, int bar_count, uint32_t now_ms);
     uint32_t (*look)(Shape, const lv_image_dsc_t*, const PagePose&) = nullptr;
     bool (*prepare)(Shape, uint32_t) = nullptr;
-    // The pages are other ones now: only these bodies (shape and colour, `n` of them) stay, and what the renderer
-    // kept for the others goes back. None when the pages aren't this renderer's.
+    // Only these bodies (shape and colour, `n` of them) stay, the ones of the pages near the one on screen: what the
+    // renderer kept for the others goes back. None when the pages aren't this renderer's.
     void (*keep)(const std::pair<Shape, uint32_t>* used, size_t n) = nullptr;
     // The avatars it brings, when it has some of its own (an assistant's renderer, Provider::page_renderer()): the
     // saved roster's word for one and back, and the colour one comes in when nothing else says.

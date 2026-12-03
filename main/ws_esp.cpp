@@ -16,6 +16,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include "util.h"
 #include "ws.h"
 #ifdef THEPUK_PROFILE
 #include "profile.h"
@@ -202,7 +203,18 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
                 c->msg_binary = op == 0x2;
             }
             if (!c->in_msg) break;
-            if (d->payload_offset == 0) c->msg.reserve(c->msg.size() + d->payload_len);  // one allocation, not doubling
+            if (d->payload_offset == 0) {
+                // Its memory first: an allocation that fails restarts the puck, and a message that is missed doesn't
+                // (a piece of a reply's audio, most often: nothing else is that big).
+                const size_t need = c->msg.size() + d->payload_len;
+                if (util::room() < need) {
+                    ESP_LOGW(TAG, "no memory for a message of %u KB: dropped", (unsigned)(need / 1024));
+                    std::string().swap(c->msg);
+                    c->in_msg = false;
+                    break;
+                }
+                c->msg.reserve(need);  // one allocation, not doubling
+            }
             if (d->data_len > 0) c->msg.append(d->data_ptr, d->data_len);
             const bool frame_done = d->payload_offset + d->data_len >= d->payload_len;
             if (frame_done && d->fin) {
@@ -244,23 +256,20 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
     }
 }
 
-// One esp_websocket_client_start() at a time: where its task's stack goes (Options::psram_stack).
-std::mutex s_start_mu;
-bool s_start_psram = false;
-
 }  // namespace
 
+// A socket's task takes its 8 KB stack from PSRAM: in internal RAM it needs them in one piece, which a second socket
+// didn't find beside the first ("Error create websocket task"). The task runs the TLS handshake and every callback
+// (ws.h), so none of them may write flash.
 // The WebSocket client makes its task with xTaskCreatePinnedToCore, whose stack is internal RAM, and ends it with
 // vTaskDelete; release 1.8.0 has no option for another place. So its source is compiled with these two in place of
-// those calls (thepuk_ws_task_hooks, thepuk_sources.cmake): the same for every socket, but the one that asks for a
-// stack in PSRAM. What removes them: the client's own CONFIG_ESP_WS_CLIENT_TASK_STACK_IN_EXT_RAM, in its repository
-// and no release yet, which puts every socket's task there (the calls' too: their callbacks must not write flash
-// then either).
+// those calls (thepuk_ws_task_hooks, thepuk_sources.cmake). What removes them: the client's own
+// CONFIG_ESP_WS_CLIENT_TASK_STACK_IN_EXT_RAM, in its repository and no release yet.
 extern "C" BaseType_t thepuk_ws_task_create(TaskFunction_t fn, const char* name, configSTACK_DEPTH_TYPE stack, void* arg,
                                             UBaseType_t priority, TaskHandle_t* task, BaseType_t core) {
-    // Within esp_websocket_client_start(), on the task that called it. Internal RAM if PSRAM has none.
-    if (s_start_psram && xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, priority, task, core,
-                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
+    // Internal RAM if PSRAM has none.
+    if (ext::socket_tuning().psram_stack && xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, priority, task, core,
+                                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
         return pdPASS;
     return xTaskCreatePinnedToCore(fn, name, stack, arg, priority, task, core);
 }
@@ -355,14 +364,7 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
         return nullptr;
     }
     esp_websocket_register_events(c->h, WEBSOCKET_EVENT_ANY, on_event, c);
-    esp_err_t started;
-    {
-        std::lock_guard<std::mutex> lk(s_start_mu);
-        s_start_psram = opt.psram_stack;
-        started = esp_websocket_client_start(c->h);
-        s_start_psram = false;
-    }
-    if (started != ESP_OK) {
+    if (esp_websocket_client_start(c->h) != ESP_OK) {
         *err = "start failed";
         esp_websocket_client_destroy(c->h);
         free_transports(c, false);

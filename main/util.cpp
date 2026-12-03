@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 
 namespace {
@@ -116,12 +117,15 @@ void hkdf_sha256(const void* ikm, size_t ikm_len, const void* salt, size_t salt_
 std::string base64url(const uint8_t* data, size_t len) { return encode(data, len, true); }
 std::string base64(const uint8_t* data, size_t len) { return encode(data, len, false); }
 
-bool base64_decode(const std::string& in, std::string* out) {
+bool base64_decode(const std::string& in, std::string* out) { return base64_decode(in.data(), in.size(), out); }
+
+bool base64_decode(const char* in, size_t len, std::string* out) {
     out->clear();
-    out->reserve(in.size() * 3 / 4);
+    out->reserve(len * 3 / 4);
     uint32_t acc = 0;
     int bits = 0;
-    for (char c : in) {
+    for (size_t i = 0; i < len; i++) {
+        const char c = in[i];
         int v;
         if (c >= 'A' && c <= 'Z') v = c - 'A';
         else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
@@ -138,6 +142,12 @@ bool base64_decode(const std::string& in, std::string* out) {
         }
     }
     return true;
+}
+
+size_t room() {
+    constexpr size_t SPARE = 32 * 1024;
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    return largest > SPARE ? largest - SPARE : 0;
 }
 
 void random_bytes(uint8_t* out, size_t len) { esp_fill_random(out, len); }

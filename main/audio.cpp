@@ -20,7 +20,12 @@ static const char* TAG = "audio";
 
 namespace {
 
-constexpr size_t RING_SAMPLES = audio::RATE * 45;  // ~45 s of assistant audio in PSRAM
+// The speaker's ring: 10 s of assistant audio, in PSRAM for as long as the firmware runs. A reply that runs further
+// ahead of the speaker is held by its call engine in blocks taken as they are needed, a quarter the size
+// (voicecall.cpp, play_hold): each second less here is four more of a long reply there. At 45 s the ring was 2.1 MB
+// of PSRAM's 5 MB, whether anything played or not: a puck showing ten bots' pictures had half a megabyte left at
+// idle, no room for a call once a few pages had been looked at, and none to hold a long reply (2026-12-03).
+constexpr size_t RING_SAMPLES = audio::RATE * 10;
 constexpr size_t SPK_CHUNK = 480;                  // 20 ms
 constexpr size_t MIC_CHUNK = 960;                  // 40 ms
 constexpr int PREBUFFER_CHUNKS = 5;                // wait up to 100 ms to fill before starting

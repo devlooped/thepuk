@@ -15,6 +15,11 @@ void hkdf_sha256(const void* ikm, size_t ikm_len, const void* salt, size_t salt_
 std::string base64url(const uint8_t* data, size_t len);  // no padding
 std::string base64(const uint8_t* data, size_t len);
 bool base64_decode(const std::string& in, std::string* out);  // standard or url alphabet, padding optional
+bool base64_decode(const char* in, size_t len, std::string* out);
+// PSRAM's largest free piece, less a spare for whatever else runs meanwhile (0: none to give). Asked before an
+// allocation that can be big where memory may be short: one that fails restarts the puck, and its caller can take
+// less, wait or do without.
+size_t room();
 void random_bytes(uint8_t* out, size_t len);
 std::string uuid4();
 

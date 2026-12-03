@@ -18,6 +18,7 @@ constexpr int SLOTS = 4;             // the page on screen and the one sliding i
 constexpr float ROT_STEP = 0.4f;     // degrees: a turn smaller than this isn't remade (under 1 px at a face's edge)
 constexpr float SIZE_STEP = 0.6f;    // px of the picture's size
 constexpr int MAX_SIDE = 420;        // a pose's buffer is at most this square (530 KB): bigger goes LVGL's way
+constexpr uint32_t IDLE_MS = 2000;   // a pose not drawn for this long is its page gone: the buffer goes back
 
 struct Entry {
     bool used = false;
@@ -29,6 +30,7 @@ struct Entry {
     int pvx = 0, pvy = 0;
     int ox = 0, oy = 0;
     uint32_t frame = 0;    // the frame it was last asked for in
+    uint32_t at = 0;       // and when (lv_tick_get)
     uint32_t stamp = 0;    // for the least recently used
     uint8_t* buf = nullptr;
     size_t cap = 0;
@@ -211,22 +213,30 @@ bool pose(Entry& e, const lv_image_dsc_t* src, float sx, float sy, float rot, in
     return render(e);
 }
 
+// The pose goes, and its buffer with it, up to 280 KB. The next page that needs one makes it again.
+void drop(Entry& e) {
+    e.used = false;
+    e.src = nullptr;
+    heap_caps_free(e.buf);
+    e.buf = nullptr;
+    e.cap = 0;
+}
+
 }  // namespace
 
-void next_frame() { s_frame++; }
+// A pose is kept only while something draws it. The page that slid away left its own behind: two of them held
+// 260 KB after a look at three bots, which the next call didn't find (2026-12-03).
+void next_frame() {
+    s_frame++;
+    for (Entry& e : s_e)
+        if (e.buf && lv_tick_elaps(e.at) > IDLE_MS) drop(e);
+}
 
-// The pages are other ones now (another roster, another assistant): the poses go, and their buffers with them, up to
-// 280 KB each. Kept, the four of them held over a megabyte of PSRAM after a few swipes between bots, whatever
-// assistant was on the screen after: with ChatGPT's sphere beside them a puck had 209 KB left, and no call could
-// start (2026-12-02). The next page that needs one makes it again.
+// The pages are other ones now (another roster, another assistant). Kept, the four poses held over a megabyte of
+// PSRAM after a few swipes between bots, whatever assistant was on the screen after: with ChatGPT's sphere beside
+// them a puck had 209 KB left, and no call could start (2026-12-02).
 void clear() {
-    for (Entry& e : s_e) {
-        e.used = false;
-        e.src = nullptr;
-        heap_caps_free(e.buf);
-        e.buf = nullptr;
-        e.cap = 0;
-    }
+    for (Entry& e : s_e) drop(e);
 }
 
 const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,
@@ -266,6 +276,7 @@ const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, fl
         }
     }
     e->frame = s_frame;
+    e->at = lv_tick_get();
     e->stamp = ++s_stamp;
     *ox = e->ox;
     *oy = e->oy;
