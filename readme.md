@@ -29,6 +29,13 @@
 - **On-device setup portal.** Scan a QR code to join *the puk*'s hotspot, pick your Wi-Fi on a phone-friendly setup page, done. Remembers up to 5 networks, including a phone hotspot for when you are out.
 - **Pluggable provider architecture.** Assistants sit behind a clean `provider::Provider` interface (`providers/`), ready for additional voice backends such as [Meta Muse](https://github.com/facebookincubator/muse-gadget-sdk/tree/main/esp32).
 
+## Part of open puk
+
+This firmware is one half of [open puk](https://puk.bot/open/), the puk's open-source side. The other half is
+[thepuk for Android](https://github.com/devlooped/thepuk-android), which runs this same code (the screen, the bots and
+the voice calls) on a tablet, TV or photo frame you already have. Both are MIT: anyone can read, build and improve
+them.
+
 ## Hardware
 
 One board, nothing to solder:
