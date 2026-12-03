@@ -48,6 +48,9 @@ void on_reply();
 // any reply, Quiet when it ended with neither (nobody spoke, or the person left first). App task.
 enum class Conversation { Started, Answered, Failed, Quiet };
 void on_conversation(Conversation what);
+// A question the extension asked on the screen (app::ask) was answered: once per question, No too when nobody answered
+// in time or the question had to give way. App task.
+void on_answer(int id, bool yes);
 
 // ---- Crash reports (crash.h) ----
 // The puck restarted after a crash and its record was just written (crash::record(); the core dump: crash::read_dump()).

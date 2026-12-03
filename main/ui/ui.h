@@ -55,6 +55,7 @@ struct Callbacks {
     // digits typed.
     void (*on_lock_touch)();
     void (*on_pin)(const std::string& pin);
+    void (*on_answer)(bool yes);  // a question's No or Yes was tapped (show_question)
 };
 
 void init(const Callbacks& cb);
@@ -254,6 +255,10 @@ void show_notice(const std::string& title, const std::string& body, const std::s
                  bool over_lock = false);
 void hide_notice();
 bool notice_visible();
+// A question: a notice with a line to read under its title (a name, a code to compare) and two buttons, No and Yes,
+// as the settings' "Switch to ...?". A tap on one goes to on_answer; a tap anywhere else does nothing, so it stays
+// until it is answered or hide_notice().
+void show_question(const std::string& title, const std::string& body);
 
 // A path of steps the puck follows while it is walked elsewhere (a page, a cable): a ring of `total` segments round
 // the screen, the ones before `current` done (mint), `current` breathing (violet), the rest dim; in the middle
