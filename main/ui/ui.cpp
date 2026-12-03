@@ -1921,7 +1921,9 @@ void steps_draw(lv_event_t* e) {
         const bool joined = w == ui::Wifi::Weak || w == ui::Wifi::Fair || w == ui::Wifi::Good;
         p.wifi(paint::CX, STEPS_WIFI_Y, STEPS_WIFI, status::fan(w), joined ? STEPS_DONE : 0xF2F0F8, 255, status::fan_t());
     }
-    const std::string count = std::to_string(s_steps.current) + " of " + std::to_string(s_steps.total);
+    // A path of one step has nothing to count: its ring says how far it is, and so does this line.
+    const std::string count = s_steps.total > 1 ? std::to_string(s_steps.current) + " of " + std::to_string(s_steps.total)
+                            : s_steps.progress >= 0 ? std::to_string(std::min(s_steps.progress, 100)) + "%" : "";
     p.text(paint::CX, 192, count.c_str(), 0x9C98B0);
     p.text(paint::CX, 238, paint::fit(p, s_steps.name, 300, &font_rsvp_38).c_str(), 0xF2F0F8, &font_rsvp_38);
     // Bright enough to read and compare: the label is what the page asks the person to find on the puck.
@@ -2460,7 +2462,9 @@ void show_steps(const Steps& s) {
         same.progress = s_steps.progress;
         if (same == s_steps) {
             s_steps.progress = s.progress;
-            steps_invalidate_current();
+            // One step: its segment is the whole ring, and the count's line says the percentage.
+            if (s.total > 1) steps_invalidate_current();
+            else lv_obj_invalidate(s_notice);
             return;
         }
     }

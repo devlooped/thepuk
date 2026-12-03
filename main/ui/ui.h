@@ -264,7 +264,7 @@ bool notice_visible();
 // network: dim (None), its fan filling up again and again (Connecting), lit in green as far as the signal goes (Weak,
 // Fair, Good), or struck through (Lost). progress: 0 to 100, the current segment lit that far from its start, for
 // a step that says how far it is (it doesn't breathe then); showing the same steps with another progress draws that
-// segment alone again.
+// segment alone again. A path of one step (total 1) is a ring of its own: "42%" in the count's place.
 struct Steps {
     int current = 0, total = 0;
     std::string name, label;
