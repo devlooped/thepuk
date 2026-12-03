@@ -334,6 +334,9 @@ void wifi_task(void*) {
     int round_fails = 0;
     std::string pinned;           // a network picked on the puck (join_network): no roaming away until the link drops
     bool picked_attempt = false;  // the attempt under way is to that network
+    // Networks whose next try uses their previous password (WifiNet::prev): the saved one was just refused. A password
+    // changed on the puck before the router's own keeps the puck online this way, and takes over once it joins.
+    std::set<std::string> try_prev;
 
     while (true) {
         int64_t wait = -1;  // ms; -1 = until woken
@@ -369,7 +372,8 @@ void wifi_task(void*) {
             health.clear();
             pinned.clear();
             const WifiNet* cur = find(attempt.ssid);
-            const bool stale = !cur || cur->pass != attempt.pass;
+            // Joined with what is now the previous password: the link stays, and the new one is tried when it drops.
+            const bool stale = !cur || (cur->pass != attempt.pass && (cur->prev.empty() || cur->prev != attempt.pass));
             if ((attempting || connected) && stale) {
                 ESP_LOGI(TAG, "%s was changed or forgotten", attempt.ssid.c_str());
                 picked_attempt = false;
@@ -436,6 +440,20 @@ void wifi_task(void*) {
             if (connected) {
                 attempting = false;
                 picked_attempt = false;
+                try_prev.erase(attempt.ssid);
+                if (const WifiNet* w = find(attempt.ssid); w && !w->prev.empty()) {
+                    if (w->pass != attempt.pass) {
+                        ESP_LOGW(TAG, "joined %s with its previous password: the new one is tried when the link drops", attempt.ssid.c_str());
+                    } else if (s_cb.run_on_app) {  // the new one joined: the previous one goes
+                        const std::string ssid = attempt.ssid, pass = attempt.pass;
+                        s_cb.run_on_app([&] { settings::wifi_joined(ssid, pass); });
+                        for (auto& n : nets)
+                            if (n.ssid == ssid) n.prev.clear();
+                        std::lock_guard<std::mutex> lk(s_mu);
+                        for (auto& n : s_nets)
+                            if (n.ssid == ssid) n.prev.clear();
+                    }
+                }
                 health[attempt.ssid] = {};
                 round_fails = 0;
                 next_roam = now + ROAM_CHECK_MS;
@@ -456,6 +474,8 @@ void wifi_task(void*) {
                     }
                     ESP_LOGW(TAG, "could not join %s", attempt.ssid.c_str());
                     round_fails++;
+                    // With a previous password, the next try of this network takes the other one of the two.
+                    if (const WifiNet* w = find(attempt.ssid); w && !w->prev.empty() && !try_prev.erase(w->ssid)) try_prev.insert(w->ssid);
                 }
                 if (picked_attempt) {
                     pinned.clear();
@@ -643,6 +663,10 @@ void wifi_task(void*) {
                     rr = (rr + 1) % nets.size();
                 }
                 attempt = *pick;
+                if (try_prev.count(attempt.ssid) && !attempt.prev.empty()) {
+                    ESP_LOGI(TAG, "%s: with its previous password this time", attempt.ssid.c_str());
+                    attempt.pass = attempt.prev;
+                }
                 roam_attempt = ap_move = false;
                 attempting = true;
                 attempt_start = t;

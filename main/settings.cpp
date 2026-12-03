@@ -235,7 +235,8 @@ bool jnum(cJSON* o, const char* k, double* out) {
     return true;
 }
 
-// Saved networks live in one JSON blob: [{"s":ssid,"p":pass,"h":hotspot}], each pass sealed (secret.h).
+// Saved networks live in one JSON blob: [{"s":ssid,"p":pass,"h":hotspot,"pp":previous pass}], each pass sealed
+// (secret.h).
 void load_wifis(Settings& s, const std::string& blob) {
     cJSON* arr = cJSON_ParseWithLength(blob.data(), blob.size());
     cJSON* it;
@@ -246,6 +247,8 @@ void load_wifis(Settings& s, const std::string& blob) {
         std::string pass;
         if (stored && !open_kept("a Wi-Fi password", stored, &pass)) pass.clear();
         s.wifis.push_back({ssid, pass, cJSON_IsTrue(cJSON_GetObjectItem(it, "h")) != 0});
+        if (const char* prev = jstr(it, "pp"); prev && !open_kept("a Wi-Fi password", prev, &s.wifis.back().prev))
+            s.wifis.back().prev.clear();
     }
     cJSON_Delete(arr);
 }
@@ -257,6 +260,7 @@ std::string wifis_blob(const Settings& s) {
         cJSON_AddStringToObject(o, "s", w.ssid.c_str());
         cJSON_AddStringToObject(o, "p", seal_kept(w.pass).c_str());
         if (w.hotspot) cJSON_AddTrueToObject(o, "h");
+        if (!w.prev.empty()) cJSON_AddStringToObject(o, "pp", seal_kept(w.prev).c_str());
         cJSON_AddItemToArray(arr, o);
     }
     char* txt = cJSON_PrintUnformatted(arr);
@@ -474,15 +478,17 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
             w = &s.wifis.back();
             *wifi_added = true;
         }
+        // A password that changes leaves the one it replaces as the previous one, until the new one joins
+        // (wifi_joined); the one before that stays when the last change never joined.
+        auto replace = [&](const std::string& now) {
+            if (w->prev.empty()) w->prev = w->pass;
+            if (w->prev == now) w->prev.clear();
+            w->pass = now;
+            *wifi_added = true;
+        };
         const char* p = jstr(o, "wifi_pass");
-        if (p && *p && w->pass != p) {
-            w->pass = p;
-            *wifi_added = true;
-        }
-        if (cJSON_IsTrue(cJSON_GetObjectItem(o, "wifi_pass_clear")) && !w->pass.empty()) {
-            w->pass.clear();
-            *wifi_added = true;
-        }
+        if (p && *p && w->pass != p) replace(p);
+        if (cJSON_IsTrue(cJSON_GetObjectItem(o, "wifi_pass_clear")) && !w->pass.empty()) replace("");
         cJSON* hs = cJSON_GetObjectItem(o, "hotspot");
         if (cJSON_IsBool(hs) && w->hotspot != (bool)cJSON_IsTrue(hs)) {
             w->hotspot = cJSON_IsTrue(hs) != 0;
@@ -524,6 +530,14 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
     cJSON_Delete(o);
     save();
     ESP_LOGI(TAG, "settings saved");
+    return true;
+}
+
+bool wifi_joined(const std::string& ssid, const std::string& pass) {
+    WifiNet* w = find_wifi(s_settings, ssid);
+    if (!w || w->prev.empty() || w->pass != pass) return false;
+    w->prev.clear();
+    save();
     return true;
 }
 

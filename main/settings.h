@@ -8,6 +8,9 @@ struct WifiNet {
     std::string ssid;
     std::string pass;
     bool hotspot = false;  // a phone hotspot: used only when no home network is in range
+    // The password before the last change, until the new one joins: tried when the new one is refused, so a password
+    // changed here before the router's own keeps the puck on its network. Kept, never exported.
+    std::string prev;
 };
 
 struct Settings {
@@ -55,6 +58,9 @@ bool wifi_pass_valid(const std::string& pass, std::string* err = nullptr);
 // wifi_added: a network was added or its password changed. wifi_changed: any change to the saved list.
 // On failure *err (if given) says why.
 bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* key_changed, std::string* err = nullptr);
+// The puck joined that saved network with that password. When it is the saved one, the previous one (WifiNet::prev)
+// has done its time and goes. On the app task. True: it went, and the list was saved.
+bool wifi_joined(const std::string& ssid, const std::string& pass);
 
 // Setup hotspot password: CONFIG_THEPUK_AP_PASSWORD if set (1-7 chars = open hotspot, ""), otherwise a random one
 // made for this puck the first time it's needed and kept in NVS ("appw").
