@@ -5,7 +5,8 @@
 // A crash (a panic, an interrupt or task watchdog, a brownout) restarts the puck. Three things survive the restart:
 // - the core dump ESP-IDF writes to the "coredump" partition (one: the last crash overwrites it);
 // - the log lines from before it, in a ring in memory that a restart keeps and a power cut clears;
-// - what the puck was doing (the assistant, a call open, uptime, the heap's low points), in RTC memory.
+// - what the puck was doing (the assistant, a call open, uptime, the heap's low points) and which firmware it was, in
+//   RTC memory: the firmware that reads them may be another (an update that crashes before it is confirmed).
 // On the next start, init() puts them together into one record, saved with the puck's settings, and keeps a short
 // summary of the last 8 crashes. Nothing here sends anything: an extension can (ext::on_crash, read_dump()).
 //

@@ -10,7 +10,7 @@ monitor open at the time. The code is [main/crash.h](../main/crash.h) and [main/
 | --- | --- | --- |
 | The core dump: every task's registers and stack, as an ELF with a SHA-256 checksum | the `coredump` partition (see [partitions.csv](../partitions.csv)) | until the next crash overwrites it, or it is sent |
 | The last 16 KB of log lines | a ring in PSRAM that a restart doesn't clear | until a power cut |
-| What the puck was doing: the assistant in use, a call open, uptime, the lowest free internal RAM and PSRAM | RTC memory | until a power cut |
+| What the puck was doing: the assistant in use, a call open, uptime, the lowest free internal RAM and PSRAM, and which firmware it was (its version and its ELF's SHA-256) | RTC memory | until a power cut |
 | One record of the last crash, and summaries of the last 8 | NVS, namespace `crash` | until the next crash, or a factory reset |
 
 ESP-IDF writes the dump during the panic. The dump leaves out most of RAM: it wouldn't fit, and RAM holds every token
@@ -26,8 +26,12 @@ On the next start, `crash::init()` puts the rest together into the record:
 ```
 
 A CPU exception has its `cause` (EXCCAUSE: 28 is a load from a bad address, 20 an instruction fetch from one) and
-`vaddr`; a panic with a message (`abort()`, an assert, the task watchdog) has `panic` instead. `elf_sha256` names the
-firmware that crashed, which is what decodes the dump:
+`vaddr`; a panic with a message (`abort()`, an assert, the task watchdog) has `panic` instead.
+
+`version` and `elf_sha256` name the firmware that crashed, which isn't always the one that writes the record: an
+update that crashes before it is confirmed restarts into the previous firmware. So each firmware notes its own in RTC
+memory, and the record takes them from there (the ELF's hash from the dump, when there is one). After a power cut that
+note is gone, and the record names the firmware running. The ELF's hash is what decodes the dump:
 
 ```
 idf.py coredump-info                          # over USB, with this build's ELF
@@ -43,7 +47,7 @@ Three crashes in a row, each within 60 seconds of starting, start the puck in sa
 none fetches its bots. The setup page and USB work, so the puck stays up long enough to look at the crash, and an
 update can fix it. A normal restart or a power cut ends safe mode. Brownouts don't count (another restart doesn't fix
 a flat battery), and neither does a firmware still on probation after an update over Wi-Fi: the bootloader goes back
-to the previous firmware instead.
+to the previous firmware instead, and that crash doesn't count against the previous firmware either.
 
 ## For a firmware that embeds this one
 

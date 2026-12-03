@@ -126,7 +126,7 @@ int log_vprintf(const char* fmt, va_list ap) {
 
 // ---- What the puck was doing: RTC memory, kept through a restart, not a power cut ----
 
-constexpr uint32_t CTX_MAGIC = 0x43525831;  // "CRX1"
+constexpr uint32_t CTX_MAGIC = 0x43525832;  // "CRX2" (CRX1 had no version and elf: a firmware reads only its own layout)
 
 struct Ctx {
     uint32_t magic;
@@ -137,6 +137,10 @@ struct Ctx {
     uint8_t call;
     uint8_t quick;       // crashes in a row, each within QUICK_S of starting
     uint16_t pad;
+    // Which firmware this is: the one that reads the context after a crash may be another (an update that crashes
+    // before it is confirmed restarts into the previous firmware).
+    char version[sizeof(esp_app_desc_t::version)];
+    uint8_t elf[sizeof(esp_app_desc_t::app_elf_sha256)];
     uint32_t check;
 };
 RTC_NOINIT_ATTR Ctx s_ctx;
@@ -230,7 +234,9 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
     nvs_put("n", std::to_string(n));
     cJSON_AddNumberToObject(r, "n", n);
     cJSON_AddStringToObject(r, "reason", reason_name(why));
-    cJSON_AddStringToObject(r, "version", esp_app_get_description()->version);
+    // The firmware that crashed, as it noted itself; without its context (a power cut since), the one running.
+    const esp_app_desc_t* app = esp_app_get_description();
+    cJSON_AddStringToObject(r, "version", prev ? std::string(prev->version, strnlen(prev->version, sizeof prev->version)).c_str() : app->version);
     if (prev) {
         cJSON_AddNumberToObject(r, "uptime_s", prev->uptime_s);
         cJSON_AddStringToObject(r, "provider", std::string(prev->provider, strnlen(prev->provider, sizeof prev->provider)).c_str());
@@ -275,7 +281,7 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
         cJSON_AddNumberToObject(r, "dump", 0);
     }
     free(s);
-    if (elf.empty()) elf = hex(esp_app_get_description()->app_elf_sha256, sizeof esp_app_get_description()->app_elf_sha256);
+    if (elf.empty()) elf = prev ? hex(prev->elf, sizeof prev->elf) : hex(app->app_elf_sha256, sizeof app->app_elf_sha256);
     cJSON_AddStringToObject(r, "elf_sha256", elf.c_str());
     cJSON_AddStringToObject(r, "log", ring_get(0, s_boot_head, RECORD_LOG).c_str());
     cJSON_AddBoolToObject(r, "sent", false);
@@ -328,8 +334,12 @@ bool init() {
     const bool valid = s_ctx.magic == CTX_MAGIC && s_ctx.check == ctx_check(s_ctx);
     const Ctx prev = s_ctx;
     const bool crashed = reason_name(why) != nullptr;
-    // Safe mode counts panics and watchdogs (a brownout is the battery, which another restart doesn't fix).
-    const bool counts = crashed && why != ESP_RST_BROWNOUT && !on_probation();
+    const esp_app_desc_t* app = esp_app_get_description();
+    // The crash was this firmware's, not one of an update that restarted into this one.
+    const bool own = !valid || strncmp(prev.version, app->version, sizeof prev.version) == 0;
+    // Safe mode counts this firmware's panics and watchdogs (a brownout is the battery, which another restart doesn't
+    // fix).
+    const bool counts = crashed && why != ESP_RST_BROWNOUT && !on_probation() && own;
     uint8_t quick = 0;
     if (counts && valid && prev.uptime_s < QUICK_S) quick = (uint8_t)std::min(prev.quick + 1, 255);
     else if (counts && !valid) quick = 1;
@@ -342,6 +352,8 @@ bool init() {
     memset(&s_ctx, 0, sizeof s_ctx);
     s_ctx.magic = CTX_MAGIC;
     s_ctx.quick = quick;
+    memcpy(s_ctx.version, app->version, sizeof s_ctx.version);
+    memcpy(s_ctx.elf, app->app_elf_sha256, sizeof s_ctx.elf);
     strncpy(s_ctx.provider, settings::get().provider.c_str(), sizeof s_ctx.provider);
     ctx_tick(nullptr);
     esp_timer_create_args_t a{};
