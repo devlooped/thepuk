@@ -128,5 +128,7 @@ On first setup, after your bots sync, an interactive tutorial walks through each
 Open `http://thepuk.local` (or scan the Setup QR) from any device on the same Wi-Fi network, or `http://192.168.4.1` on the `thepuk-XXXX` hotspot:
 
 - **Network:** manage up to 5 saved 2.4 GHz networks, scan, test passwords before saving, and mark phone hotspots.
+  A network whose password you change keeps the one it had until the new one joins: change it on the puk before you
+  change it on the router, and the puk stays online in between.
 - **Device:** volume, mic sensitivity, brightness, speech speed, interrupt by voice, call buttons on screen, light/deep sleep timers, firmware version, and restart.
 - **Assistant:** configure Grok Bot (sign in, sync bots, drag to reorder, hide/show bots, Jarvis mode, chief bot, Show words, optional xAI API key).
