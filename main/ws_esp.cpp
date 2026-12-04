@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "sdkconfig.h"
 #include "util.h"
 #include "ws.h"
@@ -44,6 +46,9 @@ struct Client {
     struct Tls* tls = nullptr;             // the TLS transport under this socket, kept from one socket to the next
     esp_transport_handle_t wss = nullptr;  // and the websocket transport over it, this socket's own
     bool tls_drop = false;                 // don't keep `tls` after this socket (it failed, or left no session)
+    uint32_t id = 0;                       // ws::id()
+    std::atomic<uint32_t> pong{0};         // ws::pong()
+    bool sending = false;                  // a send is under way (s_live_mu): only then is the socket's fd its own
 };
 
 // A full TLS handshake can stall the screen while the socket task runs at the network task's priority.
@@ -62,6 +67,26 @@ struct Tls {
 namespace {
 
 constexpr EventBits_t CONNECTED = 1, FAILED = 2;
+
+// The sockets that are open, for abort_send(): it comes from another task than the one that owns the socket, so it
+// names the socket by a number (a pointer could be a closed socket's, or a new one's at the same place).
+std::mutex s_live_mu;
+std::vector<Client*> s_live;
+uint32_t s_next_id = 0;
+std::atomic<bool> s_test_plain{false};  // test_plain()
+
+// A send under way, for abort_send().
+struct Sending {
+    Client* c;
+    explicit Sending(Client* c) : c(c) {
+        std::lock_guard<std::mutex> lk(s_live_mu);
+        c->sending = true;
+    }
+    ~Sending() {
+        std::lock_guard<std::mutex> lk(s_live_mu);
+        c->sending = false;
+    }
+};
 
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
 constexpr size_t TLS_KEPT = 4;  // hosts: a few KB each, in PSRAM (the session holds the server's certificate)
@@ -195,6 +220,12 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
                     c->close_why.assign(d->data_ptr + 2, std::min(d->data_len - 2, 200));
                 break;
             }
+            if (op == 0xA && d->data_len == 4 && d->payload_offset == 0) {  // pong: to a ping() if it has its number
+                uint32_t number;
+                memcpy(&number, d->data_ptr, 4);
+                c->pong = number;
+                break;
+            }
             if (op == 0x2 && !c->on_binary) break;  // binary nobody asked for
             if (op != 0x1 && op != 0x2 && op != 0x0) break;  // ping, pong
             if (op != 0x0 && d->payload_offset == 0) {
@@ -280,6 +311,17 @@ extern "C" void thepuk_ws_task_delete(TaskHandle_t task) {
     StaticTask_t* tcb;
     if (xTaskGetStaticBuffers(task, &stack, &tcb) == pdTRUE) vTaskDeleteWithCaps(task);
     else vTaskDelete(task);
+}
+
+// The client's reads go through this (thepuk_ws_task_hooks, as the two above). A send that fails drops the connection
+// from the sender's task; the socket's task, which was waiting for the client's lock to read, then reads without
+// looking again, and that read waits in select() on no socket at all for the whole read timeout: 30 s in which close()
+// waits for the task. xai on a weak link, 2026-12-03: after a send that timed out, "Call dropped" came 30 s late, or
+// the next question waited that long. A socket that is closed fails the read at once.
+// What removes it: a client that looks at its state again once it has the lock (release 1.8.0 doesn't).
+extern "C" int thepuk_ws_transport_read(esp_transport_handle_t t, char* buf, int len, int timeout_ms) {
+    if (esp_transport_get_socket(t) < 0 && !ws::test_plain()) return -1;
+    return esp_transport_read(t, buf, len, timeout_ms);
 }
 
 // The transports made here for a socket, once its client is gone: the websocket one, and the TLS one kept or not.
@@ -381,12 +423,52 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
         close(c);
         return nullptr;
     }
+    {
+        std::lock_guard<std::mutex> lk(s_live_mu);
+        c->id = ++s_next_id;
+        s_live.push_back(c);
+    }
     return c;
+}
+
+bool ping(Client* c, uint32_t number) {
+    if (!c || !number || !esp_websocket_client_is_connected(c->h)) return false;
+    std::lock_guard<std::mutex> lk(c->send_mu);
+    Sending s(c);
+    return esp_websocket_client_send_with_opcode(c->h, WS_TRANSPORT_OPCODES_PING, reinterpret_cast<const uint8_t*>(&number), 4,
+                                                 pdMS_TO_TICKS(15000)) == 4;
+}
+
+uint32_t pong(Client* c) { return c ? c->pong.load() : 0; }
+
+uint32_t id(Client* c) { return c ? c->id : 0; }
+
+void test_plain(bool on) { s_test_plain = on; }
+bool test_plain() { return s_test_plain; }
+
+// How: the socket is shut down under the send. A send waits in select() for room in the socket, or in a blocking
+// write; lwIP wakes both when the socket is shut down from another task (LWIP_NETCONN_FULLDUPLEX), the write fails,
+// and the client drops the connection as it does after a send that timed out.
+// Only while a send is under way: it holds the client's lock, so nobody else closes the socket and its fd is this
+// socket's (a closed socket's number goes to the next socket that opens).
+void abort_send(uint32_t id) {
+    if (!id || s_test_plain) return;
+    std::lock_guard<std::mutex> lk(s_live_mu);
+    for (Client* c : s_live) {
+        if (c->id != id) continue;
+        const int fd = c->sending && c->wss ? esp_transport_get_socket(c->wss) : -1;
+        if (fd >= 0) {
+            ESP_LOGI(TAG, "a send was waiting on the link: given up");
+            shutdown(fd, SHUT_RDWR);
+        }
+        return;
+    }
 }
 
 bool send_text(Client* c, const std::string& msg) {
     if (!c || !esp_websocket_client_is_connected(c->h)) return false;
     std::lock_guard<std::mutex> lk(c->send_mu);
+    Sending s(c);
     // A write that can't go out within this time drops the connection (the client aborts on it): at 5 s an uplink
     // that stalled a few seconds ended calls at -79 and -88 dBm while the server was hearing the question fine.
     return esp_websocket_client_send_text(c->h, msg.data(), (int)msg.size(), pdMS_TO_TICKS(15000)) == (int)msg.size();
@@ -395,12 +477,17 @@ bool send_text(Client* c, const std::string& msg) {
 bool send_binary(Client* c, const void* data, size_t len) {
     if (!c || !esp_websocket_client_is_connected(c->h)) return false;
     std::lock_guard<std::mutex> lk(c->send_mu);
+    Sending s(c);
     return esp_websocket_client_send_bin(c->h, static_cast<const char*>(data), (int)len, pdMS_TO_TICKS(15000)) ==
            (int)len;
 }
 
 void close(Client* c, bool graceful) {
     if (!c) return;
+    {
+        std::lock_guard<std::mutex> lk(s_live_mu);
+        s_live.erase(std::remove(s_live.begin(), s_live.end(), c), s_live.end());
+    }
     {
         std::lock_guard<std::mutex> lk(c->mu);
         c->closing = true;

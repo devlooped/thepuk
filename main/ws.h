@@ -40,6 +40,23 @@ struct Options {
 Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* err);
 bool send_text(Client* c, const std::string& msg);  // thread-safe
 bool send_binary(Client* c, const void* data, size_t len);  // thread-safe
+// A WebSocket ping with this number in it (not 0); pong() is the number of the last such ping the server answered
+// (0: none yet). A server answers a ping in its place among the messages, so the answer says the server has all that
+// was sent before it: the socket taking a message only says it is in the puk's own buffer, which on a link that
+// stalls holds seconds of a call's audio. false: not sent (the simulator's socket has no pings to send).
+bool ping(Client* c, uint32_t number);
+uint32_t pong(Client* c);
+// A number for this socket that no other socket gets (0 for none), for abort_send().
+uint32_t id(Client* c);
+// From any task: a send of that socket which is waiting on the link gives up now, and the connection drops with it as
+// after a send that timed out (the send returns false; the socket is still to be closed). Nothing happens when no send
+// is under way, or the socket is closed already. For a hang-up: on a link that stalls a send waits up to 15 s, and
+// whoever sends is the one that would close. (Device; the simulator's sends don't wait.)
+void abort_send(uint32_t id);
+// For the test console: on, a send that waits is not given up, and a read on a socket that was just closed waits out
+// the read timeout as the client's own does (to compare, on the same firmware).
+void test_plain(bool on);
+bool test_plain();
 // Blocks; no callbacks run after it returns; frees c. graceful: send a close frame and wait (up to 1 s) for the
 // server to close, else just drop the connection (switching calls: nobody needs the goodbye).
 void close(Client* c, bool graceful = true);
