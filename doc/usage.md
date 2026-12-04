@@ -43,14 +43,15 @@ Swipe down from the top (or tap at the top) on any home screen, even mid-convers
 - **Assistant:** Switches assistants when more than one provider is built into the firmware. With two, a tap switches to the other one if it is set up; otherwise it opens the chooser (as the Settings' **Assistant** page).
 - **Setup:** Shows the setup page QR (or starts hotspot setup mode when offline).
 - **Settings:** Opens on-device Settings.
+- **X**, in the centre: Closes the panel (as a swipe up).
 
 ### On-device Settings
 
-Open from the quick panel (**Settings**) or by pressing and holding the home screen. Swipe left/right between pages; swipe up/down (or tap upper/lower third) to adjust values:
+Open from the quick panel (**Settings**) or by pressing and holding the home screen. They open on the list of settings: swipe up/down (or tap upper/lower third) to choose one and tap it to open its page, where the same gestures adjust its value. Swipe left or right to go back: from a page to the list, and from the list out of Settings. The settings:
 
-**Volume**, **Brightness**, **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present: one set up shows its plain name and asks **Switch to …?**; one not set up has a gear before its name and asks **Set up …?**, whose **Yes** shows the setup page's QR, opening the page at that assistant), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Sleep after**, **Show words** (normal mode), **Interrupt by voice**, **Voice** (Jarvis mode), **Setup page**, **Tutorial**, **Restart**, and **Done**.
+**Volume**, **Brightness**, **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present: one set up shows its plain name and asks **Switch to …?**; one not set up has a gear before its name and asks **Set up …?**, whose **Yes** shows the setup page's QR, opening the page at that assistant), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Sleep after**, **Show words** (normal mode), **Interrupt by voice**, **Voice** (Jarvis mode), **Setup page**, **Tutorial**, and **Restart**.
 
-Close settings by tapping **X**, holding still on the screen, tapping **Done**, or short-pressing **BOOT**.
+Close settings by swiping sideways on the list, holding still on the screen, or short-pressing **BOOT**.
 
 ### Screen lock
 
@@ -90,8 +91,8 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 
 | Gesture | What it does |
 |---|---|
-| **Swipe left / right** | Switch bot (normal mode) or switch page (Settings) |
-| **Swipe down / tap top** | Open quick panel (swipe up or tap centre to close) |
+| **Swipe left / right** | Switch bot (normal mode) or go back (Settings: to the list, then out) |
+| **Swipe down / tap top** | Open quick panel (the X in its centre, or a swipe up, closes it) |
 | **Tap** (idle) | Start listening |
 | **Tap** (listening) | Send immediately |
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |

@@ -24,13 +24,13 @@ enum class Action {
     Sleep,      // standby, as the top button's short press
     Assistant,  // switch to the other assistant, or choose among them (show_assistants)
     Setup,      // the setup page's QR (also the settings' Setup page and Wi-Fi's "Add with phone")
-    Settings,   // the settings' pages (show_settings)
+    Settings,   // the settings (show_settings)
     Restart,    // the settings' Restart page, tapped twice
     Extra,      // optional extension action page (Setting::Extra)
     Wifi,       // the settings lock's Wi-Fi button (Quick::wifi): the Wi-Fi page alone, for guests
 };
 
-// The settings' pages (ui/wizard.cpp), in the order they come; the app says which there are (SettingsView).
+// The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
 // Tutorial shows the tutorial's gestures again on one card over the home screen, closed by a tap (the UI alone).
 // Extra is an optional extension action page (Action::Extra).
 enum class Setting { Volume, Brightness, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Voice, SetupPage, Extra, Tutorial, Restart };
@@ -160,16 +160,17 @@ enum class AssistantState : uint8_t {
 
 // The assistant chooser: the settings' Assistant page alone (ui/wizard.cpp), title along the bottom: the same drum of
 // names, a leading gear on those to set up, a leading cart+ on unpurchased ones, and a state-specific confirmation
-// ("Switch to" / "Set up" / "Buy") before acting. The X at the top, a finger held still or a minute untouched closes it.
+// ("Switch to" / "Set up" / "Buy") before acting. A sideways swipe, a finger held still or a minute untouched closes
+// it.
 void show_assistants(const std::string& title, const std::vector<std::string>& names,
                      const std::vector<AssistantState>& states, int current);
 void hide_assistants();
 
 // The quick panel (ui/shade.cpp): what it shows, from the app whenever it changes. A bezel dial round the home
 // screen's middle (a bot's face, the Jarvis HUD's core, a provider's disc: CustomScene::disc_r), with volume and
-// brightness on the bezel, the battery at the top with the network under it, and five buttons; in Jarvis mode in the
-// HUD's own parts and lettering. Over a provider's screen without a disc: a sheet with the status row, four tiles and
-// Settings.
+// brightness on the bezel, the battery at the top with the network under it, five buttons, and an X over the middle
+// that closes it; in Jarvis mode in the HUD's own parts and lettering. Over a provider's screen without a disc: a
+// sheet with the status row, four tiles and Settings.
 struct Quick {
     std::string network;          // the Wi-Fi joined; empty: none
     std::string assistant;        // the name of the one in use
@@ -186,12 +187,13 @@ void set_quick(const Quick& q);
 bool screen_free();  // the home screen is available for input
 void close_panel();  // at once (an action that leaves it)
 
-// The settings (ui/wizard.cpp), opened by the quick panel's Settings and by press and hold: one setting per page, a
-// sideways swipe to the next page, a vertical one (or a tap on the upper or lower third) for the value, which applies
-// when it is set (on_setting). The last page is Done. They look the same with every assistant and mode: a drum over
-// black, as over the bot pages. What they show comes from the app whenever it may have changed, as set_quick.
+// The settings (ui/wizard.cpp), opened by the quick panel's Settings and by press and hold: a list of them, a vertical
+// swipe (or a tap on the upper or lower third) to choose one and a tap to open its page, where the same choose its
+// value, which applies when it is set (on_setting). A sideways swipe, either way, goes back: from a page to the list,
+// from the list out of the settings. They look the same with every assistant and mode: a drum over black, as over the
+// bot pages. What they show comes from the app whenever it may have changed, as set_quick.
 struct SettingsView {
-    std::vector<Setting> pages;  // the pages there are, in order (Done follows them)
+    std::vector<Setting> pages;  // the settings there are, in the list's order (one alone: its page, without a list)
     int volume = 0, brightness = 0, speed = 100;  // 0..100; speed in hundredths (70..150)
     std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
     std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
@@ -203,10 +205,10 @@ struct SettingsView {
     bool operator==(const SettingsView&) const = default;
 };
 void set_settings(const SettingsView& v);
-// Opens them on their first page; first: the first time ever, a ghost finger shows both swipes once.
+// Opens them on their list; first: the first time ever, a ghost finger shows its roll and its tap once.
 void show_settings(bool first);
-// Leaves them for the home screen (BOOT's short press); false when they weren't open. Done, a minute without a touch
-// and the screen dimming (dimmed()) leave them too.
+// Leaves them for the home screen (BOOT's short press); false when they weren't open. A sideways swipe on the list, a
+// minute without a touch and the screen dimming (dimmed()) leave them too.
 bool close_settings();
 bool settings_shown();
 

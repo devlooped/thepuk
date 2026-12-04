@@ -2,12 +2,12 @@
 // over), or a tap there (open()). A bezel dial round the home screen's middle: the middle shrinks where it stands (a
 // bot's face, the Jarvis HUD's core, a provider's disc: they read disc()), volume is the left half of the bezel and
 // brightness the right, the battery is between their upper ends with the network under it, and five buttons stand
-// round the middle. Over the bot pages and round a provider's disc (ui.h CustomScene::disc_r) it is drawn in the
+// round the middle, which an X covers once it has shrunk: the way out. Over the bot pages and round a provider's disc (ui.h CustomScene::disc_r) it is drawn in the
 // puck's colours; in Jarvis mode the HUD is the dial: its tick band stays, its segments come back as the two levels
 // with a marker across the band where each stands, and the status is in its lettering. The buttons are the same on
 // every home screen. A provider's screen that doesn't say where its disc is gets a sheet instead, unrolled from the
 // top edge (status row, four tiles, Settings, a handle). A swipe up closes it (a short flick will do), as does a tap
-// on the middle or on no control of the sheet, 10 s untouched, or the screen dimming.
+// on the middle (the dial's X) or on no control of the sheet, 10 s untouched, or the screen dimming.
 // While it is open or moving its object takes every touch: nothing reaches the home screen under it.
 #include <algorithm>
 #include <vector>
@@ -288,6 +288,8 @@ Hit sheet_hit(lv_point_t pt) {
 constexpr float ARC_R = 212, ARC_W = 20, VOL_A0 = 120, BRI_A1 = 420, SPAN = 130;
 constexpr float BTN_R = 128, BTN_SIZE = 40, BTN_STEP = 45;  // degrees from a button to the next
 constexpr float DISC_TAP = 64;  // a tap this close to the middle is on it (47 px open: ui::DISC_DIAL)
+// The X over the middle, the way out: a button as the others, wide enough to cover the middle shrunk under it.
+constexpr float EXIT_R = 50, EXIT_X = 26;
 // The HUD's levels: its segments, six to a level, just inside its tick band (which starts at 206), and a marker across
 // both where the level stands. A finger on the bezel moves it, as it moves an arc's knob.
 constexpr float SEG_R = 197, SEG_W = 10, SEG_GAP = 4, MARK_R0 = 182, MARK_R1 = 230, MARK_W = 6;
@@ -406,6 +408,9 @@ void dial(Painter& p) {
             p.disc(x, y, BTN_SIZE, bg);
             icon(p, ic, x, y, 36, on ? BLACK : idle ? G3 : WHITE, bg);
         }
+        // The middle is the way back (touch_cb): once the home screen's has shrunk to it, it says so.
+        p.disc(CX, CY, EXIT_R, TILE);
+        p.cross(CX, CY, EXIT_X, 5, WHITE);
     }
     p.rect(CX - 22, 448, 44, 6, 3, hud ? HUD_CYAN : G2);
     p.alpha = 1;
@@ -582,7 +587,8 @@ void touch_cb(lv_event_t* e) {
         return;
     }
     if (code == LV_EVENT_PRESS_LOST || std::abs(dx) >= SLOP || std::abs(dy) >= SLOP) return;
-    // The middle is the way back; on the sheet, so is a tap on no control (the handle, the margins, under Settings).
+    // The middle, under the dial's X, is the way back; on the sheet, so is a tap on no control (the handle, the
+    // margins, under Settings).
     if (s_down_hit == Hit::Disc || (s_down_hit == Hit::None && !dial_look() && s_down_open >= 1)) shade::close(true);
     else act(s_down_hit);
 }

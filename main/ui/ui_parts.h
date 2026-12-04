@@ -1,7 +1,7 @@
 #pragma once
 // What the parts of the UI share. ui.cpp keeps the home screens (bot pages, Jarvis HUD, a provider's own) and owns
 // the gestures; status.cpp shows the puck's levels over them (ui.h set_levels); shade.cpp is the quick panel a swipe
-// down opens over them (ui.h set_quick); wizard.cpp is the settings' pages, over everything (ui.h show_settings);
+// down opens over them (ui.h set_quick); wizard.cpp is the settings, over everything (ui.h show_settings);
 // tutorial.cpp is the first minutes' moments and lessons, over the home screens and under the quick panel, which a
 // lesson pulls down (ui.h start_tutorial).
 
@@ -116,7 +116,7 @@ void asleep(bool on);  // the screen is dim or off (ui::dimmed), or back (ui::wo
 namespace wizard {
 
 void init(lv_obj_t* screen);  // over everything else (after the shade)
-void tick();                  // every home tick: slides, the drum settling, the finger, the minute's time-out
+void tick();                  // every home tick: a page's slide, the drum settling, the finger, the minute's time-out
 void set(const ui::SettingsView& v);
 void open(bool first);
 bool close();   // false if it wasn't open
