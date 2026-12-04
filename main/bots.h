@@ -13,7 +13,7 @@ inline int app_shape_index(Shape s) { return is_app_shape(s) ? (uint8_t)s - APP_
 inline Shape app_shape(int idx) { return (Shape)(APP_SHAPE_BASE + idx); }
 // Extension-provided custom avatar shapes: CUSTOM_SHAPE_BASE + index.
 constexpr uint8_t CUSTOM_SHAPE_BASE = 64;
-constexpr int CUSTOM_SHAPE_MAX = 32;
+constexpr int CUSTOM_SHAPE_MAX = 64;  // 64..127
 inline bool is_custom_shape(Shape s) {
     return (uint8_t)s >= CUSTOM_SHAPE_BASE && (uint8_t)s < CUSTOM_SHAPE_BASE + CUSTOM_SHAPE_MAX;
 }

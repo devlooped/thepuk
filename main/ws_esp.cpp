@@ -42,6 +42,7 @@ struct Client {
     bool msg_binary = false;  // msg is a binary message (on_binary)
     int close_code = 0;
     std::string close_why;  // the close frame's own words, when it has any
+    int http_status = 0;    // a refused upgrade's HTTP status (xAI: 404 for an agent it doesn't have, 401 for a bad key)
     std::string headers;  // must outlive the config
     struct Tls* tls = nullptr;             // the TLS transport under this socket, kept from one socket to the next
     esp_transport_handle_t wss = nullptr;  // and the websocket transport over it, this socket's own
@@ -269,6 +270,7 @@ void on_event(void* arg, esp_event_base_t, int32_t id, void* data) {
 #ifdef THEPUK_PROFILE
             profile::watch(nullptr);
 #endif
+            if (d->error_handle.esp_ws_handshake_status_code > 0) c->http_status = d->error_handle.esp_ws_handshake_status_code;
             xEventGroupSetBits(c->eg, FAILED);
             break;
         case WEBSOCKET_EVENT_DISCONNECTED:
@@ -416,7 +418,9 @@ Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* 
     }
     EventBits_t bits = xEventGroupWaitBits(c->eg, CONNECTED | FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(opt.timeout_ms));
     if (!(bits & CONNECTED)) {
-        *err = bits & FAILED ? "handshake failed" : "timeout";
+        // "HTTP 404" as the simulator's socket says it: realtime reads the status from it (an agent xAI doesn't have
+        // said only "Couldn't start the call" on the puck).
+        *err = !(bits & FAILED) ? "timeout" : c->http_status ? "handshake failed: HTTP " + std::to_string(c->http_status) : "handshake failed";
         c->tls_drop = true;  // whatever it was, the next try starts from nothing
         // Strip the query because it can carry a short-lived signature.
     ESP_LOGW(TAG, "open %s: %s", opt.url.substr(0, opt.url.find('?')).c_str(), err->c_str());
