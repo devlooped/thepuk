@@ -2,7 +2,8 @@
 // over), or a tap there (open()). A bezel dial round the home screen's middle: the middle shrinks where it stands (a
 // bot's face, the Jarvis HUD's core, a provider's disc: they read disc()), volume is the left half of the bezel and
 // brightness the right, the battery is between their upper ends with the network under it, and five buttons stand
-// round the middle, which an X covers once it has shrunk: the way out. Over the bot pages and round a provider's disc (ui.h CustomScene::disc_r) it is drawn in the
+// round the middle, where an X stands once it has shrunk: the way out. The home screen under the dial, its middle
+// too, fades out as the dial's own comes, so no avatar shows round the X. Over the bot pages and round a provider's disc (ui.h CustomScene::disc_r) it is drawn in the
 // puck's colours; in Jarvis mode the HUD is the dial: its tick band stays, its segments come back as the two levels
 // with a marker across the band where each stands, and the status is in its lettering. The buttons are the same on
 // every home screen. A provider's screen that doesn't say where its disc is gets a sheet instead, unrolled from the
@@ -289,7 +290,8 @@ Hit sheet_hit(lv_point_t pt) {
 constexpr float ARC_R = 212, ARC_W = 20, VOL_A0 = 120, BRI_A1 = 420, SPAN = 130;
 constexpr float BTN_R = 128, BTN_SIZE = 40, BTN_STEP = 45;  // degrees from a button to the next
 constexpr float DISC_TAP = 64;  // a tap this close to the middle is on it (47 px open: ui::DISC_DIAL)
-// The X over the middle, the way out: a button as the others, wide enough to cover the middle shrunk under it.
+// The X in the middle, the way out: a button as the others, where the home screen's middle shrank to (dial() hides
+// what is left of it).
 constexpr float EXIT_R = 50, EXIT_X = 26;
 // The HUD's levels: its segments, six to a level, just inside its tick band (which starts at 206), and a marker across
 // both where the level stands. A finger on the bezel moves it, as it moves an arc's knob.
@@ -382,6 +384,13 @@ void dial(Painter& p) {
         }
     }
     const int o = (int)(255 * seg(kk, 0.5f, 0.9f));  // what comes once the middle has made room
+    // The home screen goes as the dial's own comes: nothing of its middle is left showing round the X (an avatar's
+    // parts reach past its body, a provider's line past its disc, the HUD core's halo past the core). The HUD keeps
+    // its tick band.
+    if (o > 0 && !readout) {
+        if (hud) p.disc(CX, CY, HUD_INSIDE, BLACK, o);
+        else p.fill(BLACK, o);
+    }
     if (hud) hud_levels(p, kk, o);
     else arcs(p, kk, o);
     if (o <= 0) return;
