@@ -882,6 +882,17 @@ std::string sidebar_main() {
     return m;
 }
 
+std::vector<std::string> sidebar_pinned() {
+    cJSON* o = cJSON_Parse(sidebar_json().c_str());
+    std::vector<std::string> out;
+    const cJSON* id;
+    cJSON_ArrayForEach(id, cJSON_GetObjectItemCaseSensitive(o, "pinned")) {
+        if (cJSON_IsString(id) && id->valuestring && *id->valuestring) out.push_back(id->valuestring);
+    }
+    cJSON_Delete(o);
+    return out;
+}
+
 std::string sidebar_json() {
     std::lock_guard<std::mutex> lk(s_side_mu);
     if (!s_side_loaded) {

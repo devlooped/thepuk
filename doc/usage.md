@@ -20,7 +20,7 @@
 
 ### Jarvis mode
 
-Enable **Jarvis mode** on Grok Bot's page (setup page → **Assistant**) and pick a **Chief bot** (any bot, hidden ones included). The puk switches to a J.A.R.V.I.S.-style HUD ring where every tap talks to the chief bot:
+Enable **Jarvis mode** on Grok Bot's page (setup page → **Assistant**) and pick a **Chief bot** (one of the bots on the puk, or the Grok Bot app's chief). The puk switches to a J.A.R.V.I.S.-style HUD ring where every tap talks to the chief bot:
 
 | State | Word | Look |
 |---|---|---|
@@ -132,3 +132,6 @@ Open `http://thepuk.local` (or scan the Setup QR) from any device on the same Wi
   change it on the router, and the puk stays online in between.
 - **Device:** volume, mic sensitivity, brightness, speech speed, interrupt by voice, call buttons on screen, light/deep sleep timers, firmware version, and restart.
 - **Assistant:** configure Grok Bot (sign in, sync bots, drag to reorder, hide/show bots, Jarvis mode, chief bot, Show words, optional xAI API key).
+  The first sync puts on the puk the bots pinned in the Grok Bot app, and, without a chief there (its starred bot), all
+  your bots if you have 5 or fewer, else the first by name when none is pinned. With a chief and nothing else on the
+  puk, the puk shows the chief alone. Add the others from **On Grok Bot**.

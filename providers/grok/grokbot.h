@@ -63,6 +63,7 @@ Err refresh_sidebar();
 // section ("Unassigned", id "__agents__") lists no ids: every bot in no other section belongs there.
 std::string sidebar_json();
 std::string sidebar_main();  // the app's chief as a roster id ("gb:<agentId>"), "" until known
+std::vector<std::string> sidebar_pinned();  // the app's pinned agents as roster ids, in order; none until known
 
 // ---- one conversational turn ----
 enum class Prompt { Pending, Ready, Abort };

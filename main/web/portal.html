@@ -385,7 +385,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    <p class="foot" id="botFoot">Drag <svg class="ic" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-grip"/></svg> to reorder. Remove only takes a bot off the puk.</p>
   </div>
   <div class="group pg hidden" id="hidGroup">
-   <button class="hidhead" id="hidHead" aria-expanded="false" aria-controls="hidBody"><span>Other bots <span class="aside" id="hidCount"></span></span><svg class="ic chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+   <button class="hidhead" id="hidHead" aria-expanded="false" aria-controls="hidBody"><span><span id="hidTitle">On the account</span> <span class="aside" id="hidCount"></span></span><svg class="ic chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
    <div id="hidBody" class="hidden">
     <input type="text" id="hidFind" class="hidfind hidden" placeholder="Find a bot" autocomplete="off" aria-label="Find a bot to add">
     <ul class="bots hid" id="hidBots"></ul>
@@ -866,7 +866,8 @@ function fieldOptions(f){
  let o=(f.options||[]).map(x=>({value:x.value,label:x.label}));
  const from=f.options_from||"";
  let list=[];
- if(from==="bots")list=BOTS.map(b=>({value:b.id,label:b.name+(b.role?" · "+b.role:"")+(b.hidden?" (hidden)":"")}));
+ // The bots on the puk (a whole account can be long), and the one picked if it was removed since.
+ if(from==="bots")list=BOTS.filter(b=>!b.hidden||b.id===String(S[f.key]||"")).map(b=>({value:b.id,label:b.name+(b.role?" · "+b.role:"")+(b.hidden?" (hidden)":"")}));
  else if(from.indexOf("account:")===0)list=(acc()[from.slice(8)]||[]).map(v=>({value:v.id,label:v.name+(v.description?" · "+v.description:"")}));
  let def="";
  if(f.default_from==="chief"){const b=BOTS.find(x=>x.id===P().default_chief);if(b)def=b.name}
@@ -970,7 +971,8 @@ function renderBots(){
  const list=$("bots");
  if(list.classList.contains("sorting"))return;
  const vis=shownIdx(),shown=vis.length,nh=BOTS.length-shown;
- $("botFoot").classList.toggle("hidden",BOTS.length<1);
+ $("botFoot").classList.toggle("hidden",shown<1);
+ $("hidTitle").textContent="On "+(P().name||"the account");
  if(!BOTS.length){const p=P();$("chiefHero").classList.add("hidden");list.innerHTML=`<li class="empty" style="border:0">${!acc().linked?`Sign in to ${esc(p.name||"")} to load your bots.`:`No bots yet. ${esc(p.no_assistant_hint||"")}, then Sync bots.`}</li>`;$("hidBots").innerHTML="";return}
  const role=b=>[b.role||"",b.members&&b.members.length?"Room":""].filter(Boolean).join(" · ");
  list.innerHTML=vis.map((i,p)=>{const b=BOTS[i],r=role(b);
@@ -978,15 +980,17 @@ function renderBots(){
   <button class="grip" data-p="${p}" aria-label="Reorder ${esc(b.name)}, position ${p+1} of ${shown}. Use the arrow keys.">${icon("grip")}</button>
   <span class="av">${avatarSVG(b,40)}</span>
   <span class="who"><span class="name">${esc(b.name)}</span>${r?`<span class="role">${esc(r)}</span>`:""}</span>
-  <button class="btn sm hide" data-i="${i}" aria-label="Remove ${esc(b.name)} from the puk">Remove</button></li>`}).join("");
+  <button class="btn sm hide" data-i="${i}" aria-label="Remove ${esc(b.name)} from the puk">Remove</button></li>`}).join("")
+  // None on the puk (a first sync with a chief in the app): the puk shows that chief alone.
+  ||`<li class="empty" style="border:0">${appChief()?`Just ${esc(appChief().name)} for now.`:"None: the puk shows them all."} Add bots from On ${esc(P().name||"the account")}.</li>`;
  $("hidCount").textContent=`· ${nh}`;
  $("hidFind").classList.toggle("hidden",nh<7);
  const ch=appChief(),hero=$("chiefHero");
  hero.classList.toggle("hidden",!ch);
  if(ch){const ci=BOTS.indexOf(ch);
   hero.innerHTML=`<span class="av">${avatarSVG(ch,76)}<span class="star" title="${esc(P().chief_label||"Chief")}"><svg viewBox="0 0 24 24"><path fill="#fff" d="M12 2.8l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 16.8l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg></span></span>
-  <span class="name">${esc(ch.name)}</span><span class="role">${esc(P().chief_label||"Chief")}${ch.hidden?"":" · on the puk"}</span>
-  ${ch.hidden?`<button class="btn sm add" data-i="${ci}" aria-label="Add ${esc(ch.name)} to the puk">Add to the puk</button>`:""}`}
+  <span class="name">${esc(ch.name)}</span><span class="role">${esc(P().chief_label||"Chief")}${ch.hidden&&shown?"":" · on the puk"}</span>
+  ${ch.hidden&&shown?`<button class="btn sm add" data-i="${ci}" aria-label="Add ${esc(ch.name)} to the puk">Add to the puk</button>`:""}`}
  const row=([b,i])=>{const r=role(b);
   return`<li class="bot" data-i="${i}" data-q="${esc((b.name+" "+r).toLowerCase())}">
   <span class="av">${avatarSVG(b,32)}</span>
@@ -1029,7 +1033,8 @@ function saveBots(){clearTimeout(botTimer);botTimer=setTimeout(async()=>{
  try{await api(on?"/api/bots":"/api/bots/"+encodeURIComponent(id),BOTS);toast("Saved to the puk",1400)}catch(e){toast("Couldn't save: "+e.message);load()}},250)}
 $("bots").onclick=e=>{
  const sw=e.target.closest(".hide");if(!sw)return;const b=BOTS[+sw.dataset.i];
- if(!b.hidden&&BOTS.filter(x=>!x.hidden).length<=1){toast("Keep at least one bot on the puk");return}
+ // The last one goes only where the chief in the app stands in for it (bots::visible).
+ if(!b.hidden&&BOTS.filter(x=>!x.hidden).length<=1&&!appChief()){toast("Keep at least one bot on the puk");return}
  const p=shownIdx().indexOf(+sw.dataset.i);b.hidden=true;renderBots();saveBots();
  const hs=[...$("bots").querySelectorAll(".hide")];(hs[Math.min(p,hs.length-1)]||$("hidHead")).focus()};
 $("bots").onkeydown=e=>{const g=e.target.closest(".grip");if(!g||(e.key!=="ArrowUp"&&e.key!=="ArrowDown"))return;

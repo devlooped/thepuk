@@ -47,7 +47,8 @@ void load();                           // from NVS; empty until the first Grok B
 // own, so switching back finds the order and the hidden bots as they were.
 void use(const char* key);
 std::vector<Bot>& all();
-// Bots shown on the puck, in swipe order; all bots if every one is hidden. Valid until the roster changes.
+// Bots shown on the puck, in swipe order. If every one is hidden: the provider's own chief alone (Grok Bot: the chief
+// in its app), else all of them. Valid until the roster changes.
 std::vector<const Bot*> visible();
 const Bot* find(const std::string& id);
 std::string to_json();

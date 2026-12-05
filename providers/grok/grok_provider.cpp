@@ -55,8 +55,34 @@ bool fetch_agents(std::vector<Bot>* out, std::string* err) {
     return true;
 }
 
+// The first sync's bots on the puck; the rest wait in On Grok Bot on the setup page. The ones pinned in the Grok Bot
+// app always (few people pin many). With a chief in the app (its main agent, the star), nothing else: with no bot on
+// the puck it shows the chief alone (bots::visible). Without one, all of them up to MANY_BOTS; more, and the first by
+// name stands in when none is pinned, as a long swipe is a chore and the page adds the rest.
+constexpr size_t MANY_BOTS = 5;
+void pick_first_bots(std::vector<Bot>& list) {
+    const std::string main = grokbot::sidebar_main();
+    const bool chief = std::any_of(list.begin(), list.end(), [&](const Bot& b) { return b.id == main; });
+    if (!chief && list.size() <= MANY_BOTS) return;
+    const std::vector<std::string> pinned = grokbot::sidebar_pinned();
+    bool any = false;
+    for (Bot& b : list) {
+        b.hidden = std::find(pinned.begin(), pinned.end(), b.id) == pinned.end();
+        any = any || !b.hidden;
+    }
+    if (!any && !chief) {
+        std::vector<Bot> by_name = list;
+        bots::sort_by_name(by_name);
+        for (Bot& b : list)
+            if (b.id == by_name.front().id) b.hidden = false;
+    }
+    const int shown = (int)std::count_if(list.begin(), list.end(), [](const Bot& b) { return !b.hidden; });
+    ESP_LOGI(TAG, "first sync: %d of %u bots on the puck%s", shown, (unsigned)list.size(),
+             chief ? ", and the chief in the Grok Bot app" : "");
+}
+
 // Merges a fresh remote roster into the current one, keeping the user's order and visibility:
-// - first sync (*seen empty, or the roster is empty): all remote bots;
+// - first sync (*seen empty, or the roster is empty): all remote bots, on the puck as pick_first_bots says;
 // - later: bots are refreshed in place (keeping hidden), vanished ones removed, new agents (not in *seen)
 //   appended, and seen agents missing from the roster (removed by older firmware) appended hidden. A new agent
 //   comes in hidden once the user has hidden any bot (a picked set stays as picked), visible otherwise.
@@ -72,9 +98,13 @@ std::vector<Bot> merge(const std::vector<Bot>& current, const std::vector<Bot>& 
         return nullptr;
     };
     std::vector<Bot> out;
-    if (was_seen.empty() || current.empty()) return remote;
+    if (was_seen.empty() || current.empty()) {
+        out = remote;
+        if (!out.empty()) pick_first_bots(out);
+        return out;
+    }
     // Someone who hid bots picked the ones to swipe through: a bot made in the app later stays out of that set
-    // until they show it (it is in Other bots on the setup page). Seen: a new bot on Grok Bot came in visible
+    // until they show it (it is in On Grok Bot on the setup page). Seen: a new bot on Grok Bot came in visible
     // among 2 picked of 23 and changed the swipe order.
     const bool picked = std::any_of(current.begin(), current.end(), [](const Bot& b) { return b.hidden; });
     std::set<std::string> present;
@@ -237,10 +267,10 @@ public:
     void apply_setting(const std::string& key, const std::string& v) override {
         if (key == "mode") {
             settings::set_value("mode", v == "jarvis" ? "jarvis" : "");
-            // Turned on without a chief that's still on the puck: the Grok Bot app's chief, else the first bot.
+            // Turned on without a chief that's still on the puck: the Grok Bot app's chief, else the first bot shown.
             if (v == "jarvis" && !bots::find(settings::value("chief")) && !bots::all().empty()) {
                 const Bot* app = bots::find(default_chief());
-                settings::set_value("chief", app ? app->id : bots::all().front().id);
+                settings::set_value("chief", app ? app->id : bots::visible().front()->id);
             }
         }
         else if (key == "chief") settings::set_value("chief", v);

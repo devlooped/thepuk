@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "ext.h"
+#include "provider.h"
 #include "settings.h"
 
 static const char* TAG = "bots";
@@ -155,8 +156,9 @@ std::vector<const Bot*> visible() {
     std::vector<const Bot*> out;
     for (const auto& b : s_bots)
         if (!b.hidden) out.push_back(&b);
-    if (out.empty())
-        for (const auto& b : s_bots) out.push_back(&b);
+    if (!out.empty()) return out;
+    if (const Bot* chief = find(provider::active().default_chief())) return {chief};
+    for (const auto& b : s_bots) out.push_back(&b);
     return out;
 }
 
