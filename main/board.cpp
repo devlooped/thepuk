@@ -522,8 +522,13 @@ bool touch_woke() { return s_touch_woke.exchange(false); }
 void audio_power(bool on) {
     if (!s_spk || !s_mic || on == s_audio_on) return;
     if (on) {
-        esp_codec_dev_open(s_mic, &s_mic_fs);
-        esp_codec_dev_open(s_spk, &s_spk_fs);
+        // The speaker first. Opened first, the mic reconfigures the speaker's I2S channel for its own four slots,
+        // and the speaker's open then sets it back: each time the channel's DMA buffers are freed and allocated
+        // again in internal RAM, the first time four times as big (11 KB). When that allocation fails, esp_codec_dev
+        // still enables the channel and the I2S driver reads a null descriptor (a crash on waking from light sleep
+        // with internal RAM short). In this order neither channel's buffers change size, so nothing is allocated.
+        if (esp_codec_dev_open(s_spk, &s_spk_fs) != ESP_CODEC_DEV_OK) ESP_LOGE(TAG, "audio on: speaker open failed");
+        if (esp_codec_dev_open(s_mic, &s_mic_fs) != ESP_CODEC_DEV_OK) ESP_LOGE(TAG, "audio on: mic open failed");
     } else {
         // Closing them stops I2S (which keeps the processor out of light sleep), turns the amplifier off and puts
         // both codecs in standby. The gains and volume are set again on the way back (audio::resume).
