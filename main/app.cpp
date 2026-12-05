@@ -1670,13 +1670,7 @@ void roster_task(void* arg) {
     auto* list = new std::vector<Bot>;
     std::string err;
     if (p->fetch_roster(list, &err)) {
-        {
-            std::lock_guard<std::mutex> l(s_links_mu);
-            LinkState& s = s_links[p->id()];
-            s.sync = "ok";
-            s.sync_msg.clear();
-            s.synced = (int)list->size();
-        }
+        const int synced = (int)list->size();
         std::vector<photos::Want> pics;
         for (const auto& b : *list) pics.push_back({b.remote_id, b.avatar_url, b.avatar_version});
         Ev* e = new Ev{Ev::Roster};
@@ -1687,6 +1681,12 @@ void roster_task(void* arg) {
         // Still under s_syncing, so two syncs never download at once. Another assistant's bots (not in use): their
         // pictures are only saved, for when it is, and the setup page.
         photos::sync(p->id(), pics, p == &provider::active());
+        // Done only now: the setup page reloads the bots and their pictures when the sync is no longer "syncing".
+        std::lock_guard<std::mutex> l(s_links_mu);
+        LinkState& s = s_links[p->id()];
+        s.sync = "ok";
+        s.sync_msg.clear();
+        s.synced = synced;
     } else {
         ESP_LOGW(TAG, "roster sync failed: %s", err.c_str());
         set_sync(*p, "error", err);
