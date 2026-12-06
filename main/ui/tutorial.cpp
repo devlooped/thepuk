@@ -607,6 +607,15 @@ const char* caption() {
 
 void card() { show(Stage::Card); }
 
+bool skip() {
+    switch (s_stage) {
+        case Stage::Off: return false;
+        case Stage::Arrival:
+        case Stage::Lesson: finish(); return true;
+        default: show(Stage::Off); return true;
+    }
+}
+
 // The last lesson, over the settings the hold opened (once their own ghost finger is done): the side button, which the
 // puck calls Back/Sleep, leaves them; in a conversation a press mutes and a hold hangs up.
 void over_settings(Painter& p) {
@@ -635,15 +644,6 @@ bool start_tutorial(const std::string& assistant) {
     s_say = "Say hi to " + assistant;
     show(Stage::Arrival);
     return true;
-}
-
-bool skip_tutorial() {
-    switch (s_stage) {
-        case Stage::Off: return false;
-        case Stage::Arrival:
-        case Stage::Lesson: finish(); return true;
-        default: show(Stage::Off); return true;
-    }
 }
 
 }  // namespace ui

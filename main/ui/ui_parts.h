@@ -74,6 +74,8 @@ const char* caption();        // the lesson's words for the status line (nullptr
 void card();                  // the settings' Tutorial page
 void over_settings(paint::Painter& p);  // drawn last by the settings: the Back/Sleep lesson's words, while it waits
 void end();                   // ui::make_way(): what shows goes, the lessons not as seen
+bool skip();                  // ui::back(): the lessons skipped to their end, a moment, the end or the card closed;
+                              // false when none showed
 
 }  // namespace tutorial
 
@@ -125,5 +127,6 @@ bool covers();  // it shows: its black is over all of it, so nothing under it ne
 void refresh();  // drawn again whole (what tutorial::over_settings puts over it changed)
 void open_one(const std::string& title);  // the Assistant page alone: the assistant chooser (ui.h show_assistants)
 bool close_one();  // the chooser, if it is what shows and isn't activating; false otherwise
+bool back();       // ui::back(): as a sideways swipe; false if they weren't open
 
 }  // namespace wizard

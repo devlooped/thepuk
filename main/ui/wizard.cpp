@@ -5,14 +5,14 @@
 // (on_setting, which the app sends through the setup page's own path, and saves) at a tap's step and when a rolling
 // finger lifts: a drag saves once. The Assistant and Wi-Fi pages ask first (QUIET_MS), then show "Activating" or
 // "Joining" until the app has switched. The volume and the brightness follow the finger meanwhile, as the quick
-// panel's arcs do (on_volume, on_brightness).
-// A sideways swipe, either way, goes back (back()): from a page to the list, from the list out of the settings. The
-// chevron at the left edge says so, and a tap on it does the same. A finger held still leaves them from anywhere (the
-// top says "Hold to close" and a ring fills round the bezel); BOOT's short press (the app), a minute without a touch
-// and the screen dimming leave too. The top is the setting's icon alone (the list's: the gear); its name sits straight
-// along the bottom. The drum uses 96 px digits for levels, the same over every home screen, whatever the assistant
-// or the mode: black over all of it. The first time ever, a ghost finger shows the list's roll and its tap once. The
-// object is over everything and takes every touch while it shows.
+// panel's arcs do (on_volume, on_brightness). Restart, which can't be undone, asks with the same No and Yes.
+// A sideways swipe, either way, goes back (go_back()): from a page to the list, from the list out of the settings.
+// The chevron at the left edge says so, and a tap on it does the same, as does the top button's short press (ui.h
+// back()). A finger held still leaves them from anywhere (the top says "Hold to close" and a ring fills round the
+// bezel); a minute without a touch and the screen dimming leave too. The top is the setting's icon alone (the
+// list's: the gear); its name sits straight along the bottom. The drum uses 96 px digits for levels, the same over
+// every home screen, whatever the assistant or the mode: black over all of it. The first time ever, a ghost finger
+// shows the list's roll and its tap once. The object is over everything and takes every touch while it shows.
 // With one setting alone there is no list: its page is what opens, and going back leaves it. The assistant chooser
 // (ui.h show_assistants) is the Assistant page that way (open_one), under its own title; the one switched to, or the
 // one in use tapped, closes it.
@@ -69,7 +69,6 @@ const Def LIST = {NONE, "Settings", Icon::Gear, Kind::List, VIOLET, 0, 0, 0, nul
 constexpr uint32_t CLOSE_MS = 60000;    // untouched this long, they close
 constexpr uint32_t SLIDE_MS = 260;      // the list giving way to a page, or coming back
 constexpr uint32_t ROLL_MS = 140;       // the drum settling by one value
-constexpr uint32_t CONFIRM_MS = 4000;   // Restart waits this long for its second tap
 constexpr uint32_t DEMO_MS = 4000;      // the ghost finger
 constexpr int SLOP = 12;                // a press that moves less than this is a tap
 constexpr int SWIPE_PX = 40;            // sideways this far, the finger lifting goes back (as it changes bot at home)
@@ -77,7 +76,7 @@ constexpr float ROLL_PX = 62;           // the drum: one value per this much of 
 constexpr int MAX_PAGES = 16;
 // The Assistant and Wi-Fi pages. Switching is costly (the call hung up; another screen and maybe a sign-in, or the
 // link dropped for a while), so rolling their drum only shows a choice: left alone this long, tapped, or when you
-// go back, it asks; untouched, the question goes away.
+// go back, it asks; untouched, the question goes away (Restart's too).
 constexpr uint32_t QUIET_MS = 1500;
 constexpr uint32_t ASK_MS = 8000;
 constexpr uint32_t BUSY_SEND_MS = 60;    // "Activating" is on screen before the app starts switching
@@ -106,11 +105,13 @@ int s_at = 0;             // the setting chosen in the list; with its page open,
 bool s_in = false;        // its page is open (always, when there is no list: listed())
 float s_pos = 0;          // 0: the list shows .. 1: the page, as one slides over to the other
 float s_frac = 0;         // the drum under the finger between two values (0.4: 40% of the way to the next); settles to 0
-uint32_t s_ticked_at = 0, s_touched_at = 0, s_confirm_at = 0, s_demo_at = 0;
+uint32_t s_ticked_at = 0, s_touched_at = 0, s_demo_at = 0;
 int s_drawn_wifi = -1;    // the Wi-Fi page's signal, as drawn
 
 // The finger.
-enum class Axis { None, Side, Roll };  // Side: a sideways swipe, which goes back when it lifts
+// Side: a sideways swipe, which goes back when it lifts. Spent: the top button went back under the finger, and the
+// rest of this press is nothing.
+enum class Axis { None, Side, Roll, Spent };
 lv_point_t s_down{};
 bool s_pressed = false;   // down on them (a finger that pressed elsewhere, as the hold that opened them, isn't)
 bool s_moved = false;     // it went past SLOP: no hold
@@ -123,7 +124,7 @@ int s_roll_steps = 0;     // the steps it has applied
 // asked about, then activating or joining.
 int s_pick = -1;          // -1: none
 uint32_t s_pick_at = 0;   // when it was last changed
-uint32_t s_ask_at = 0;    // asking "Switch to ...?" since (0: not)
+uint32_t s_ask_at = 0;    // the page open asks No or Yes since (0: not): "Switch to ...?", "Restart the puk?"
 uint32_t s_busy_at = 0;   // activating since (0: not)
 bool s_busy_sent = false; // the app was given it (on_setting)
 // The Wi-Fi page's list, from s_v (build_wifi): the known networks in range and ADD_NETWORK; without a network joined,
@@ -153,6 +154,8 @@ float hold() {
 
 // A page that asks before its choice applies, and the one in use on it.
 bool asks(const Def& d) { return d.id == ui::Setting::Assistant || d.id == ui::Setting::Wifi; }
+// An action that asks before it is done: it can't be undone.
+bool confirms(const Def& d) { return d.id == ui::Setting::Restart; }
 int in_use(const Def& d) { return d.id == ui::Setting::Wifi ? s_wifi_at : s_v.assistant; }
 // The choice shown on such a page: the one picked while it is the page shown, else the one in use.
 int chosen(ui::Setting s, int used) { return s_pick >= 0 && s_in && page(s_at).id == s ? s_pick : used; }
@@ -292,16 +295,17 @@ float frac_of(const Def& d) {
 
 // ---- the drum (lab: wizard-a-*) ----
 
-// The Assistant or the Wi-Fi page asking, activating or joining, in place of its drum.
-bool asking(const Def& d) { return asks(d) && (s_ask_at || s_busy_at); }
+// A page asking (the Assistant's or the Wi-Fi's choice, Restart), activating or joining, in place of its drum or its
+// button.
+bool asking(const Def& d) { return (asks(d) || confirms(d)) && (s_ask_at || s_busy_at); }
 float spin() { return lv_tick_elaps(s_busy_at) * 0.36f; }  // the spinner's angle: a turn a second
 ui::AssistantState assistant_state(int x) {
     return x >= 0 && x < (int)s_v.assistants_state.size() ? s_v.assistants_state[x] : ui::AssistantState::Active;
 }
 
 void drum_ask(Painter& p, const Def& d) {
-    const bool wifi = d.id == ui::Setting::Wifi;
-    const std::string name = wifi ? s_pick_name : shown(d, s_pick);
+    const bool wifi = d.id == ui::Setting::Wifi, action = confirms(d);
+    const std::string name = action ? "the puk" : wifi ? s_pick_name : shown(d, s_pick);
     if (s_busy_at) {
         p.arc(CX, CY - 16, 40, 6, 0, 360, G3);
         p.arc(CX, CY - 16, 40, 6, spin(), spin() + 90, d.color);
@@ -309,8 +313,9 @@ void drum_ask(Painter& p, const Def& d) {
         p.text(CX, CY + 56, s.c_str(), G1);
         return;
     }
-    const ui::AssistantState ast = wifi ? ui::AssistantState::Active : assistant_state(s_pick);
-    const char* prompt = adding()                                 ? "A new network"
+    const ui::AssistantState ast = wifi || action ? ui::AssistantState::Active : assistant_state(s_pick);
+    const char* prompt = action                                   ? d.title
+                         : adding()                               ? "A new network"
                          : wifi                                   ? "Join"
                          : ast == ui::AssistantState::Available   ? "Set up"
                          : ast == ui::AssistantState::Unavailable ? "Buy"
@@ -321,7 +326,7 @@ void drum_ask(Painter& p, const Def& d) {
     p.rect(CX - 124, CY + 22, 114, 72, 36, G3);
     p.text(CX - 67, CY + 58, "No", WHITE, &font_rsvp_38);
     p.rect(CX + 10, CY + 22, 114, 72, 36, d.color);
-    p.text(CX + 67, CY + 58, "Yes", BLACK, &font_rsvp_38);
+    p.text(CX + 67, CY + 58, "Yes", d.color == RED ? WHITE : BLACK, &font_rsvp_38);
 }
 
 // The list or a page: its icon at the top and its drum (a button, for an action).
@@ -336,14 +341,13 @@ void drum_content(Painter& p, const Def& d) {
     }
     if (asking(d)) return drum_ask(p, d);
     if (d.kind == Kind::Action) {
-        const bool confirm = s_confirm_at != 0;
-        const char* label = confirm ? "Restart?" : d.id == ui::Setting::Extra ? s_v.extra_button.c_str() : d.button;
+        const char* label = d.id == ui::Setting::Extra ? s_v.extra_button.c_str() : d.button;
         // A label too long for the 38 px letters at the button's width takes the 24 px ones.
         const lv_font_t* f = p.text_w(label, &font_rsvp_38) <= 220 ? &font_rsvp_38 : &font_ui_24;
         const float w = std::max(200.0f, p.text_w(label, f) + 64.0f);
         p.rect(CX - w / 2, CY - 44, w, 88, 44, d.color);
         p.text(CX, CY, label, d.color == RED ? WHITE : BLACK, f);
-        std::string under = confirm ? "Tap again" : "Tap";
+        std::string under = "Tap";
         if (d.id == ui::Setting::Extra)
             under = s_v.extra_subtitle.empty() ? std::string() : fit(p, s_v.extra_subtitle, 300);
         p.text(CX, CY + 84, under.c_str(), G1);
@@ -443,7 +447,7 @@ void draw_cb(lv_event_t* e) {
         p.ox = 0;
         drum_title(p, page(s_at), 1 - s_pos);
     }
-    if (!s_busy_at) p.chevron(24, CY, 30, Dir::Left, 5, G1);  // back, as a sideways swipe (back())
+    if (!s_busy_at) p.chevron(24, CY, 30, Dir::Left, 5, G1);  // back, as a sideways swipe (go_back())
     draw_hold(p);
     draw_finger(p);
     if (!s_demo_at) tutorial::over_settings(p);  // after their own ghost finger
@@ -495,12 +499,14 @@ void ask() {
     redraw();
 }
 // Yes: activating or joining, until the app has switched (tick); Add with phone: the setup page's QR, at once;
-// Available / Unavailable assistant: straight to the app so it can open the setup QR without spinning. No: the drum
-// shows the one in use again.
+// Available / Unavailable assistant: straight to the app so it can open the setup QR without spinning; Restart: the
+// app's, at once. No: the drum shows the one in use again, Restart its button.
 void answer(bool yes) {
     s_ask_at = 0;
     const Def& d = page(s_at);
-    if (yes && adding()) {
+    if (confirms(d)) {
+        if (yes && ui::callbacks().on_action) ui::callbacks().on_action(ui::Action::Restart);
+    } else if (yes && adding()) {
         s_pick = -1;
         if (ui::callbacks().on_action) ui::callbacks().on_action(ui::Action::Setup);
     } else if (yes && d.id == ui::Setting::Assistant && assistant_state(s_pick) != ui::AssistantState::Active) {
@@ -551,9 +557,10 @@ void enter() {
     redraw();
 }
 
-// A sideways swipe (or a tap on the chevron): back to the list, and from the list, or a page that has none, out of
-// the settings. With another assistant or network shown it is asked about here first; past the question, not that one.
-void back() {
+// A sideways swipe (or a tap on the chevron, or the top button): back to the list, and from the list, or a page that
+// has none, out of the settings. With another assistant or network shown it is asked about here first; past a
+// question, the answer is No.
+void go_back() {
     if (s_ask_at) answer(false);
     else if (s_pick >= 0) return ask();
     if (!s_in || !listed()) {
@@ -562,7 +569,6 @@ void back() {
     }
     s_in = false;
     s_frac = 0;
-    s_confirm_at = 0;
     redraw();
 }
 
@@ -579,14 +585,8 @@ void act(const Def& d) {
             wizard::close();
             tutorial::card();
             break;
-        case ui::Setting::Restart:
-            if (!s_confirm_at) {  // a second tap, so a stray one doesn't
-                s_confirm_at = lv_tick_get();
-                redraw_value();
-            } else if (cb.on_action) {
-                s_confirm_at = 0;
-                cb.on_action(ui::Action::Restart);
-            }
+        case ui::Setting::Restart:  // asked first, so a stray tap doesn't (answer)
+            ask();
             break;
         default: break;
     }
@@ -600,7 +600,7 @@ void tap(lv_point_t pt) {
     }
     if (!s_in && s_pos != 0) return;  // the page it came back from is still on its way out
     const bool middle = pt.y >= H / 3 && pt.y <= 2 * H / 3;
-    if (middle && pt.x < 80) return back();  // the chevron
+    if (middle && pt.x < 80) return go_back();  // the chevron
     if (d.kind == Kind::Action) {
         if (middle) act(d);
         return;
@@ -695,9 +695,10 @@ void touch_cb(lv_event_t* e) {
     if (was == Axis::Roll) return end_roll();  // the drum settles (tick)
     s_axis = Axis::None;
     if (was == Axis::Side) {
-        if (std::abs(dx) >= SWIPE_PX) back();  // either way
+        if (std::abs(dx) >= SWIPE_PX) go_back();  // either way
         return;
     }
+    if (was == Axis::Spent) return;
     if (code == LV_EVENT_RELEASED && std::abs(dx) < SLOP && std::abs(dy) < SLOP) tap(pt);
 }
 
@@ -731,7 +732,7 @@ void build_pages() {
     if (at < 0) {
         s_in = false;
         s_frac = 0;
-        s_confirm_at = 0;
+        forget_pick();  // and what it was asking
     }
     s_at = std::clamp(at < 0 ? s_at : at, 0, std::max(0, s_n - 1));
     if (!listed()) {  // no list: the page alone
@@ -790,14 +791,10 @@ void tick() {
         s_frac = s_frac > 0 ? std::max(0.0f, s_frac - k) : std::min(0.0f, s_frac + k);
         redraw_value();
     }
-    if (s_confirm_at && lv_tick_elaps(s_confirm_at) >= CONFIRM_MS) {
-        s_confirm_at = 0;
-        redraw_value();
-    }
-    // The Assistant and Wi-Fi pages: a choice left alone is asked about; an unanswered question goes; activating (or
-    // joining) waits for the app to say the new one is in use (set), drawn a moment first so it shows before the
-    // switch takes the time. A network goes to the app as its place in SettingsView::networks, and is known by its
-    // name: the list may have changed since it was picked.
+    // The Assistant and Wi-Fi pages: a choice left alone is asked about; an unanswered question goes (Restart's
+    // too: a No); activating (or joining) waits for the app to say the new one is in use (set), drawn a moment first
+    // so it shows before the switch takes the time. A network goes to the app as its place in
+    // SettingsView::networks, and is known by its name: the list may have changed since it was picked.
     if (s_pick >= 0 && !s_ask_at && !s_busy_at && !held() && lv_tick_elaps(s_pick_at) >= QUIET_MS) ask();
     if (s_ask_at && lv_tick_elaps(s_ask_at) >= ASK_MS) answer(false);
     if (s_busy_at) {
@@ -856,7 +853,6 @@ void set(const ui::SettingsView& v) {
     }
     if (pages) build_pages();
     else build_names();
-    if (pages && s_pick >= 0 && !(s_in && asks(page(s_at)))) forget_pick();  // its page has gone
     if (shown()) redraw();
 }
 
@@ -869,7 +865,6 @@ void open(bool first) {
     s_in = !listed();
     s_pos = s_in ? 1 : 0;
     s_frac = 0;
-    s_confirm_at = 0;
     s_axis = Axis::None;
     s_pressed = false;
     forget_pick();
@@ -891,6 +886,16 @@ bool close() {
         s_one = false;
         build_pages();
     }
+    return true;
+}
+
+bool back() {
+    if (!shown()) return false;
+    end_roll();
+    s_axis = s_pressed ? Axis::Spent : Axis::None;  // a finger still down does nothing more
+    s_demo_at = 0;
+    if (s_busy_at) forget_pick();  // what was asked of the app goes on, without the page waiting for it
+    go_back();
     return true;
 }
 

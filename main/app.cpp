@@ -1083,9 +1083,13 @@ bool wake_screen() {
 void go_to_sleep();
 void on_action(ui::Action a);
 
-// The top button's short press: wakes the screen; skips the tutorial, or leaves the settings, while they show (and
-// does nothing else); in a conversation, the microphone off or back on (as the pill's Mute: a hold hangs up, app
-// tick); otherwise standby.
+bool close_notice();
+
+// The top button's short press: wakes the screen; then it is Back, or Close where there is nowhere to go back to,
+// for whatever is over the home screen (and does nothing else): a PIN's keypad given up, a question answered No, a
+// notice a tap would close, the settings (ui::back(): a page to their list, the list out), the tutorial, the quick
+// panel. With nothing over the home screen: in a conversation, the microphone off or back on (as the pill's Mute: a
+// hold hangs up, app tick); otherwise standby. Locked, standby alone: nothing under the keypad is closed.
 void boot_press() {
     if (wake_screen()) return;
     if (s_confirming) {  // the PIN set on the setup page isn't wanted
@@ -1106,13 +1110,13 @@ void boot_press() {
         answer_question(false);
         return;
     }
-    bool past = false, left = false;
-    with_ui([&] {
-        left = ui::close_settings();  // first: the tutorial's hold opens them over its lessons
-        past = !left && ui::skip_tutorial();
-    });
-    if (past) ESP_LOGI(TAG, "BOOT: past the tutorial");
-    else if (left) ESP_LOGI(TAG, "BOOT: out of the settings");
+    bool back = false;
+    if (!keypad_up()) {
+        // A notice is over everything else: one that must stay (setup mode) leaves the button to the app.
+        if (ui::notice_visible()) back = close_notice();
+        else with_ui([&] { back = ui::back(); });
+    }
+    if (back) ESP_LOGI(TAG, "BOOT: back");
     else if (s_phase != Phase::Idle) {
         ESP_LOGI(TAG, "BOOT: mute");
         on_action(ui::Action::CallMute);
@@ -1185,6 +1189,21 @@ void update_steps() {
 
 bool first_wifi_setup();
 
+// A tap on the notice showing, or the top button's short press: it goes, unless it must stay. True if it went.
+bool close_notice() {
+    if (s_notice == Notice::Setup && !net::connected()) return false;  // setup mode: its QR is the way on
+    if (s_notice == Notice::Question) return false;  // only its buttons answer it (the top button: No, boot_press)
+    if (s_notice == Notice::Steps) {  // put away until they change: the setup QR under them, if any, again
+        s_steps_put_away = s_steps_shown;
+        hide_steps();
+        return true;
+    }
+    with_ui([] { hide_notice(); });
+    s_notice = Notice::None;
+    apply_brightness();
+    return true;
+}
+
 void on_tap() {
     if (s_standby) return;                      // a tap already on its way
     if (keypad_up()) return;                    // only the keypad (a scripted tap too)
@@ -1192,16 +1211,7 @@ void on_tap() {
     if (wake_screen()) return;
     if (first_wifi_setup()) return;
     if (ui::notice_visible()) {
-        if (s_notice == Notice::Setup && !net::connected()) return;
-        if (s_notice == Notice::Question) return;  // only its buttons answer it
-        if (s_notice == Notice::Steps) {  // put away until they change: the setup QR under them, if any, again
-            s_steps_put_away = s_steps_shown;
-            hide_steps();
-            return;
-        }
-        with_ui([] { hide_notice(); });
-        s_notice = Notice::None;
-        apply_brightness();
+        close_notice();
         return;
     }
     switch (s_phase) {

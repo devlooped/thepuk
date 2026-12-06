@@ -25,7 +25,7 @@ enum class Action {
     Assistant,  // switch to the other assistant, or choose among them (show_assistants)
     Setup,      // the setup page's QR (also the settings' Setup page and Wi-Fi's "Add with phone")
     Settings,   // the settings (show_settings)
-    Restart,    // the settings' Restart page, tapped twice
+    Restart,    // the settings' Restart page, its "Restart the puk?" answered Yes
     Extra,      // optional extension action page (Setting::Extra)
     Wifi,       // the settings lock's Wi-Fi button (Quick::wifi): the Wi-Fi page alone, for guests
 };
@@ -208,10 +208,16 @@ struct SettingsView {
 void set_settings(const SettingsView& v);
 // Opens them on their list; first: the first time ever, a ghost finger shows its roll and its tap once.
 void show_settings(bool first);
-// Leaves them for the home screen (BOOT's short press); false when they weren't open. A sideways swipe on the list, a
-// minute without a touch and the screen dimming (dimmed()) leave them too.
+// Leaves them for the home screen; false when they weren't open. A sideways swipe on the list (or the top button's
+// short press: back()), a minute without a touch and the screen dimming (dimmed()) leave them too.
 bool close_settings();
 bool settings_shown();
+
+// The top button's short press, for what is over the home screen: one step back, or closed when there is nowhere to
+// go back to. In the settings, as a sideways swipe: a page to their list (a question on it answered No), the list or
+// a page alone out. Else the tutorial: its lessons skipped to their end, a moment, the end or the card closed. Else
+// the quick panel closed. False when none of them showed: the button is the app's (mute, standby).
+bool back();
 
 // The first minutes (ui/tutorial.cpp), each once: the app says when (Settings::seen). Both return false, showing
 // nothing, while the screen has something else up (the quick panel, the settings, the assistant chooser, a notice,
@@ -219,13 +225,10 @@ bool settings_shown();
 // The first bot (or assistant) arrived after the sign-in: it lands, the others at the edges, then the lessons, each
 // waiting for its gesture (tap, swipe sideways with two bots or more, swipe down, hold, then BOOT, the Back/Sleep
 // button, over the settings the hold opened; Jarvis and a provider's own screen: no swipe sideways). The gestures do
-// the tutorial's, not the app's: a tap starts no conversation. Skip, or BOOT's short press (skip_tutorial), ends
+// the tutorial's, not the app's: a tap starts no conversation. Skip, or BOOT's short press (back()), ends
 // them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
 // them; make_way ends them, unseen.
 bool start_tutorial(const std::string& assistant);
-// BOOT's short press: skips the lessons (to their end), or closes a moment, the end or the card; false when none
-// showed.
-bool skip_tutorial();
 
 // The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it
 // changes. Normal mode: a pull tab at the top edge; Jarvis: the HUD's words, segments and orange arc; a provider's

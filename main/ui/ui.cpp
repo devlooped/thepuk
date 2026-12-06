@@ -2357,6 +2357,14 @@ void pill_word(const std::string& word) { set_word(word); }
 void set_quick(const Quick& q) { shade::set(q); }
 void close_panel() { shade::close(false); }
 
+bool back() {
+    if (wizard::back()) return true;  // first: the tutorial's hold opens them over its lessons
+    if (tutorial::skip()) return true;
+    if (!shade::shown()) return false;
+    shade::close(true);
+    return true;
+}
+
 void woke() {
     s_dimmed = false;
     lockscreen::asleep(false);
