@@ -14,8 +14,8 @@
         ╰───────────────────╯
 ```
 
-- **Avatar:** each bot renders with its shape and colour from Grok Bot. Bots with a custom picture show that photo inside a colour ring that breathes when idle and pulses with audio. Up to 10 bot photos are cached in the `photos` flash partition.
-- **Status tab:** top capsule with Wi-Fi signal and battery. Pull it down or tap at the top for the quick panel.
+- **Avatar:** each bot renders with its shape and colour from Grok Bot. Bots with a custom picture show that photo inside a colour ring that breathes when idle and pulses with audio. Up to 10 bot photos are cached in the `photos` flash partition. With two or more bots, the bot's name and curved page dots appear along the bottom rim for 2 seconds on wake and after a swipe.
+- **Status tab:** top capsule with Wi-Fi signal and battery. Pull it down, or tap it, for the quick panel.
 - **Word pill:** off by default; enable **Show words** (setup page → Assistant → Grok Bot, or on-device Settings) to display spoken words synced to audio in normal mode.
 
 ### Jarvis mode
@@ -24,7 +24,7 @@ Enable **Jarvis mode** on Grok Bot's page (setup page → **Assistant**) and pic
 
 | State | Word | Look |
 |---|---|---|
-| Idle | ONLINE / STANDBY | Sky blue, still (`ONLINE` while a voice call is open, `STANDBY` once idle) |
+| Idle | ONLINE / READY | Sky blue, still (`ONLINE` while a voice call is open, `READY` once idle) |
 | Listening | LISTENING | Cyan; core reacts to mic level |
 | Sending | SENDING | Cyan; outer segments fill |
 | Thinking | THINKING | Silver; outer segments pulse |
@@ -34,37 +34,41 @@ Pick the Jarvis voice (`Zenith`, `Rigel`, `Orion`, or `Perseus`) in the setup pa
 
 ### Quick panel
 
-Swipe down from the top (or tap at the top) on any home screen, even mid-conversation:
+Swipe down from the top (or tap the status tab) on any home screen, even mid-conversation. Tap the **X** in the centre, swipe up, or press **Back/Sleep** to close it; it also closes automatically after 15 seconds untouched.
 
-- **Left bezel arc:** Volume.
-- **Right bezel arc:** Brightness.
-- **Mute:** Mutes/unmutes the microphone until you turn it back on (the call's own Mute lasts only that call).
-- **Sleep:** Enters standby (same as short-pressing BOOT).
-- **Assistant:** Switches assistants when more than one provider is built into the firmware. With two, a tap switches to the other one if it is set up; otherwise it opens the chooser (as the Settings' **Assistant** page).
+- **Status row:** Battery and percent at the top (inert), and the network name below it: tap the network name to open the Wi-Fi page when allowed (it no longer closes the panel).
+- **Left bezel arc:** Volume (labelled **Volume** the first time the panel opens). Drag along it; a touch alone changes nothing (take the knob, or drag from anywhere on that half and the level moves by as much as the finger). While dragging, the speaker icon and percentage (`%`) show in the centre.
+- **Right bezel arc:** Brightness (labelled **Brightness** the first time), the same way, showing the sun icon and percentage while dragging.
+- **Button names:** A dial button (and the **X**) lights while pressed, and shows its name under the battery; sliding off cancels the tap.
+- **Mute:** Mutes/unmutes the microphone until you turn it back on: the same mute as the call's Mute and Back/Sleep's press in a conversation, so it stays off from one conversation to the next. A mic while it's on, struck through on amber while it's off; muted, the home screen shows an amber mic-off glyph in the status tab (**MIC OFF** in Jarvis mode). A restart turns it back on.
+- **Sleep / Hang up:** Outside a conversation, enters standby (same as short-pressing Back/Sleep with nothing open). During a conversation, turns into a red **Hang up** handset that ends the call and closes the panel without entering standby.
+- **Assistant:** When more than one provider is built into the firmware, opens the chooser list (as on the Settings' **Assistant** page) so it always asks before switching.
 - **Setup:** Shows the setup page QR (or starts hotspot setup mode when offline).
 - **Settings:** Opens on-device Settings.
 - **X**, in the centre: Closes the panel (as a swipe up).
 
 ### On-device Settings
 
-Open from the quick panel (**Settings**) or by pressing and holding the home screen. They open on the list of settings: swipe up/down (or tap upper/lower third) to choose one and tap it to open its page, where the same gestures adjust its value. Swipe left or right to go back: from a page to the list, and from the list out of Settings. The settings:
+Open from the quick panel (**Settings**) or by pressing and holding the home screen (not during a conversation). They open on the list of settings: swipe up/down (or tap upper/lower third) to choose one and tap it to open its page, where the same gestures adjust its value. On level pages (**Volume**, **Brightness**, **Speech speed**), higher values sit above and lower values below, with small **+** and **−** marks: tapping the upper third raises the level and the lower third lowers it, while a drag rolls the drum with your finger (pulling down brings the higher values down into the middle; lists stay as they are). Swipe left or right to go back: from a page to the list, and from the list out of Settings. The settings:
 
-**Volume**, **Brightness**, **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present: one set up shows its plain name and asks **Switch to …?**; one not set up has a gear before its name and asks **Set up …?**, whose **Yes** shows the setup page's QR, opening the page at that assistant), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Sleep after**, **Show words** (normal mode), **Interrupt by voice**, **Voice** (Jarvis mode), **Setup page**, **Tutorial**, and **Restart** (it asks **Restart the puk?** first; only **Yes** restarts).
+**Volume**, **Brightness**, **Text size** (**Smaller**, **Normal** by default, or **Larger**, applied at once; **Smaller** is the size the puk had), **Speech speed** (0.7–1.5×), **Assistant** (when multiple providers are present: rolling to one only shows it, with **Tap to switch** under it, and going back leaves it; a tap on it asks: one set up shows its plain name and asks **Switch to …?**; one not set up has a wrench before its name and asks **Set up …?**, whose **Set up** shows the setup page's QR, opening the page at that assistant), **Wi-Fi** (switch among saved networks in range, or **Add with phone**), **Light sleep**, **Show words** (normal mode), **Interrupt by voice**, **Sounds** (on by default: a falling chime when a conversation ends, two low notes with an error, a tick for Mute on or off and for each PIN key, never over the bot's voice or into an open microphone; the chime that starts a conversation plays either way, as it says the puk listens), **Voice** (Jarvis mode), **Setup page**, **Tutorial**, and **Restart** (it asks **Restart the puk?** first; only **Restart** restarts).
 
-Short-pressing **BOOT** goes back as the swipe does: from a page to the list, and from the list out of Settings. Holding still on the screen closes Settings from anywhere.
+Each question has **Cancel** and a button that says what it does: **Switch**, **Join**, **Set up**, **Add**, **Restart**. During a conversation, switching assistant or joining a network ends it, and the question says so (**End call and join Office?**).
+
+Short-pressing **Back/Sleep** goes back as the swipe does: from a page to the list, and from the list out of Settings. Holding still on the screen closes Settings from anywhere.
 
 ### Screen lock
 
 A 4-digit PIN on the puk, set on the setup page's **Device** tab (**Lock with a PIN**, under **Deep sleep after**). The lock turns on once you type
-that PIN on the puk too: the puk shows its keypad ("Type the new PIN") for a minute, and its top button cancels.
-Once it's on, the puk locks when its screen goes off (light sleep, a short press of BOOT) or after a time you choose
+that PIN on the puk too: the puk shows its keypad ("Type the new PIN") for a minute, and **Back/Sleep** cancels.
+Once it's on, the puk locks when its screen goes off (light sleep, a short press of Back/Sleep) or after a time you choose
 (**Lock after the screen goes off**: right away, 5 min, 15 min or 1 hour), and it starts locked after a restart.
-Waking it shows the keypad: the 10 digits round the edge, 1 at the top, and 4 dots in the middle. The 4th digit
-unlocks it, with no OK; **Delete** takes back a digit. A wrong PIN shakes the dots. From the 5th wrong PIN in a row,
+Waking it shows the keypad: the 10 digits round the edge, 1 at the top, and 4 dots in the middle. A digit lights
+while you press it and is typed when you lift your finger on it; slide off it to give it up. The 4th digit unlocks it, with no OK; **Delete**, a pill under the dots, takes back a digit. A wrong PIN shakes the dots and says **Incorrect PIN** for 2 s. From the 5th wrong PIN in a row,
 each one makes the next try wait: 30 s, then twice as long each time, up to an hour, and a restart doesn't shorten it.
 
-While it's locked, only the keypad and BOOT's short press (sleep and wake) do anything: no conversation, quick panel,
-settings, or setup QR (BOOT held 5 s does nothing). A bot that speaks up on its own leaves its answer in its chat, as
+While it's locked, only the keypad and Back/Sleep's short press (sleep and wake) do anything: no conversation, quick
+panel, settings, or setup QR (Back/Sleep held 5 s does nothing). A bot that speaks up on its own leaves its answer in its chat, as
 in standby. A sign-in started from the setup page waits under the keypad until the PIN.
 
 Changing the PIN or when it locks, or turning it off, asks for the current PIN on the setup page. Wrong ones there make
@@ -77,12 +81,13 @@ pick up the puk out; it isn't encryption, and it doesn't close the setup page to
 
 The puk keeps talking, and only its owner changes it (a child's puk, a shared one). Set on the setup page's
 **Device** tab (**Lock the settings**): an 8-digit settings PIN, a **Top volume for guests**, and whether **Guests can
-change the Wi-Fi**. It turns on once you type that PIN on the puk too ("New settings PIN", for a minute; the top
-button cancels).
+change the Wi-Fi**. It turns on once you type that PIN on the puk too ("New settings PIN", for a minute;
+Back/Sleep cancels).
 
 Locked, a guest keeps talking, Mute, volume up to the top volume, brightness, the levels, swiping between the visible
-bots, and the top button's standby; the quick panel has only Mute and the levels (and Wi-Fi when guests can change
-it). Holding the screen, or the top button 5 s, asks for the settings PIN, and the puk is yours until the screen dims.
+bots, and Back/Sleep's standby; the quick panel has only Mute and the levels (and Wi-Fi when guests can change
+it). Holding Back/Sleep 5 s asks for the settings PIN, and the puk is yours until the screen dims; holding the
+screen does nothing while it is locked.
 With the screen lock on too, its keypad has an **Owner** key: the settings PIN unlocks both. The setup page asks for
 the settings PIN before anything else. It's plain http, so the PIN crosses the Wi-Fi unencrypted, as the passwords
 typed there do. Forgot it? Flash the firmware again with the flash erased.
@@ -91,36 +96,38 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 
 | Gesture | What it does |
 |---|---|
-| **Swipe left / right** | Switch bot (normal mode) or go back (Settings: to the list, then out) |
-| **Swipe down / tap top** | Open quick panel (the X in its centre, a tap on its status, a swipe up, or BOOT closes it) |
-| **Tap** (idle) | Start listening |
-| **Tap** (listening) | Send immediately |
+| **Swipe left / right** | Switch bot (normal mode; the page must move 70 px, and not during a conversation, where the pages stay put) or go back (Settings: to the list, then out) |
+| **Swipe down / tap the tab** | Open quick panel (the X in its centre, a swipe up, or Back/Sleep closes it) |
+| **Tap** (idle) | Start listening. The face squeezes a little under the finger and springs back when it lifts or becomes a swipe or a pull. A press that moves 16 px or more is a swipe, not a tap |
+| **Tap** (listening) | Send immediately. With nothing to send (nothing heard yet, or an assistant that hears the pause itself and keeps the conversation open) the face pulses once and listening goes on |
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |
-| **Mute / Hang up** | The pill at the bottom during a call: mute the mic (for that call only) or end the call. BOOT does both too: a press mutes, a 1 s hold hangs up (the red half fills as you hold; let go early and nothing happens). With **Call buttons on screen** off (setup page, **Device**) only BOOT does: a small mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while BOOT is held |
-| **Press and hold** | Open on-device Settings |
-| **Tap** (on a notice) | Dismiss notice |
-| **BOOT short press** | Back, or close when there is nowhere to go back to: a Settings page returns to the list; the list, the quick panel, a setup QR and the Tutorial close; a question is answered No. With nothing open: in a conversation, mute; otherwise enter/exit pocket standby (screen off, call ended, light sleep; only BOOT wakes it) |
-| **BOOT hold 5 s** | Show setup page QR (online) or enter hotspot setup mode (offline) |
-| **BOOT held at power-on** | Boot directly into hotspot setup mode |
+| **Mute / Hang up** | The pill at the bottom during a call: mute the mic (amber while it's off; the quick panel's Mute too, so the next call starts muted until you turn it back on) or end the call. Mute takes a tap anywhere in the lower left; Hang up only on its half of the pill and 14 px round it, and not in the pill's first 0.4 s. Back/Sleep does both too: a press mutes, a 1 s hold hangs up (from 0.3 s to 1 s a ring fills round the edge along with the red half; let go early and it cancels). With **Call buttons on screen** off (setup page, **Device**) only Back/Sleep does: a small amber mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while Back/Sleep is held |
+| **Press and hold** | Open on-device Settings: a finger held still for 0.7 s, a ring filling round the edge from 0.3 s. Not during a conversation, nor while the settings are locked for guests |
+| **Tap** (on a notice) | Dismiss notice (a QR's line says **Tap to close**). Setup mode's QR stays: its line says what a hold shows (**Hold for the password**, **Hold for the address**) |
+| **Back/Sleep short press** | Back, or close when there is nowhere to go back to: a Settings page returns to the list; the list, the quick panel, a setup QR and the Tutorial close; a question is answered No (Settings': Cancel). With nothing open: in a conversation, mute; otherwise enter/exit pocket standby (call ended; the screen says **Standby**, **Press Back/Sleep to wake** for under a second, then goes off; light sleep; only Back/Sleep wakes it). Back/Sleep is the side button farther from the USB-C port, the board's BOOT |
+| **Back/Sleep hold 5 s** | Outside a conversation, shows **Keep holding for setup** with a filling ring from 0.6 s (letting go before 5 s cancels instead of sleeping). At 5 s: show setup page QR (online) or enter hotspot setup mode (offline) |
+| **Back/Sleep held at power-on** | Boot directly into hotspot setup mode |
 
 ## Sleep and power
 
 Screen dims after 2 minutes idle. Default timers (configurable on the **Device** tab):
 
-- **Light sleep (10 min):** screen, speaker, and mic power down while Wi-Fi stays connected so incoming task results still arrive. Tap or press BOOT to wake immediately.
-- **Deep sleep (1 hour):** full low-power sleep once no tasks are pending. Tap or press BOOT to restart in a few seconds.
+A dim or dark screen's first touch only wakes it: a swipe turns no page and opens no panel.
+
+- **Light sleep (10 min):** screen, speaker, and mic power down while Wi-Fi stays connected so incoming task results still arrive. Tap or press Back/Sleep to wake immediately.
+- **Deep sleep (1 hour):** full low-power sleep once no tasks are pending. Tap or press Back/Sleep to restart in a few seconds.
 
 Neither sleep activates while charging, during setup/sign-in, or while the setup page is active. Deep sleep also waits
 for the cable to come out: a puk on its charger with the battery full stays in light sleep, on Wi-Fi.
 
 ## First-run tutorial
 
-On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, BOOT button). Tap **Skip** or press **BOOT** to exit early; view the gesture card any time under **Settings → Tutorial**.
+On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, the Back/Sleep button: in a call, press to mute, hold to end). Tap **Skip** or press **Back/Sleep** to exit early; view the gesture card any time under **Settings → Tutorial**.
 
 ## Talking, tasks, and interrupting
 
 - **Realtime voice calls:** streams 24 kHz PCM over WebSocket to xAI realtime with full acoustic echo cancellation (AEC) so you can talk over the bot naturally to interrupt it (toggle **Interrupt by voice** on the Device tab).
-- **Tasks:** requests requiring tools (web search, mail, other bots) are handed to the bot's Grok Bot chat. When a result lands, the puk speaks it if you are on that bot's page, or marks that bot with a coloured dot until you swipe back.
+- **Tasks:** requests requiring tools (web search, mail, other bots) are handed to the bot's Grok Bot chat. When a result lands, the puk speaks it if you are on that bot's page (keeping Settings, the quick panel or the tutorial open with a **Tap to stop** pill if one is up), or marks that bot with a coloured dot until you swipe back.
 - **Classic fallback:** if a voice call cannot connect and an xAI API key is saved, the puk falls back to xAI STT → Grok Bot chat → xAI TTS for 5 minutes.
 
 ## Setup page
@@ -130,7 +137,7 @@ Open `http://thepuk.local` (or scan the Setup QR) from any device on the same Wi
 - **Network:** manage up to 5 saved 2.4 GHz networks, scan, test passwords before saving, and mark phone hotspots.
   A network whose password you change keeps the one it had until the new one joins: change it on the puk before you
   change it on the router, and the puk stays online in between.
-- **Device:** volume, mic sensitivity, brightness, speech speed, interrupt by voice, call buttons on screen, light/deep sleep timers, firmware version, and restart.
+- **Device:** volume, sounds, mic sensitivity, brightness, text size, speech speed, interrupt by voice, call buttons on screen, light/deep sleep timers, firmware version, and restart.
 - **Assistant:** configure Grok Bot (sign in, sync bots, drag to reorder, hide/show bots, Jarvis mode, chief bot, Show words, optional xAI API key).
   The first sync puts on the puk the bots pinned in the Grok Bot app, and, without a chief there (its starred bot), all
   your bots if you have 5 or fewer, else the first by name when none is pinned. With a chief and nothing else on the

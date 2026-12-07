@@ -29,14 +29,16 @@ if (-not (Test-Path "$MonoDir\JetBrainsMono-Bold.ttf")) {
 $range = '0x20-0x7E,0xA0-0x17F,0x2010-0x2027,0x2030,0x2039,0x203A,0x20AC,0x2122,0x2190-0x2193'
 
 $fonts = @(
-    # One size for all puck text.
+    # Three sizes for puck text: Smaller (24), Normal (30, default), Larger (32).
     @{ name = 'font_ui_24';      file = 'Inter-Regular.ttf';  size = 24 },
+    @{ name = 'font_ui_30';      file = 'Inter-Regular.ttf';  size = 30 },
+    @{ name = 'font_ui_32';      file = 'Inter-Regular.ttf';  size = 32 },
     # The big ones go in compressed (LVGL's RLE, LV_USE_FONT_COMPRESSED): about half the bytes, the same pixels. They
-    # draw a few glyphs at a time (a word, a number). font_ui_24, which draws all the text, stays plain.
+    # draw a few glyphs at a time (a word, a number). The UI text fonts stay plain.
     @{ name = 'font_rsvp_38';    file = 'Inter-SemiBold.ttf'; size = 38; compress = $true },
-    # Jarvis HUD title: space, '.', digits and capitals only.
-    @{ name = 'font_hud_24';     file = 'JetBrainsMono-Bold.ttf'; size = 24; dir = 'mono'; range = '0x20,0x2E,0x30-0x39,0x41-0x5A' },
-    @{ name = 'font_hud_14';     file = 'JetBrainsMono-Bold.ttf'; size = 14; dir = 'mono'; range = '0x20,0x2E,0x30-0x39,0x41-0x5A' },
+    # Jarvis HUD's words: capitals, digits, space and the signs its hints use (% ' - . ?).
+    @{ name = 'font_hud_24';     file = 'JetBrainsMono-Bold.ttf'; size = 24; dir = 'mono'; range = '0x20,0x25,0x27,0x2D,0x2E,0x30-0x39,0x3F,0x41-0x5A' },
+    @{ name = 'font_hud_14';     file = 'JetBrainsMono-Bold.ttf'; size = 14; dir = 'mono'; range = '0x20,0x25,0x27,0x2D,0x2E,0x30-0x39,0x3F,0x41-0x5A' },
     # A value that fills the screen (a level in the settings, the dial's readout): digits and the signs around them
     # only. The HUD's % is for the UX lab's other Jarvis settings page (lab_jarvis.cpp), which shows the sign.
     @{ name = 'font_ui_96';      file = 'Inter-SemiBold.ttf'; size = 96; range = '0x20,0x25,0x2E,0x30-0x39,0xD7'; compress = $true },

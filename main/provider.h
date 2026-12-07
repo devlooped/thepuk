@@ -29,7 +29,8 @@ struct Caps {
     bool server_talk_over;  // the server hears you talk over it itself; otherwise the puck's talk-over path decides
     bool classic_fallback;  // botlink's classic path (xAI STT -> text turn -> TTS) stands in when a call can't start
     bool tasks;             // work the assistant does in the background, whose answers land later (news dots)
-    bool open_conversation; // a conversation stays open until you end it (a tap), not a few seconds after a reply
+    bool open_conversation; // a conversation stays open until you end it (Hang up), not a few seconds after a reply;
+                            // the server hears when you've finished, so a tap while listening sends nothing
     bool word_pill;         // the bot's words flash in a pill as it talks (the setting show_words); off: never shown
 };
 

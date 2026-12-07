@@ -1,8 +1,10 @@
 // The puck's levels on the home screens (ui.h set_levels). Normal mode: a pull tab at the top edge, Wi-Fi and
-// battery in a capsule, bright for 6 s after a touch or a wake and then dim in the same place (nothing new
-// stays lit at full brightness), with a glance at the levels, big, when the screen wakes; a provider's own screen
-// gets the same tab at the top, round a disc or not, so every assistant shows them in one place. The Jarvis HUD
-// (ui.cpp) shows them its own way, and a provider's screen (SceneView::levels) may also show them in its own way.
+// battery in a capsule (and an amber mic-off glyph before them while the microphone is off: it stays off until it
+// is turned back on, so the home screen says so), bright for 6 s after a touch or a wake and then dim in the same
+// place (nothing new stays lit at full brightness), with a glance at the levels, big, when the screen wakes; a
+// provider's own screen gets the same tab at the top, round a disc or not, so every assistant shows them in one place.
+// The Jarvis HUD (ui.cpp) shows them its own way, and a provider's screen (SceneView::levels) may also show them in
+// its own way.
 // The tab is an object of its own, the size of what it draws: a change repaints that area alone.
 #include <algorithm>
 #include <cmath>
@@ -36,8 +38,8 @@ float s_pull = 0;
 // What each part showed when it was last drawn: a change repaints it.
 struct TabKey {
     ui::Levels lv;
-    int bright, in, glance, fan, pull;
-    bool shown, convo;
+    int bright, in, glance, fan, pull, text_sz;
+    bool shown, convo, mic_off;
     bool operator==(const TabKey&) const = default;
 };
 TabKey s_tab_drawn{};
@@ -55,28 +57,52 @@ const char* pct_text() {
 }
 uint32_t pct_color(uint32_t normal) { return charging() ? GREEN : status::battery_low() ? RED : normal; }
 
-// The tab's top, the same bright or at rest: dimming doesn't move it. The capsule stays whole inside the round edge,
-// 10 px or more from it. Its touch area (a later swipe down) is the whole top of the screen, not the capsule.
-// Stretched by a finger, the capsule grows down and its icons stay up.
-constexpr float TAB_TOP = 18;
+// The tab's top (TAB_TOP) is the same bright or at rest: dimming doesn't move it. The capsule stays whole inside the
+// round edge, 10 px or more from it. A swipe down starts anywhere at the top of the screen, not on the capsule alone;
+// a tap opens the panel on the capsule (ui.cpp). Stretched by a finger, the capsule grows down and its icons stay up.
+using status::TAB_H;
+using status::TAB_TOP;
+using status::TAB_W;
+constexpr float MIC_W = 36;  // the mic-off glyph's place in the tab
 
-void draw_tab(Painter& p, bool bright) {
+float tab_pct_width(bool bright) {
+    if (!bright || !status::battery_low() || !ui::disc_scene()) return 0;
+    lv_point_t sz;
+    lv_text_get_size(&sz, pct_text(), text_font(), 0, 4, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return 8.0f + sz.x;
+}
+
+float tab_w_for(bool bright) {
+    const bool wifi = has_wifi(), batt = has_battery(), chg = charging();
+    const float pct_w = tab_pct_width(bright), mic_w = ui::mic_off() ? MIC_W : 0;
+    return (wifi && batt ? TAB_W : TAB_W - 40) + (chg ? 26 : 0) + pct_w + mic_w;
+}
+
+void draw_tab(Painter& p, bool bright, float full_alpha = -1) {
     const bool wifi = has_wifi(), batt = has_battery(), chg = charging();
     // The low percent goes under the tab, but round a disc that's on the disc itself: there it goes in the tab, after
     // the battery.
     const bool low = bright && status::battery_low(), pct_in = low && ui::disc_scene();
-    const float pct_w = pct_in ? 8 + (float)p.text_w(pct_text()) : 0;
-    const float w = (wifi && batt ? 124 : 84) + (chg ? 26 : 0) + pct_w, h = 44 + s_pull, top = TAB_TOP, cy = top + 22;
-    p.rect(CX - w / 2, top, w, h, 22, 0x0B0B0D);
-    p.frame(CX - w / 2, top, w, h, 22, 2, bright ? G3 : G4);
+    const float pct_w = pct_in ? 8 + (float)p.text_w(pct_text()) : 0, mic_w = ui::mic_off() ? MIC_W : 0;
+    const float w = (wifi && batt ? TAB_W : TAB_W - 40) + (chg ? 26 : 0) + pct_w + mic_w, h = TAB_H + s_pull,
+                top = TAB_TOP, cy = top + TAB_H / 2;
+    p.rect(CX - w / 2, top, w, h, TAB_H / 2, 0x0B0B0D);
+    p.frame(CX - w / 2, top, w, h, TAB_H / 2, 2, bright ? G3 : G4);
     const uint32_t c = bright ? WHITE : G2;
-    const float x = CX - (chg ? 13 : 0) - pct_w / 2;
+    const float x = CX - (chg ? 13 : 0) - pct_w / 2 + mic_w / 2;
     const float wx = batt ? x - 28 : x, bx = wifi ? x + 24 : x;
+    // Amber at rest too, a little dimmer: it is the one thing on the tab that is about privacy.
+    if (mic_w) p.mic((wifi ? wx : bx) - MIC_W - 2, cy, 30, AMBER, bright ? 255 : 170, true);
     if (wifi) p.wifi(wx, cy - 1, 30, status::fan(s_lv.wifi), c, 255, status::fan_t());
-    if (batt) p.battery(bx, cy, 36, s_lv.battery, chg, c);
+    if (batt) {
+        const float saved = p.alpha;
+        if (full_alpha >= 0 && status::battery_low()) p.alpha = full_alpha;
+        p.battery(bx, cy, 36, s_lv.battery, chg, c);
+        p.alpha = saved;
+    }
     if (chg) p.bolt(bx + 34, cy, 22, GREEN);
-    if (pct_in) p.text(bx + 18 + 8, cy, pct_text(), RED, &font_ui_24, 255, -1);
-    else if (low) p.text(CX, top + h + 20, pct_text(), RED);
+    if (pct_in) p.text(bx + 18 + 8, cy, pct_text(), RED, text_font(), 255, -1);
+    else if (low) p.text(CX, top + h + 8 + text_line_h() / 2.0f, pct_text(), RED);
 }
 
 // The glance: Wi-Fi, battery and percent, big, for 2 s after a wake. ms: since the wake.
@@ -113,9 +139,9 @@ void tab_draw_cb(lv_event_t* e) {
     if (!tab_shown() || under <= 0) return;
     Painter p{lv_event_get_layer(e)};
     const float in = tab_in() * under;
-    if (conversation()) {  // dimmed while talking: there, but not competing with the face
-        p.alpha = 0.45f * in;
-        draw_tab(p, false);
+    if (conversation()) {  // dimmed while talking: there, but not competing with the face; low battery stays full red
+        p.alpha = 0.68f * in;
+        draw_tab(p, false, in);
         return;
     }
     if (s_glancing && under >= 1) draw_glance(p, since_wake());
@@ -156,6 +182,11 @@ void init(lv_obj_t* screen) {
     refresh();
 }
 
+int tab_width() {
+    if (!tab_shown()) return TAB_W;
+    return (int)std::lround(tab_w_for(!conversation() && s_bright > 0));
+}
+
 void refresh() {
     if (!s_tab) return;
     if (s_glancing && conversation()) s_glancing = false;  // never over a conversation
@@ -174,7 +205,7 @@ void tick() {
     s_bright = bright ? std::min(1.0f, s_bright + step) : std::max(0.0f, s_bright - step);
 
     const TabKey tk{s_lv, (int)(s_bright * 255), (int)(tab_in() * 255), s_glancing ? (int)since_wake() / 33 : -1,
-                    status::fan_step(), (int)s_pull, tab_shown(), conversation()};
+                    status::fan_step(), (int)s_pull, paint::text_size(), tab_shown(), conversation(), ui::mic_off()};
     if (!(tk == s_tab_drawn)) {
         s_tab_drawn = tk;
         lv_obj_invalidate(s_tab);
@@ -201,7 +232,7 @@ float fan_t() { return (float)(lv_tick_get() % (4 * FAN_MS)) / (4 * FAN_MS); }
 int news_y() {
     if (!tab_shown()) return 38;  // no tab: at the top, above the raised face
     const bool bright = s_bright >= 0.5f && ui::layout() != ui::Layout::Convo;
-    return (int)TAB_TOP + 44 + 22 + (bright && battery_low() && !ui::disc_scene() ? 30 : 0);  // the percent under it
+    return TAB_TOP + TAB_H + 22 + (bright && battery_low() && !ui::disc_scene() ? text_line_h() + 8 : 0);  // the percent under it
 }
 
 bool news_shown() { return !s_glancing && !conversation(); }

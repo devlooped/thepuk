@@ -6,7 +6,8 @@
 // The last lesson is over them (over_settings): the side button, Back/Sleep, leaves them (and in a conversation,
 // mutes; held, hangs up); it is done when they are left. A done lesson's dot turns mint and the next one starts;
 // 8 s without the gesture, a ghost hand shows it (none for the button) and the lesson goes on waiting. Skip, whose touch area
-// reaches the lower edge and where no gesture counts, or BOOT's short press ends them; the end says where the card is.
+// reaches the lower edge and where no gesture counts, or the button's short press ends them; the end says where the
+// card is.
 // A lesson's caption is the mode's own status line (ui.cpp show_status). The object is over the home screens and the
 // status, under the quick panel, and takes every touch while it shows.
 #include <algorithm>
@@ -32,8 +33,7 @@ constexpr uint32_t GHOST_MS = 2667, GHOST_HOLD_MS = 2933;
 constexpr uint32_t BEAT_MS = 1333;         // a lesson's breathing
 constexpr uint32_t FRAME_MS = 66;          // the animations at 15 fps, as the lab's
 constexpr uint32_t RIPPLE_MS = 907, RIPPLE_GAP_MS = 373;  // a tap's two rings
-constexpr uint32_t LONG_MS = 400;          // LVGL's long press
-constexpr int SLOP = 12, SWIPE_PX = 40;    // as between bots (ui.cpp)
+constexpr int SLOP = 12;
 constexpr float PULL_LEARNT = 0.15f;       // the panel this far down: the swipe down counts
 constexpr int SKIP_TOP = H - 92, SKIP_HALF = 100;  // Skip's touch area: to the lower edge, 92 px high
 constexpr uint32_t SKIP_FILL = 0x26262B;
@@ -79,6 +79,9 @@ float since(uint32_t t) { return (float)lv_tick_elaps(t); }
 int fade(float t, float in0, float in1, float out0, float out1) {
     return (int)(255 * seg(t, in0, in1) * (1 - seg(t, out0, out1)));
 }
+// What the button does in a conversation: the last lesson and the card say it in the same words.
+constexpr const char* IN_A_CALL = "In a call: press to mute,\nhold to end";
+
 float beat() { return 0.5f - 0.5f * std::cos((float)(lv_tick_get() % BEAT_MS) / BEAT_MS * 2 * PI); }
 float loop() { return (float)(lv_tick_get() % BEAT_MS) / BEAT_MS; }
 uint32_t ghost_ms() { return lesson() == Lesson::Hold ? GHOST_HOLD_MS : GHOST_MS; }
@@ -115,23 +118,35 @@ void meet(Painter& p, float t) {
     const float fy = ui::face_y(), in = seg(t, 0.05f, 0.40f);
     const float s = in < 1 ? ease(in) * (1 + 0.12f * std::sin(in * PI)) : 1;
     ui::draw_face(p.L, page, CX, fy, 208 * s, LV_OPA_COVER);
-    p.text(CX, 302, s_say.c_str(), G1, &font_ui_24, (int)(255 * seg(t, 0.40f, 0.55f)));
+    const int lh = text_line_h();
+    const std::string say = fit(p, s_say, 2.0f * chord(302 + lh / 2.0f, 16));
+    p.text(CX, 302, say.c_str(), G1, text_font(), (int)(255 * seg(t, 0.40f, 0.55f)));
     if (n < 2) return;
     const int o2 = (int)(255 * seg(t, 0.60f, 0.75f));
     if (page + 1 < n) ui::draw_face(p.L, page + 1, W + 58, fy, 150, (lv_opa_t)o2);
     if (page > 0 || n >= 3) ui::draw_face(p.L, page > 0 ? page - 1 : n - 1, -58, fy, 150, (lv_opa_t)o2);
     char more[24];
     std::snprintf(more, sizeof(more), "and %d more", n - 1);
-    p.text(CX, 354, more, G3, &font_ui_24, o2);
+    p.text(CX, 302 + lh + 14, more, G2, text_font(), o2);
 }
 
 // Which lesson, the ones done in mint, and the way out: a button whose touch area reaches the lower edge. Jarvis in
 // the HUD's lettering and colours; on a provider's own screen lower and smaller, under its hint line (the lesson's
-// caption).
+// caption). Placed below the wrapped caption so a two-line caption at Larger never collides with the dots.
 void steps(Painter& p) {
     const int done = s_done_at ? s_i : s_i - 1;
     const bool own = !bot_pages() && !hud();
-    const float y = own ? ui::custom_scene()->hint_y + 43 : 354;
+    const int lh = text_line_h();
+    const char* cap = caption_of(lesson());
+    float y = 354;
+    if (own) {
+        const float hy = ui::custom_scene()->hint_y;
+        const float bot = hy - lh / 2.0f + wrapped_h(cap, 380);
+        y = std::max(hy + 43.0f, bot + 12.0f);
+    } else if (bot_pages()) {
+        const float bot = 310.0f - lh / 2.0f + wrapped_h(cap, 380);
+        y = std::max(354.0f, bot + 12.0f);
+    }
     for (int i = 0; i < s_n; i++) {
         const bool cur = i == s_i, d = i <= done;
         const uint32_t off = hud() ? HUD_CYAN : G4;
@@ -142,11 +157,17 @@ void steps(Painter& p) {
         p.frame(CX - 62, 382, 124, 46, 23, 2, HUD_CYAN, 160);
         p.text(CX, 405, "SKIP", HUD_CYAN, &font_hud_24, 255, 0, 2);
     } else if (own) {
-        p.rect(CX - 56, y + 10, 112, 32, 16, SKIP_FILL);
-        p.text(CX, y + 26, "Skip", WHITE);
+        const float sh = std::min(42.0f, std::max(32.0f, (float)lh + 6.0f));
+        const float sw = std::max(112.0f, p.text_w("Skip") + 48.0f);
+        const float st = std::min(y + 10.0f, H - sh - 16.0f);
+        p.rect(CX - sw / 2, st, sw, sh, sh / 2, SKIP_FILL);
+        p.text(CX, st + sh / 2, "Skip", WHITE);
     } else {
-        p.rect(CX - 62, 382, 124, 46, 23, SKIP_FILL);
-        p.text(CX, 405, "Skip", WHITE);
+        const float sh = std::max(46.0f, (float)lh + 8.0f);
+        const float sw = std::max(124.0f, p.text_w("Skip") + 52.0f);
+        const float st = std::min(std::max(382.0f, y + 12.0f), H - sh - 20.0f);
+        p.rect(CX - sw / 2, st, sw, sh, sh / 2, SKIP_FILL);
+        p.text(CX, st + sh / 2, "Skip", WHITE);
     }
 }
 
@@ -197,7 +218,7 @@ void you_try(Painter& p, Lesson l) {
 }
 
 // The quick panel's dial is drawn round the home screen's middle, not over it: the lesson's marks (the steps, Skip,
-// the arrow) give way as it opens. 1 while it is closed, and under the sheet, which covers them.
+// the arrow) give way as it opens. 1 while it is closed.
 float under_dial() { return 1 - seg(shade::disc(), 0, 0.3f); }
 
 // The ghost hand's pull: down 300 px and let go, the panel finishing by itself; then it goes back up, so the lesson
@@ -247,9 +268,11 @@ void ghost(Painter& p, Lesson l, float t) {
             }
             p.fill(BLACK, (int)(229 * open));  // as the settings' drum
             // The caption goes: the settings say it now.
+            const int lh = text_line_h();
+            const int ch = wrapped_h(caption_of(Lesson::Hold), 380) + 12;
             if (hud()) p.rect(80, 300, W - 160, 70, 0, BLACK, (int)(255 * open));
-            else if (bot_pages()) p.rect(40, 284, W - 80, 40, 0, BLACK, (int)(255 * open));
-            else p.rect(60, ui::custom_scene()->hint_y - 9, W - 120, 46, 0, BLACK, (int)(255 * open));
+            else if (bot_pages()) p.rect(40, 310 - lh / 2.0f - 6, W - 80, (float)ch, 0, BLACK, (int)(255 * open));
+            else p.rect(60, ui::custom_scene()->hint_y - lh / 2.0f - 6, W - 120, (float)ch, 0, BLACK, (int)(255 * open));
             if (held > 0 && open < 1) p.arc(f.x, f.y, 44, 5, 270, 270 + 360 * held, VIOLET, (int)(255 * (1 - open)));
             if (open > 0) {  // the settings, as the quick panel's Settings button names them
                 p.alpha = open;
@@ -273,48 +296,77 @@ void lessons(Painter& p) {
     if (!s_done_at) you_try(p, l);
     else if (l == Lesson::Tap)
         for (int k = 0; k < 2; k++) ripple(p, (since(s_done_at) - k * RIPPLE_GAP_MS) / RIPPLE_MS);
-    // A finger holding: a ring fills round it for as long as a hold takes.
+    // A finger holding: a ring fills round it for as long as a hold takes, full as the hold opens the settings.
     if (l == Lesson::Hold && s_down && !s_done_at && !s_in_skip && s_moved < SLOP)
-        p.arc(s_pt.x, s_pt.y, 44, 5, 270, 270 + 360 * seg(since(s_down_at), 0, LONG_MS), VIOLET);
+        p.arc(s_pt.x, s_pt.y, 44, 5, 270, 270 + 360 * seg(since(s_down_at), 0, ui::HOLD_MS), VIOLET);
 }
 
 // The end: marked as seen, and where to find it again.
 void finished(Painter& p, float t) {
     p.fill(BLACK);
     const float c = ease(seg(t, 0.05f, 0.35f));
-    p.ring(CX, 176, 62 * c, 5, MINT);
-    p.check(CX, 176, 54 * c, 7, MINT);
+    p.ring(CX, 162, 62 * c, 5, MINT);
+    p.check(CX, 162, 54 * c, 7, MINT);
     const int o = (int)(255 * seg(t, 0.35f, 0.55f));
-    p.text(CX, 284, "You're set", WHITE, &font_rsvp_38, o);
-    p.text(CX, 342, "Again any time:\nSettings \xE2\x86\x92 Tutorial", G1, &font_ui_24, o);
+    const int lh = text_line_h(), big_h = text_line_h(&font_rsvp_38);
+    const float head_y = 266;
+    p.text(CX, head_y, "You're set", WHITE, &font_rsvp_38, o);
+    p.text(CX, head_y + big_h / 2.0f + 12 + lh, "Again any time:\nSettings \xE2\x86\x92 Tutorial", G1, text_font(), o);
+}
+
+// Height of the five lines inside card_lines() plus its scrim margins.
+float card_scrim_h() { return 5 * text_line_h() + 26.0f; }
+
+// The card's lines on a dark scrim of their own, so the screen under them (a face, the HUD's lettering) doesn't run
+// through the words: what a tap and a hold do, then the button by its name and what it does in a call.
+void card_lines(Painter& p, float scrim_top) {
+    const int lh = text_line_h();
+    const float h = card_scrim_h();
+    const float w = std::min(396.0f, std::max(356.0f, (float)p.text_w("In a call: press to mute,") + 32.0f));
+    p.rect(CX - w / 2, scrim_top, w, h, 28, BLACK, 225);
+    const float y0 = scrim_top + 10 + lh / 2.0f;
+    p.text(CX, y0, "Tap: talk", WHITE);
+    p.text(CX, y0 + lh, "Hold: settings", WHITE);
+    p.text(CX, y0 + 2 * lh + 4, "Back/Sleep", WHITE);
+    p.text(CX, y0 + 3.5f * lh + 6, IN_A_CALL, G1);
 }
 
 // All the gestures on one card over the dimmed home screen.
 void card(Painter& p) {
-    if (bot_pages()) {
-        p.fill(BLACK, 150);
-        p.rect(CX - 24, 14, 48, 6, 3, LILAC);
-        p.chevron(CX, 38, 34, Dir::Down, 5, LILAC);
-        p.text(CX, 78, "Swipe down: quick panel", WHITE);
-        if (ui::page_count() >= 2) {
-            p.chevron(22, CY, 34, Dir::Left, 5, LILAC);
-            p.chevron(W - 22, CY, 34, Dir::Right, 5, LILAC);
-            p.text(W - 46, CY, "Bots", WHITE, &font_ui_24, 255, 1);
-        }
-        p.text(CX, 322, "Tap: talk", WHITE);
-        p.text(CX, 354, "Hold: settings", WHITE);
-        p.text(CX, 386, "Back/Sleep: close, end call", WHITE);
-    } else {  // no bots to swipe between: three lines
-        const bool rd = disc();  // round a disc: lower, or tighter at the top
-        p.fill(BLACK, rd ? 175 : 190);
-        p.rect(CX - 24, rd ? 10 : 14, 48, 6, 3, LILAC);
-        p.chevron(CX, rd ? 30 : 38, rd ? 30 : 34, Dir::Down, 5, LILAC);
-        p.text(CX, rd ? 58 : 78, "Swipe down: quick panel", WHITE);
-        p.text(CX, CY - 36, "Tap: talk", WHITE);
-        p.text(CX, CY, "Hold: settings", WHITE);
-        p.text(CX, CY + 36, "Back/Sleep: close, end call", WHITE);
+    const int lh = text_line_h();
+    const bool bots = bot_pages();
+    const bool rd = !bots && disc();  // round a disc: tighter at the top
+    p.fill(BLACK, bots ? 150 : rd ? 175 : 190);
+    p.rect(CX - 24, rd ? 10 : 12, 48, 6, 3, LILAC);
+    p.chevron(CX, rd ? 28 : 30, 26, Dir::Down, 5, LILAC);
+    // "Swipe down: quick panel" stays on one line when it fits inside the circle at the top, else wraps onto two.
+    const char* down_one = "Swipe down: quick panel";
+    const float one_y = rd ? 60.0f : 68.0f;
+    float top_end;
+    if (p.text_w(down_one) <= 2.0f * chord(one_y - lh / 2.0f, 16)) {
+        p.text(CX, one_y, down_one, WHITE);
+        top_end = one_y + lh / 2.0f;
+    } else {
+        const float top_y = 46.0f;
+        p.text(CX, top_y + lh, "Swipe down:\nquick panel", WHITE);
+        top_end = top_y + 2 * lh;
     }
-    p.text(CX, 432, "Tap to close", G1);
+    const float close_y = lh <= 30 ? 430.0f : 424.0f;
+    const float close_top = close_y - lh / 2.0f;
+    const float scrim_h = card_scrim_h();
+    float scrim_top;
+    if (bots && ui::page_count() >= 2) {
+        scrim_top = close_top - 6 - scrim_h;
+        const float bots_y = (top_end + scrim_top) / 2.0f;
+        const float edge_x = chord(bots_y, 26);
+        p.chevron(CX - edge_x, bots_y, 30, Dir::Left, 5, LILAC);
+        p.chevron(CX + edge_x, bots_y, 30, Dir::Right, 5, LILAC);
+        p.text(CX + edge_x - 22, bots_y, "Bots", WHITE, text_font(), 255, 1);
+    } else {
+        scrim_top = (top_end + close_top - scrim_h) / 2.0f;
+    }
+    card_lines(p, scrim_top);
+    p.text(CX, close_y, "Tap to close", G1);
 }
 
 void draw_cb(lv_event_t* e) {
@@ -338,6 +390,7 @@ void cover_cb(lv_event_t* e) {
 }
 
 void show(Stage st) {
+    const bool was = s_stage != Stage::Off;
     s_stage = st;
     s_at = lv_tick_get();
     s_frame_at = s_paused_at = 0;
@@ -346,6 +399,7 @@ void show(Stage st) {
     else lv_obj_remove_flag(s_obj, LV_OBJ_FLAG_HIDDEN);
     redraw();
     ui::caption_changed();
+    if ((st != Stage::Off) != was) ui::panel_changed();
 }
 
 void seen() {
@@ -511,9 +565,9 @@ void touch_cb(lv_event_t* e) {
         if (in_skip(pt) && s_moved < SLOP) finish();
         return;
     }
-    if (l == Lesson::Tap && s_moved < SLOP && lv_tick_elaps(s_down_at) < LONG_MS) {
+    if (l == Lesson::Tap && s_moved < SLOP && lv_tick_elaps(s_down_at) < ui::HOLD_MS) {
         learnt();
-    } else if (l == Lesson::Swipe && std::abs(dx) >= SWIPE_PX && std::abs(dx) > std::abs(dy)) {
+    } else if (l == Lesson::Swipe && std::abs(dx) >= ui::SWIPE_PX && std::abs(dx) > std::abs(dy)) {  // as between bots
         // The next bot that way, or the one the other way at the end of the row: the page stays there.
         const int n = ui::page_count(), way = dx < 0 ? 1 : -1;
         int to = ui::page() + way;
@@ -605,6 +659,10 @@ const char* caption() {
     return nullptr;
 }
 
+void refresh() {
+    if (shown()) redraw();
+}
+
 void card() { show(Stage::Card); }
 
 bool skip() {
@@ -616,16 +674,23 @@ bool skip() {
     }
 }
 
-// The last lesson, over the settings the hold opened (once their own ghost finger is done): the side button, which the
-// puck calls Back/Sleep, leaves them; in a conversation a press mutes and a hold hangs up.
+// The last lesson, over the settings the hold opened (once their own ghost finger is done): the button, Back/Sleep,
+// leaves them; in a conversation a press mutes and a hold hangs up.
 void over_settings(Painter& p) {
     if (s_stage != Stage::Lesson || lesson() != Lesson::Back || s_done_at) return;
     const bool h = hud();
     p.fill(BLACK, 215);
-    p.text(CX, CY - 72, "Press the side button", h ? HUD_CYAN : G1);
-    p.text(CX, CY - 24, "Back/Sleep", h ? HUD_ORANGE : WHITE, &font_rsvp_38);
-    p.text(CX, CY + 24, "to close the settings", h ? HUD_CYAN : G1);
-    p.text(CX, CY + 96, "In a conversation:\npress to mute,\nhold to hang up", G2);
+    const int lh = text_line_h(), big_h = text_line_h(&font_rsvp_38);
+    constexpr float g1 = 6, g2 = 6, g3 = 20;
+    const float total = lh + g1 + big_h + g2 + lh + g3 + 2 * lh;
+    float y = CY - total / 2.0f;
+    p.text(CX, y + lh / 2.0f, "Press", h ? HUD_CYAN : G1);
+    y += lh + g1;
+    p.text(CX, y + big_h / 2.0f, "Back/Sleep", h ? HUD_ORANGE : WHITE, &font_rsvp_38);
+    y += big_h + g2;
+    p.text(CX, y + lh / 2.0f, "to close the settings", h ? HUD_CYAN : G1);
+    y += lh + g3;
+    p.text(CX, y + lh, IN_A_CALL, G2);
 }
 
 }  // namespace tutorial

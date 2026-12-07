@@ -7,6 +7,8 @@
 #include "lvgl.h"
 
 LV_FONT_DECLARE(font_ui_24);
+LV_FONT_DECLARE(font_ui_30);
+LV_FONT_DECLARE(font_ui_32);
 LV_FONT_DECLARE(font_rsvp_38);
 LV_FONT_DECLARE(font_hud_24);
 LV_FONT_DECLARE(font_hud_14);

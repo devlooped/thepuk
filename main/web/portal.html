@@ -301,8 +301,10 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <h2>Sound and screen</h2>
    <div class="list">
     <div class="item slider puck-only"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="0" max="100" step="1"></div>
+    <div class="item hsrow puck-only"><span class="who"><span class="name" id="snLabel">Sounds</span><span class="role" id="snHint"></span></span><button type="button" class="switch" role="switch" id="sounds" aria-checked="true" aria-labelledby="snLabel"></button></div>
     <div class="item slider"><div class="lab"><label for="mic_gain">Mic sensitivity</label><span class="val" id="mic_gainV"></span></div><input id="mic_gain" type="range" min="0" max="42" step="3"></div>
     <div class="item slider puck-only"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="5" max="100" step="1"></div>
+    <div class="item puck-only"><label class="f" for="text_size">Text size</label><select id="text_size"><option value="smaller">Smaller</option><option value="normal">Normal</option><option value="larger">Larger</option></select></div>
     <div class="item slider"><div class="lab"><label for="speed">Speech speed</label><span class="val" id="speedV"></span></div><input id="speed" type="range" min="0.7" max="1.5" step="0.05"></div>
     </div>
    </div>
@@ -512,6 +514,8 @@ function fillSettings(){
  renderFields();
  $("talk_over").setAttribute("aria-checked",S.talk_over!==false);toHint(S.talk_over!==false);
  $("call_buttons").setAttribute("aria-checked",S.call_buttons!==false);cbHint(S.call_buttons!==false);
+ $("sounds").setAttribute("aria-checked",S.sounds!==false);snHint(S.sounds!==false);
+ if(S.text_size&&document.activeElement!==$("text_size"))$("text_size").value=S.text_size;
  for(const k of SLEEPS){const el=$(k);if(S[k]===undefined||document.activeElement===el)continue;const v=String(S[k]);
   if(![...el.options].some(o=>o.value===v))el.add(new Option(v+" min",v),el.options.length-1);el.value=v}
  renderSaved();formState();
@@ -674,11 +678,14 @@ for(const k in SLIDERS){const el=$(k);
  el.onchange=()=>saveSetting({[k]:+el.value})}
 $("show_words").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);saveSetting({show_words:on})};
 for(const k of SLEEPS)$(k).onchange=e=>saveSetting({[k]:+e.target.value});
+$("text_size").onchange=e=>saveSetting({text_size:e.target.value});
 function toHint(on){$("toHint").textContent=on?"Talk over the bot to interrupt it, or tap":"Tap to interrupt the bot and say something else"}
 $("talk_over").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);toHint(on);saveSetting({talk_over:on})};
 // The call's Mute | Hang up pill; off, only the top button does both.
 function cbHint(on){$("cbHint").textContent=on?"Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up":"Hidden: in a conversation, press the top button to mute, hold it to hang up"}
 $("call_buttons").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);cbHint(on);saveSetting({call_buttons:on})};
+function snHint(on){$("snHint").textContent=on?"A short sound when a conversation ends, for an error, for Mute and for each PIN key":"Off: only the chime that says the puk is listening"}
+$("sounds").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);snHint(on);saveSetting({sounds:on})};
 /* ---------- the screen lock (doc/screen-lock.md): POST /api/lock; the PIN never comes back ---------- */
 // LKF: the form open, for "on" (a new PIN), "change" (the current one and a new one), "off" or "after" (the current
 // one), or "" for none. Once a PIN is set, every change asks for it.

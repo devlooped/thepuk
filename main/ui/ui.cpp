@@ -64,7 +64,7 @@ struct Page {
     lv_obj_t* tile = nullptr;
     lv_obj_t* av = nullptr;
     std::vector<Member> members;  // 1 = single bot; 2 = group (back, front)
-    std::string name;             // drawn under group avatars
+    std::string name;             // drawn under group avatars and in the lower-rim page indicator
     uint32_t color = 0;
     std::string id;               // the bot's agent id
     lv_obj_t* dot = nullptr;      // an answer is waiting (set_news)
@@ -125,7 +125,10 @@ constexpr uint32_t QR_DARK = 0x0A0812, QR_LIGHT = 0x7D73A6;
 // touched the black screen, which cameras read as part of the code.
 constexpr int QR_QUIET = 14;
 lv_obj_t* s_notice = nullptr;
+lv_obj_t* s_standby = nullptr;  // show_standby's card
+lv_obj_t* s_notice_title = nullptr;
 lv_obj_t* s_notice_body = nullptr;
+lv_obj_t* s_notice_hint = nullptr;  // the line under a QR, which goes while the hold shows reveal
 std::string s_notice_text, s_notice_reveal;  // body, and what holding the notice shows instead
 
 bool s_want_status = false, s_want_pill = false, s_want_you = false;
@@ -330,6 +333,37 @@ float brief_body(int idx, float brief_cy) {
     return lerp(BRIEF_BODY, fit, raised);
 }
 
+// A tap that did nothing (ui::pulse): the face swells by PULSE_GROW and back over PULSE_MS (tap_pulse: 0..1..0).
+constexpr uint32_t PULSE_MS = 150;
+constexpr float PULSE_GROW = 0.08f;
+uint32_t s_pulse_at = 0;
+bool s_pulsing = false;
+float tap_pulse() {
+    if (!s_pulsing) return 0;
+    const uint32_t t = lv_tick_elaps(s_pulse_at);
+    if (t >= PULSE_MS) s_pulsing = false;
+    return s_pulsing ? std::sin(PI * t / PULSE_MS) : 0;
+}
+
+// A finger down on the home screen that may still be a tap (set_pressing): the face squeezes by ui::PRESS_SQUEEZE
+// over PRESS_MS, and back as the finger lifts or the touch becomes a swipe or a pull (face_press: 0..1). Not the
+// pulse: that says a tap did nothing.
+constexpr uint32_t PRESS_MS = 80;
+bool s_pressing = false;
+uint32_t s_press_at = 0;
+float s_press_from = 0;
+float face_press() {
+    const float t = std::min(1.0f, lv_tick_elaps(s_press_at) / (float)PRESS_MS);
+    return lerp(s_press_from, s_pressing ? 1.0f : 0.0f, t);
+}
+bool press_moving() { return lv_tick_elaps(s_press_at) < PRESS_MS; }
+void set_pressing(bool on) {
+    if (on == s_pressing) return;
+    s_press_from = face_press();
+    s_pressing = on;
+    s_press_at = lv_tick_get();
+}
+
 Pose pose_for(int idx) {
     Pose p{};
     const bool active = idx == s_page;
@@ -358,6 +392,7 @@ Pose pose_for(int idx) {
         p.cy = lerp(p.cy, H / 2.0f, p.dial);
         p.size = lerp(p.size, cr ? W * ui::DISC_DIAL / cr->extent : DIAL_BODY, p.dial);
     }
+    if (active) p.size *= (1.0f + PULSE_GROW * tap_pulse()) * (1.0f - ui::PRESS_SQUEEZE * face_press());
     p.look_x = a.look_x;
     p.look_y = a.look_y;
     p.blink = a.blink;
@@ -517,7 +552,7 @@ void avatar_draw_cb(lv_event_t* e) {
         lv_draw_label_dsc_t l;
         lv_draw_label_dsc_init(&l);
         l.text = pg.name.c_str();
-        l.font = &font_ui_24;
+        l.font = paint::text_font();
         l.color = lv_color_white();
         l.opa = name_opa;
         l.align = LV_TEXT_ALIGN_CENTER;
@@ -525,7 +560,7 @@ void avatar_draw_cb(lv_event_t* e) {
         a.x1 = (int32_t)p.cx - 150;
         a.x2 = (int32_t)p.cx + 150;
         a.y1 = (int32_t)(p.cy + p.size * 0.50f);
-        a.y2 = a.y1 + 32;
+        a.y2 = a.y1 + lv_font_get_line_height(l.font) + 4;
         lv_draw_label(layer, &l, &a);
     }
 }
@@ -686,8 +721,9 @@ struct HudState {
 };
 
 bool s_jarvis = false;
-bool s_call_open = false;  // a voice call is open (the idle label says ONLINE, else STANDBY)
-bool s_call_on = false, s_call_muted = false;  // the call's buttons show, and Mute is on (ui::set_call_buttons)
+bool s_call_open = false;  // a voice call is open (the idle label says ONLINE, else READY)
+bool s_call_on = false;  // the call's buttons show
+bool s_mic_off = false;  // the microphone is off, in a conversation or not (ui::set_call_buttons)
 bool s_call_badge = false;  // no pill (the setting): the mic-off badge shows instead, in a call while muted
 // ui::set_call_buttons as told: a conversation is on, and the setting wants the pill.
 bool s_call_live = false, s_call_pill = true;
@@ -718,14 +754,19 @@ ui::SceneView scene_view() {
     v.now_ms = lv_tick_get();
     v.levels = &status::levels();
     v.panel = shade::disc();
-    v.moving = shade::moving();
+    v.moving = shade::moving() || press_moving();
+    v.pulse = tap_pulse();
+    v.press = face_press();
     return v;
 }
 
 lv_color_t hud_color() { return hex(HUD_PAL[(int)s_face].ring); }
 
 // The core grows a little with the voice: more for the bot's voice than for yours.
-float core_radius() { return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Face::Speak ? 0.07f : 0.04f)); }
+float core_radius() {
+    return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Face::Speak ? 0.07f : 0.04f) + PULSE_GROW * tap_pulse()) *
+           (1.0f - ui::PRESS_SQUEEZE * face_press());
+}
 
 // An arc centred on radius r (LVGL's radius is the outer edge). Angles: 0 = 3 o'clock, clockwise.
 void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv_opa_t opa, bool rounded = false) {
@@ -819,7 +860,7 @@ const char* hud_label(uint32_t* color) {
         case 1: if (s_face == ui::Face::Idle) { *color = 0xFFB020; return "WEAK WIFI"; } break;
     }
     if (sending()) return "SENDING";
-    return s_face == ui::Face::Idle && !s_call_open ? "STANDBY" : HUD_STATE[(int)s_face];
+    return s_face == ui::Face::Idle && !s_call_open ? "READY" : HUD_STATE[(int)s_face];
 }
 
 // A hint or error ("Connecting to Wi-Fi…") takes the state word's place, in its lettering and colour: capitals,
@@ -833,7 +874,7 @@ constexpr float HUD_TEXT_R = 144;     // text stays inside the dots of the dotte
 constexpr int HUD_STATUS_TOP = 311;   // just under the core's halo
 constexpr int HUD_LABEL_MID = HUD_LABEL_Y - 6;  // middle of the state word's capitals
 
-// The HUD fonts have capitals, digits, space and '.' only.
+// The HUD fonts have capitals, digits, space and % ' - . ? only.
 std::string hud_text(const std::string& s) {
     std::string up;
     for (size_t i = 0; i < s.size();) {
@@ -841,8 +882,13 @@ std::string hud_text(const std::string& s) {
         if (s.compare(i, 3, "\xE2\x80\xA6") == 0) {  // ellipsis
             up += "...";
             i += 3;
-        } else if (s.compare(i, 3, "\xE2\x80\x99") == 0 || c == '\'') {  // apostrophes: "can't" -> "CANT"
-            i += c == '\'' ? 1 : 3;
+        } else if (s.compare(i, 3, "\xE2\x80\x99") == 0) {  // the typographic apostrophe, as the font's
+            up += '\'';
+            i += 3;
+        } else if (c == '\n') {  // the HUD wraps its own lines: a break ends a sentence ("... CALL. TAP TO RETRY")
+            if (!up.empty() && up.back() != '.' && up.back() != '?') up += '.';
+            up += ' ';
+            i++;
         } else if (c >= 0x80) {  // not in the font
             up += ' ';
             for (i++; i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80; i++) {}
@@ -854,7 +900,7 @@ std::string hud_text(const std::string& s) {
     for (size_t p; (p = up.find("WI-FI")) != std::string::npos;) up.replace(p, 5, "WIFI");  // as in NO WIFI
     std::string out;
     for (char c : up) {
-        if (!(isupper((unsigned char)c) || isdigit((unsigned char)c) || c == '.')) c = ' ';
+        if (!(isupper((unsigned char)c) || isdigit((unsigned char)c) || (c && strchr("%'-.?", c)))) c = ' ';
         if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
         out += c;
     }
@@ -972,6 +1018,8 @@ const HudStatus& hud_status(const char* text) {
 // red when low; thinking and sending keep them for their own use), the orange arc's length is the Wi-Fi signal over
 // a dim track of its full length, and a second line under the state word says CHARGING or LOW POWER, or the percent
 // for a moment after a wake. Without a battery, or without a Wi-Fi link of its own, those parts are decoration.
+// With the microphone off that line says MIC OFF, in the amber the microphone off has everywhere: it matters more
+// than the battery's, which the segments still show.
 constexpr int HUD_NSEG = sizeof(HUD_SEGS) / sizeof(HUD_SEGS[0]);
 constexpr uint32_t HUD_GREEN = paint::GREEN, HUD_RED = paint::RED;
 struct HudLevels {
@@ -995,10 +1043,11 @@ HudLevels hud_levels() {
         if (lv.charging) h.line = "CHARGING", h.line_col = HUD_GREEN, line = 1;
         else if (status::battery_low()) h.line = "LOW POWER", h.line_col = HUD_RED, line = 2;
         else if (status::glance()) {
-            snprintf(pwr, sizeof(pwr), "PWR %d", std::clamp(lv.battery, 0, 100));
+            snprintf(pwr, sizeof(pwr), "PWR %d%%", std::clamp(lv.battery, 0, 100));
             h.line = pwr, h.line_col = 0xFFFFFF, line = 3;
         }
     }
+    if (s_mic_off) h.line = "MIC OFF", h.line_col = paint::AMBER, line = 4;
     if (lv.wifi != ui::Wifi::None) {
         h.track = true;
         h.arc = lv.wifi == ui::Wifi::Good   ? HUD_ARC_LEN
@@ -1007,7 +1056,7 @@ HudLevels hud_levels() {
                                             : 0;
     }
     const int lit_col = h.lit_col == HUD_GREEN ? 1 : h.lit_col ? 2 : 0;
-    h.key = ((((h.lit * 4 + lit_col) * 128 + h.arc) * 2 + h.track) * 4 + line) * 128 + (line == 3 ? lv.battery : 0);
+    h.key = ((((h.lit * 4 + lit_col) * 128 + h.arc) * 2 + h.track) * 8 + line) * 128 + (line == 3 ? lv.battery : 0);
     return h;
 }
 
@@ -1202,26 +1251,33 @@ void hud_tick() {
     const float before = s_h.level;
     s_h.level = approach(s_h.level, lvl, lvl > s_h.level ? 0.6f : 0.3f);
     if (s_h.level < 0.01f) s_h.level = 0;
-    if (std::fabs(s_h.level - before) < 0.02f && s_h.level != 0) return;  // too small to see
-    if (s_h.level == before) return;
     const float cr = core_radius();
+    const bool pulsed = std::fabs(cr - s_h.drawn_core) >= 1;  // a tap's pulse, or its end
+    if (!pulsed && std::fabs(s_h.level - before) < 0.02f && s_h.level != 0) return;  // too small to see
+    if (!pulsed && s_h.level == before) return;
     hud_invalidate_box(HUD_CX, HUD_CY, std::max(cr, s_h.drawn_core) + 13);
     s_h.drawn_core = cr;
 }
 
 // ------------------------------------------------------------ call buttons ---
 // While a conversation is on (ui::set_call_buttons): one pill at the bottom, Mute on its left half and Hang up on its
-// right. Each half is drawn 108 x 76 px (about 8 x 6 mm), too small for a fingertip low on a round screen, so a tap
-// counts on all of the screen under CALL_TOP (10 px above the pill): its left half is Mute, its right half Hang up,
-// meeting at the seam. That place is the call's while it is on (ui.h CALL_TOP). They take their own taps, so one on
-// them never reaches the home screen under them; a finger that slides away (a swipe) presses neither. The top (BOOT)
-// button does the same in a call (app.cpp boot_press): a press mutes, a hold hangs up, filling the red half as it
-// goes (set_call_hold).
-constexpr int CALL_W = 216, CALL_H = 76, CALL_Y = 396, CALL_EXT = 10;
+// right, CALL_GAP apart. Each half is drawn 102 x 76 px (about 8 x 6 mm), small for a fingertip low on a round
+// screen. Mute, which a wrong touch only turns on or off, takes a tap on all of the screen's left half under CALL_TOP
+// (10 px above the pill). Hang up ends the call, so it is where it is painted: its half and HANG_PAD round it (as
+// far up as CALL_TOP), and the rest of the lower right does nothing. That place is the call's while it is on (ui.h
+// CALL_TOP): the two objects take every touch there, so none reaches the home screen under them; a finger that slides
+// away (a swipe) presses neither. The pill is live CALL_LIVE_MS after it shows: a second tap low on the screen, right
+// after the one that began the conversation, neither mutes nor ends it. The top (BOOT) button does the same in a
+// call (app.cpp boot_press): a press mutes, a hold hangs up, filling the red half as it goes (set_call_hold).
+constexpr int CALL_W = 216, CALL_H = 76, CALL_Y = 396, CALL_EXT = 10, CALL_GAP = 12, HANG_PAD = 14;
 constexpr int CALL_SLIDE = 24;  // a finger moved further than this from where it pressed is a swipe, not a tap
+constexpr uint32_t CALL_LIVE_MS = 400;
 lv_point_t s_call_pressed_at{};
+uint32_t s_call_shown_at = 0;  // the pill showed then
+bool s_call_meant = false;     // the press on a button counts: on its area, and not as the pill showed
 static_assert(CALL_Y - CALL_H / 2 - CALL_EXT == ui::CALL_TOP, "ui.h CALL_TOP is the pill's top");
 constexpr uint32_t HANG_RED = 0xE5484D, HANG_RED_DOWN = 0xB8343A, MUTE_BG = 0x2A2A2E, MUTE_BG_DOWN = 0x4A4A50;
+constexpr uint32_t MUTED_DOWN = 0xC98A1A;  // paint::AMBER, pressed
 lv_obj_t* s_call_btn[2] = {};  // Mute, Hang up
 float s_call_hold = -1;        // the top button held to hang up, 0..1; < 0: not held
 // Without the pill, small circles low in the middle instead (10 px more round each counts): the mic-off one while
@@ -1251,12 +1307,12 @@ void place_call() {
 void call_draw_cb(lv_event_t* e) {
     lv_obj_t* o = lv_event_get_target_obj(e);
     paint::Painter p{lv_event_get_layer(e)};
-    const bool hang = o == s_call_btn[1], down = lv_obj_has_state(o, LV_STATE_PRESSED);
+    const bool hang = o == s_call_btn[1], down = lv_obj_has_state(o, LV_STATE_PRESSED) && s_call_meant;
     const float br = BADGE_D / 2.0f;
-    if (!hang && s_call_badge) {  // white (the HUD's cyan) with the struck-through mic, as Mute while muted
+    if (!hang && s_call_badge) {  // amber with the struck-through mic, as Mute while muted
         const float bx = badge_x(false);
-        p.disc(bx, BADGE_Y, br, s_jarvis ? paint::HUD_CYAN : (down ? paint::G1 : paint::WHITE));
-        p.mic(bx, BADGE_Y, 30, s_jarvis ? paint::HUD_SHEET : paint::BLACK, 255, true);
+        p.disc(bx, BADGE_Y, br, down ? MUTED_DOWN : paint::AMBER);
+        p.mic(bx, BADGE_Y, 30, paint::BLACK, 255, true);
         return;
     }
     if (hang && s_call_hang_badge) {  // red with the handset, and the hold as a white ring filling clockwise from the top
@@ -1268,7 +1324,8 @@ void call_draw_cb(lv_event_t* e) {
         return;
     }
     const float px = W / 2.0f - CALL_W / 2.0f, py = CALL_Y - CALL_H / 2.0f, r = CALL_H / 2.0f;
-    const float x0 = hang ? W / 2.0f : px, x1 = hang ? px + CALL_W : W / 2.0f;  // this half
+    // This half, CALL_GAP between the two.
+    const float x0 = hang ? W / 2.0f + CALL_GAP / 2.0f : px, x1 = hang ? px + CALL_W : W / 2.0f - CALL_GAP / 2.0f;
     const float cx = (x0 + x1) / 2 + (hang ? -4 : 4), cy = CALL_Y;  // the icons a little toward the seam
     const lv_area_t old = p.clip(x0, py, x1, py + CALL_H);
     if (hang) {
@@ -1280,15 +1337,28 @@ void call_draw_cb(lv_event_t* e) {
             p.unclip(o2);
         }
         p.hangup(cx, cy, 50, paint::WHITE, 255, bg);
-    } else if (s_jarvis) {  // in the HUD's colours: its cyan outline, filled while muted
-        p.rect(px, py, CALL_W, CALL_H, r, s_call_muted ? paint::HUD_CYAN : paint::HUD_SHEET, down ? 200 : 255);
+    } else if (s_mic_off) {  // amber with the struck-through mic, as everywhere the microphone is off
+        p.rect(px, py, CALL_W, CALL_H, r, down ? MUTED_DOWN : paint::AMBER);
+        p.mic(cx, cy, 40, paint::BLACK, 255, true);
+    } else if (s_jarvis) {  // in the HUD's colours: its cyan outline
+        p.rect(px, py, CALL_W, CALL_H, r, paint::HUD_SHEET, down ? 200 : 255);
         p.frame(px, py, CALL_W, CALL_H, r, 3, paint::HUD_CYAN);
-        p.mic(cx, cy, 40, s_call_muted ? paint::HUD_SHEET : paint::HUD_CYAN, 255, s_call_muted);
-    } else {  // white while the microphone is off
-        p.rect(px, py, CALL_W, CALL_H, r, s_call_muted ? (down ? paint::G1 : paint::WHITE) : (down ? MUTE_BG_DOWN : MUTE_BG));
-        p.mic(cx, cy, 40, s_call_muted ? paint::BLACK : paint::WHITE, 255, s_call_muted);
+        p.rect(x1 - 3, py, 3, CALL_H, 0, paint::HUD_CYAN);  // the outline, closed where the gap cuts it
+        p.mic(cx, cy, 40, paint::HUD_CYAN);
+    } else {
+        p.rect(px, py, CALL_W, CALL_H, r, down ? MUTE_BG_DOWN : MUTE_BG);
+        p.mic(cx, cy, 40, paint::WHITE);
     }
     p.unclip(old);
+}
+
+// A press at p on a call button counts: not as the pill shows, and for Hang up's half of the pill, only on it.
+bool call_meant(lv_obj_t* o, lv_point_t p) {
+    if (!s_call_on) return true;  // a badge: its object is its touch area
+    if (lv_tick_elaps(s_call_shown_at) < CALL_LIVE_MS) return false;
+    if (o != s_call_btn[1]) return true;
+    return p.x >= W / 2 + CALL_GAP / 2 && p.x <= W / 2 + CALL_W / 2 + HANG_PAD &&
+           p.y <= CALL_Y + CALL_H / 2 + HANG_PAD;
 }
 
 void call_event_cb(lv_event_t* e) {
@@ -1296,6 +1366,7 @@ void call_event_cb(lv_event_t* e) {
     switch (lv_event_get_code(e)) {
         case LV_EVENT_PRESSED:
             lv_indev_get_point(lv_indev_active(), &s_call_pressed_at);
+            s_call_meant = call_meant(o, s_call_pressed_at);
             lv_obj_invalidate(o);  // the pressed colour
             break;
         case LV_EVENT_RELEASED:
@@ -1303,11 +1374,12 @@ void call_event_cb(lv_event_t* e) {
             lv_obj_invalidate(o);
             break;
         case LV_EVENT_CLICKED: {  // a held press counts too: these are meant
+            if (!s_call_meant) break;
             lv_point_t p{};
             lv_indev_get_point(lv_indev_active(), &p);
             const int dx = p.x - s_call_pressed_at.x, dy = p.y - s_call_pressed_at.y;
             if (dx * dx + dy * dy > CALL_SLIDE * CALL_SLIDE) break;  // a swipe across them
-            if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::CallMute);
+            if (s_cb.on_action) s_cb.on_action(o == s_call_btn[1] ? ui::Action::HangUp : ui::Action::Mute);
             break;
         }
         default: break;
@@ -1316,19 +1388,25 @@ void call_event_cb(lv_event_t* e) {
 
 // ------------------------------------------------------------ plumbing ---
 
+void refresh_reply_stop();
+void update_page_hint();
+
 void apply_visibility() {
     status::refresh();  // the levels' parts follow the scene, the layout and hints
+    refresh_reply_stop();
+    update_page_hint();
     auto vis = [](lv_obj_t* o, bool on) {
         if (!o) return;
         if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     };
     // The quick panel's dial has the place round the home screen's middle, and round a disc the settings have it
-    // too: the words, the wave and the call's buttons give way while they show. (The sheet and, elsewhere, the
-    // settings are drawn over them.)
-    const bool over = (shade::dial() && shade::shown()) || (s_custom && s_custom->disc_r && wizard::shown());
-    vis(s_call_btn[0], (s_call_on || s_call_badge) && !s_scrolling && !over);
-    vis(s_call_btn[1], (s_call_on || s_call_hang_badge) && !s_scrolling && !over);
+    // too: the words, the wave and the call's buttons give way while they show. During a tutorial lesson, a bot
+    // speaking up on its own also keeps the call buttons and word pill hidden while the lesson's caption stays.
+    const bool over = shade::shown() || (s_custom && s_custom->disc_r && wizard::shown());
+    const bool call_over = over || tutorial::shown();
+    vis(s_call_btn[0], (s_call_on || s_call_badge) && !s_scrolling && !call_over);
+    vis(s_call_btn[1], (s_call_on || s_call_hang_badge) && !s_scrolling && !call_over);
     if (s_custom) {
         // Only the provider's screen (no swiping): it shows the state itself. Hints and errors and the word pill
         // (captions) on top of it. Idle: no words. A hint or error goes where the scene says (the scene adjusts
@@ -1339,10 +1417,11 @@ void apply_visibility() {
         const bool idle = s_face == ui::Face::Idle;
         // Hints on black, at most two lines wide enough for the round screen there.
         lv_obj_set_style_text_color(s_status, hex(idle ? 0xB0B0B0 : 0xD0D0D0), 0);
+        lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
         lv_obj_set_width(s_status, s_custom->hint_w);
         lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, s_custom->hint_y);
-        vis(s_status, s_want_status && !over && !s_call_on);
-        vis(s_pill, s_want_pill && !over);
+        vis(s_status, s_want_status && !over && (!s_call_on || tutorial::shown()));
+        vis(s_pill, s_want_pill && !call_over);
         vis(s_you, false);
         vis(s_you_text, false);
         vis(s_wave, false);
@@ -1367,14 +1446,14 @@ void apply_visibility() {
     vis(s_hud, false);
     lv_obj_set_width(s_status, 380);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(s_status, &font_ui_24, 0);
-    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - 12);
+    lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - paint::text_line_h() / 2);
     const bool convo = s_layout == ui::Layout::Convo;
     vis(s_status, s_want_status && !s_scrolling && !convo && !over);
-    vis(s_pill, s_want_pill && !s_scrolling && !over);
+    vis(s_pill, s_want_pill && !s_scrolling && !call_over);
     vis(s_you, s_want_you && !s_scrolling && convo && !over);
     vis(s_you_text, s_want_you && !s_scrolling && convo && !over);
-    vis(s_wave, convo && !s_scrolling && !over);
+    vis(s_wave, convo && !s_scrolling && !call_over);
     const int pill_y = convo ? PILL_Y_CONVO : (is_group(s_page) ? PILL_Y_GROUP : PILL_Y_BRIEF);
     lv_obj_set_pos(s_pill, (W - PILL_W) / 2, pill_y - PILL_H / 2);
 }
@@ -1472,24 +1551,273 @@ void place_news_dots() {
 // more than sideways, in any phase of a conversation. Measured from the press point, as the sideways swipe is (this
 // touch panel's readings make LVGL's own gesture detection unreliable). Once it is a pull, LVGL waits for the
 // release, so the press can't also end as a tap, a hold or a sideways swipe, and the finger is followed from here
-// every tick. A tap nearer the top does what a pull let go does: the panel comes down by itself.
+// every tick. A tap on the tab does what a pull let go does: the panel comes down by itself.
 constexpr int PULL_BAND = 180;         // a pull starts above this: the upper 40% of the screen, not just by the edge
-constexpr int TAP_BAND = 120;          // a tap opens it above this; below, a tap talks
+// A tap opens it on the tab alone (where the HUD has its marker): its capsule and this much round it, about
+// 164 x 84 px. Anywhere else a tap talks: the band under the tab holds the top of a raised face and the word pill.
+constexpr int TAP_PAD = 20;
 constexpr int PULL_START = 10;         // down this far, and more than sideways
 constexpr float TAB_STRETCH = 46;      // normal mode: the tab stretches this far before the sheet comes (status-g-pull)
 constexpr uint32_t WAKE_GUARD_MS = 800;  // the touch that woke the puck from light sleep only wakes it (app.cpp)
+// A tap is a press that didn't move: within TAP_SLOP of where it began. Without it a swipe that went nowhere (up or
+// down the face; sideways on a screen with no pages) started a conversation. A hold stays within HOLD_SLOP: a slow
+// drag isn't one.
+constexpr int TAP_SLOP = 16, HOLD_SLOP = 12;
+// Press and hold opens the settings after ui::HOLD_MS. From HOLD_SHOWN_MS a ring fills round the edge, as the
+// settings' own "Hold to close" does, so the hold is seen coming and can be given up by moving or lifting.
+constexpr uint32_t HOLD_SHOWN_MS = 300;
 
+// The press on a home screen.
 struct Pull {
     lv_indev_t* indev = nullptr;
     lv_point_t from{};
+    uint32_t at = 0;     // when it began
+    bool down = false;   // the finger is still on the home screen
+    int moved = 0;       // the farthest it has been from where it began, px
+    bool held = false;   // it lasted ui::HOLD_MS: no more of a hold to show
     bool armed = false;  // pressed in the band: may become a pull
     bool on = false;     // it is one: the finger holds the panel
-    bool tap = false;    // pressed in the tap band and not moved off as a swipe: a tap here opens the panel
+    bool tap = false;    // pressed on the tab: a tap opens the panel
 };
 Pull s_pull;
 bool s_dimmed = false;  // ui::dimmed() until ui::woke()
 uint32_t s_woke_at = 0;
 
+// The pages turn under a finger only at rest: not under the quick panel, not while a conversation is on (a hand
+// holding the puck ended it with a swipe), not on a dim screen (that touch only wakes it).
+void pages_follow() {
+    if (s_tv) lv_obj_set_flag(s_tv, LV_OBJ_FLAG_SCROLLABLE, !shade::shown() && !s_call_live && !s_dimmed);
+}
+
+// Lower-rim page indicator: dots along the bottom edge and the bot's name, shown for 2 s after the screen wakes or a
+// swipe settles (when there are two or more pages, never during a conversation or over hints/call pills).
+constexpr int PAGE_HINT_TOP = 370;
+constexpr int PAGE_NAME_Y = 398;
+constexpr float PAGE_DOTS_R = 212.0f;
+constexpr float PAGE_DOT_STEP = 4.6f;  // degrees between dots along the lower rim
+constexpr int PAGE_DOT_MAX = 9;
+constexpr uint32_t PAGE_HINT_MS = 2000;
+constexpr uint32_t PAGE_HINT_FADE_MS = 350;
+lv_obj_t* s_page_hint = nullptr;
+bool s_page_hint_on = false;
+uint32_t s_page_hint_at = 0;
+int s_page_hint_opa = 0;
+int s_page_hint_page = -1;
+int s_page_hint_count = 0;
+
+bool page_hint_allowed() {
+    return !s_custom && !s_jarvis && s_pages.size() >= 2 && s_page >= 0 && s_page < (int)s_pages.size() &&
+           !s_scrolling && !s_call_live && s_layout == ui::Layout::Brief && s_face == ui::Face::Idle &&
+           s_a.lay < 0.01f && !s_want_pill && !s_call_on && !s_call_badge && !s_call_hang_badge && !s_dimmed &&
+           !s_notice && !shade::shown() && !wizard::shown() && !tutorial::shown() && !ui::lock_shown();
+}
+
+void update_page_hint() {
+    if (!s_page_hint) return;
+    if (s_call_live || s_dimmed) s_page_hint_on = false;
+    int opa = 0;
+    if (s_page_hint_on && page_hint_allowed()) {
+        const uint32_t age = lv_tick_elaps(s_page_hint_at);
+        if (age >= PAGE_HINT_MS) {
+            s_page_hint_on = false;
+        } else if (age > PAGE_HINT_MS - PAGE_HINT_FADE_MS) {
+            const float k = 1.0f - (float)(age - (PAGE_HINT_MS - PAGE_HINT_FADE_MS)) / PAGE_HINT_FADE_MS;
+            opa = (int)std::lround(255.0f * paint::ease(k));
+        } else {
+            opa = 255;
+        }
+    }
+    const bool show = opa > 2;
+    const bool was_hidden = lv_obj_has_flag(s_page_hint, LV_OBJ_FLAG_HIDDEN);
+    if (show) lv_obj_remove_flag(s_page_hint, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_page_hint, LV_OBJ_FLAG_HIDDEN);
+    if (show && (was_hidden || opa != s_page_hint_opa || s_page != s_page_hint_page ||
+                 (int)s_pages.size() != s_page_hint_count)) {
+        s_page_hint_opa = opa;
+        s_page_hint_page = s_page;
+        s_page_hint_count = (int)s_pages.size();
+        lv_obj_invalidate(s_page_hint);
+    } else if (!show) {
+        s_page_hint_opa = 0;
+    }
+}
+
+void show_page_hint() {
+    if (s_pages.size() < 2 || s_custom || s_jarvis || s_call_live || s_dimmed) return;
+    s_page_hint_on = true;
+    s_page_hint_at = lv_tick_get();
+    update_page_hint();
+}
+
+void page_hint_draw_cb(lv_event_t* e) {
+    if (s_page_hint_opa <= 2 || s_page < 0 || s_page >= (int)s_pages.size()) return;
+    const int n = (int)s_pages.size();
+    if (n < 2) return;
+    paint::Painter p{lv_event_get_layer(e)};
+    p.alpha = s_page_hint_opa / 255.0f;
+    // Bot name above the lower-rim dots (rooms already draw their name under the two avatars).
+    const Page& pg = s_pages[s_page];
+    const bool room = !custom_page() && is_group(s_page);
+    if (!room && !pg.name.empty()) {
+        const float max_w = paint::chord(PAGE_NAME_Y + 14, 22) * 2.0f;
+        const std::string label = paint::fit(p, pg.name, max_w, paint::text_font());
+        p.text(paint::CX, PAGE_NAME_Y, label.c_str(), paint::G1, paint::text_font());
+    }
+    // Dots along the lower rim, active one brighter and larger; windowed when there are many pages.
+    const int count = std::min(n, PAGE_DOT_MAX);
+    const int start = n <= PAGE_DOT_MAX ? 0 : std::clamp(s_page - PAGE_DOT_MAX / 2, 0, n - PAGE_DOT_MAX);
+    for (int i = 0; i < count; i++) {
+        const int idx = start + i;
+        const float rad = (90.0f - (i - (count - 1) * 0.5f) * PAGE_DOT_STEP) * PI / 180.0f;
+        const float x = paint::CX + PAGE_DOTS_R * std::cos(rad);
+        const float y = paint::CY + PAGE_DOTS_R * std::sin(rad);
+        const bool cur = idx == s_page;
+        const bool edge = !cur && ((i == 0 && start > 0) || (i == count - 1 && start + count < n));
+        const float r = cur ? 4.8f : edge ? 2.2f : 3.2f;
+        p.disc(x, y, r, cur ? paint::WHITE : paint::G2, cur ? 255 : edge ? 150 : 190);
+    }
+}
+
+// A hold opens the settings: not during a conversation, and not for a guest (the settings lock), as the app has it
+// (on_long_press).
+bool hold_opens() { return !s_call_live && !shade::quick().locked; }
+
+// The hold on its way, 0..1 from HOLD_SHOWN_MS to ui::HOLD_MS; < 0: none to show. Nor a moment past ui::HOLD_MS,
+// whatever became of the press: the ring never stays.
+float hold_fill() {
+    if (!s_pull.down || s_pull.held || s_pull.on || s_scrolling || shade::shown()) return -1;
+    if (s_pull.moved >= HOLD_SLOP || !hold_opens()) return -1;
+    const uint32_t t = lv_tick_elaps(s_pull.at);
+    if (t < HOLD_SHOWN_MS || t > ui::HOLD_MS + 200) return -1;
+    return std::min(1.0f, (float)(t - HOLD_SHOWN_MS) / (ui::HOLD_MS - HOLD_SHOWN_MS));
+}
+
+lv_obj_t* s_hold = nullptr;  // its ring, over the home screens
+float s_hold_drawn = -1;
+
+// Clickable "Tap to stop" pill shown over settings, quick panel or tutorial when a bot speaks up on its own.
+constexpr int REPLY_STOP_W = 240, REPLY_STOP_H = 56;
+constexpr int REPLY_STOP_Y_BOT = 418, REPLY_STOP_Y_PANEL = 148, REPLY_STOP_Y_TOP = 44;
+lv_obj_t* s_reply_stop = nullptr;
+bool s_reply_stop_on = false;
+int s_reply_stop_y = REPLY_STOP_Y_BOT;
+
+void reply_stop_draw_cb(lv_event_t* e) {
+    if (!s_reply_stop_on) return;
+    paint::Painter p{lv_event_get_layer(e)};
+    const bool down = lv_obj_has_state(s_reply_stop, LV_STATE_PRESSED);
+    const char* s = "Tap to stop";
+    constexpr float sq = 10.0f, gap = 10.0f;
+    const float h = (float)std::max(38, paint::text_line_h() + 12);
+    const float tw = (float)p.text_w(s), total = sq + gap + tw;
+    const float w = total + 32.0f, x0 = paint::CX - w / 2, y = (float)s_reply_stop_y;
+    p.rect(x0, y - h / 2, w, h, h / 2, down ? 0x361B1D : 0x1E1E24, 242);
+    p.frame(x0, y - h / 2, w, h, h / 2, 2, HANG_RED, 200);
+    const float left = paint::CX - total / 2;
+    p.rect(left, y - sq / 2, sq, sq, 2, HANG_RED);
+    p.text(left + sq + gap, y, s, paint::WHITE, paint::text_font(), 255, -1);
+}
+
+void reply_stop_event_cb(lv_event_t* e) {
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        lv_obj_invalidate(s_reply_stop);
+    } else if (code == LV_EVENT_CLICKED) {
+        if (s_cb.on_action) s_cb.on_action(ui::Action::HangUp);
+    }
+}
+
+void refresh_reply_stop() {
+    if (!s_reply_stop) return;
+    const bool overlay = shade::shown() || wizard::shown() || tutorial::shown();
+    const bool show = s_reply_stop_on && overlay && !s_notice && !ui::lock_shown();
+    if (!show) {
+        lv_obj_add_flag(s_reply_stop, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    s_reply_stop_y = wizard::shown() ? REPLY_STOP_Y_BOT : shade::shown() ? REPLY_STOP_Y_PANEL : REPLY_STOP_Y_TOP;
+    lv_obj_set_pos(s_reply_stop, (W - REPLY_STOP_W) / 2, s_reply_stop_y - REPLY_STOP_H / 2);
+    lv_obj_remove_flag(s_reply_stop, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(s_reply_stop);
+}
+
+// The top button's hold ring, on lv_layer_top() (under lockscreen): outside a call (600 ms..5 s) with "Keep holding
+// for setup", and during a call (0.3..1 s) with the ring alone.
+lv_obj_t* s_boot_hold = nullptr;
+float s_boot_hold_p = -1;
+float s_boot_hold_drawn = -1;
+bool s_boot_hold_setup_drawn = false;
+
+void boot_hold_draw_cb(lv_event_t* e) {
+    const float fill = s_boot_hold_p >= 0 ? s_boot_hold_p : s_call_hold;
+    if (fill < 0) return;
+    paint::Painter p{lv_event_get_layer(e)};
+    if (s_boot_hold_p >= 0) {
+        const char* s = "Keep holding for setup";
+        const float y = 114, h = (float)std::max(40, paint::text_line_h() + 12);
+        const float w = std::min((float)p.text_w(s) + 32.0f, 2.0f * paint::chord(y - h / 2, 14));
+        const float x0 = paint::CX - w / 2;
+        p.rect(x0, y - h / 2, w, h, h / 2, 0x16161C, 240);
+        p.frame(x0, y - h / 2, w, h, h / 2, 2, paint::G4, 240);
+        p.text(paint::CX, y, paint::fit(p, s, w - 24).c_str(), paint::WHITE, paint::text_font());
+    }
+    p.hold_ring(fill);
+}
+
+void refresh_boot_hold() {
+    if (!s_boot_hold) return;
+    const float fill = s_boot_hold_p >= 0 ? s_boot_hold_p : s_call_hold;
+    const bool setup = s_boot_hold_p >= 0;
+    const float was = s_boot_hold_drawn;
+    const bool was_setup = s_boot_hold_setup_drawn;
+    s_boot_hold_drawn = fill;
+    s_boot_hold_setup_drawn = setup;
+    if (fill < 0) {
+        if (was >= 0) {
+            lv_obj_add_flag(s_boot_hold, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_invalidate(s_boot_hold);
+        }
+        return;
+    }
+    if (was < 0 || setup != was_setup || fill < was) {
+        lv_obj_remove_flag(s_boot_hold, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_boot_hold);
+        lockscreen::raise();
+        lv_obj_invalidate(s_boot_hold);
+        return;
+    }
+    if (fill == was) return;
+    const int r = (int)(paint::HOLD_RING_R + paint::HOLD_RING_W / 2) + 1, w = (int)paint::HOLD_RING_W + 2;
+    lv_area_t a;
+    lv_draw_arc_get_area(W / 2, H / 2, (uint16_t)r, (270 + (int)(360 * was)) % 360, (271 + (int)(360 * fill)) % 360, w,
+                         false, &a);
+    lv_area_increase(&a, 2, 2);
+    lv_obj_invalidate_area(s_boot_hold, &a);
+}
+
+void hold_draw_cb(lv_event_t* e) {
+    if (s_hold_drawn < 0) return;
+    paint::Painter p{lv_event_get_layer(e)};
+    p.hold_ring(s_hold_drawn);
+}
+
+// Every tick: the ring comes, fills and goes. As it fills, only the piece lit since the last tick is drawn again.
+void hold_tick() {
+    const float h = hold_fill(), was = s_hold_drawn;
+    if (h == was) return;
+    s_hold_drawn = h;
+    if (h < 0 || was < 0) {
+        lv_obj_set_flag(s_hold, LV_OBJ_FLAG_HIDDEN, h < 0);
+        lv_obj_invalidate(s_hold);
+        return;
+    }
+    const int r = (int)(paint::HOLD_RING_R + paint::HOLD_RING_W / 2) + 1, w = (int)paint::HOLD_RING_W + 2;
+    lv_area_t a;
+    lv_draw_arc_get_area(W / 2, H / 2, (uint16_t)r, (270 + (int)(360 * was)) % 360, (271 + (int)(360 * h)) % 360, w,
+                         false, &a);
+    lv_area_increase(&a, 2, 2);
+    lv_obj_invalidate_area(s_hold, &a);
+}
 
 // How far the panel is open with the finger dy px below where it pressed.
 float pull_open(int dy) {
@@ -1498,33 +1826,39 @@ float pull_open(int dy) {
 }
 
 void pull_press(lv_point_t p) {
+    s_pull = Pull{};
     s_pull.indev = lv_indev_active();
     s_pull.from = p;
-    s_pull.on = false;
-    s_pull.armed = p.y < PULL_BAND && !s_dimmed && lv_tick_elaps(s_woke_at) >= WAKE_GUARD_MS && !shade::shown();
-    s_pull.tap = s_pull.armed && p.y < TAP_BAND;
+    s_pull.at = lv_tick_get();
+    s_pull.down = true;
+    s_pull.armed = p.y < PULL_BAND && lv_tick_elaps(s_woke_at) >= WAKE_GUARD_MS && !shade::shown();
+    s_pull.tap = s_pull.armed && std::abs(p.x - W / 2) <= status::tab_width() / 2 + TAP_PAD &&
+                 p.y <= status::TAB_TOP + status::TAB_H + TAP_PAD;
+    set_pressing(!s_pull.tap);  // a tap on the tab opens the panel: not the face's
 }
 
 void pull_move(lv_point_t p) {
-    if (!s_pull.armed || s_pull.on) return;
     const int dx = p.x - s_pull.from.x, dy = p.y - s_pull.from.y;
+    s_pull.moved = std::max(s_pull.moved, (int)std::hypot((float)dx, (float)dy));
+    if (s_pull.moved >= TAP_SLOP || s_scrolling) set_pressing(false);  // no longer a tap
+    if (!s_pull.armed || s_pull.on) return;
     const ui::PullIs j = ui::pull_judge(s_pull.from.y, dx, dy);
     if (s_scrolling || j == ui::PullIs::No) {
         s_pull.armed = false;  // a sideways swipe, or up
-        s_pull.tap = false;
         status::tab_pull(0);
         return;
     }
     if (ui::tab_home()) status::tab_pull(std::min((float)std::max(dy, 0), TAB_STRETCH));  // from the first pixels
     if (j == ui::PullIs::Yes) {
         s_pull.on = true;
-        s_pull.tap = false;
+        set_pressing(false);
         lv_indev_wait_release(s_pull.indev);
         ui::pull_follow(dy);
     }
 }
 
 void pull_release() {
+    set_pressing(false);
     if (s_pull.armed && !s_pull.on) status::tab_pull(0);
     s_pull.armed = false;
 }
@@ -1532,6 +1866,7 @@ void pull_release() {
 // The panel closes under a pull (the screen dimmed, another screen): the finger, still down, holds nothing.
 void drop_pull() {
     s_pull = Pull{};
+    set_pressing(false);
     status::tab_pull(0);
 }
 
@@ -1557,6 +1892,7 @@ void tick_cb(lv_timer_t*) {
     posed::next_frame();  // a ready-made pose may be remade from here, not during a frame
     anim_tick();
     pull_tick();
+    hold_tick();
     shade::tick();
     wizard::tick();
     status::tick();
@@ -1569,6 +1905,7 @@ void tick_cb(lv_timer_t*) {
         return;
     }
     place_news_dots();
+    update_page_hint();
     if (s_pages.empty() || s_scrolling) return;
     const uint32_t now = lv_tick_get();
 
@@ -1688,26 +2025,38 @@ void tick_cb(lv_timer_t*) {
 
 // The home screens' touches: tap, press and hold, and the start of a swipe down.
 void tile_event_cb(lv_event_t* e) {
-    if (shade::shown()) return;
     lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        pull_release();
+        s_pull.down = false;
+        return;
+    }
+    if (shade::shown()) return;
+    lv_point_t p{};
+    lv_indev_get_point(lv_indev_active(), &p);
+    if (code == LV_EVENT_PRESSED) {
+        if (s_dimmed) {
+            // Dim or off: this touch wakes the puck (the app's on_tap) and is nothing else, however it goes on. As
+            // a tap it only woke it, but as a swipe it turned the page too.
+            s_pull = Pull{};
+            lv_indev_wait_release(lv_indev_active());
+            if (s_cb.on_tap) s_cb.on_tap();
+        } else pull_press(p);
+        return;
+    }
+    if (code == LV_EVENT_PRESSING) return pull_move(p);
     if (code == LV_EVENT_SHORT_CLICKED) {
-        if (s_pull.tap) {
-            s_pull.tap = false;
-            shade::open();
-        } else if (s_cb.on_tap) s_cb.on_tap();
+        pull_move(p);  // where it lifted counts too
+        if (s_pull.moved >= TAP_SLOP) return;
+        if (s_pull.tap) shade::open();
+        else if (s_cb.on_tap) s_cb.on_tap();
         return;
     }
     if (code == LV_EVENT_LONG_PRESSED) {
         pull_release();
-        s_pull.tap = false;
-        if (s_cb.on_long_press) s_cb.on_long_press();
-        return;
+        s_pull.held = true;
+        if (s_pull.moved < HOLD_SLOP && s_cb.on_long_press) s_cb.on_long_press();
     }
-    lv_point_t p{};
-    lv_indev_get_point(lv_indev_active(), &p);
-    if (code == LV_EVENT_PRESSED) pull_press(p);
-    else if (code == LV_EVENT_PRESSING) pull_move(p);
-    else pull_release();  // released or lost
 }
 
 void home_events(lv_obj_t* o) {
@@ -1811,8 +2160,25 @@ void ready_neighbours() {
     }
 }
 
-// A swipe between bots: past this many pixels sideways, the finger lifting moves to the next page.
-constexpr int SWIPE_PX = 40;
+// The pages have come to rest.
+void pages_settled() {
+    anim_tick();  // the clock goes on from now
+    s_scrolling = false;
+    lv_obj_invalidate(lv_screen_active());  // once, whole (scroll_band_cb)
+    lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
+    int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
+    if (idx != s_page) {
+        s_page = idx;
+        keep_near();
+        reset_anim();
+        s_want_pill = s_want_you = false;
+        s_status_text.clear();
+        show_status();
+        if (s_cb.on_page) s_cb.on_page(idx);
+    }
+    apply_visibility();
+    show_page_hint();
+}
 
 void tv_event_cb(lv_event_t* e) {
     if (s_building) return;  // build() is cleaning the tileview: its pages are gone
@@ -1821,35 +2187,25 @@ void tv_event_cb(lv_event_t* e) {
         // The finger lifted mid-drag. LVGL turns the page only past half the screen (233 px) or on a flick it
         // predicts from the last few touch readings, and this panel tends to report the finger standing still just
         // before it lifts: a short, normal swipe snapped back and took several tries. Decide here from the
-        // distance alone.
+        // distance alone: past ui::SWIPE_PX the next page, short of it this one again. A conversation that began
+        // under the finger stays on its page.
         const int drag = lv_obj_get_scroll_x(s_tv) - s_page * W;
-        const int n = (int)s_pages.size();
-        const int to = drag >= SWIPE_PX ? s_page + 1 : drag <= -SWIPE_PX ? s_page - 1 : s_page;
-        if (to != s_page && to >= 0 && to < n) {
-            lv_indev_reset(lv_indev_active(), s_tv);  // no throw or snap back from LVGL
-            lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
-        }
+        int to = drag >= ui::SWIPE_PX ? s_page + 1 : drag <= -ui::SWIPE_PX ? s_page - 1 : s_page;
+        if (s_call_live || to < 0 || to >= (int)s_pages.size()) to = s_page;
+        lv_indev_reset(lv_indev_active(), s_tv);  // no throw or snap back from LVGL
+        lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
+        if (!drag) pages_settled();  // where it stood already: nothing scrolls, so nothing says the scroll ended
     } else if (code == LV_EVENT_SCROLL_BEGIN) {
         anim_tick();  // the clock up to here, then it stands
+        if (s_page_hint_on) {
+            s_page_hint_on = false;
+            update_page_hint();  // hide and invalidate its bottom band before scroll_band_cb clips repaints
+        }
         scroll_band();
         s_scrolling = true;
         apply_visibility();
     } else if (code == LV_EVENT_SCROLL_END) {
-        anim_tick();  // the clock goes on from now
-        s_scrolling = false;
-        lv_obj_invalidate(lv_screen_active());  // once, whole (scroll_band_cb)
-        lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
-        int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
-        if (idx != s_page) {
-            s_page = idx;
-            keep_near();
-            reset_anim();
-            s_want_pill = s_want_you = false;
-            s_status_text.clear();
-            show_status();
-            if (s_cb.on_page) s_cb.on_page(idx);
-        }
-        apply_visibility();
+        pages_settled();
     }
 }
 
@@ -1873,11 +2229,45 @@ void notice_event_cb(lv_event_t* e) {
     if (code == LV_EVENT_SHORT_CLICKED && s_cb.on_tap) s_cb.on_tap();
     // Shown only while a finger is on the screen (e.g. the setup password for a laptop that can't scan).
     if (s_notice_reveal.empty() || !s_notice_body) return;
-    if (code == LV_EVENT_LONG_PRESSED) lv_label_set_text(s_notice_body, s_notice_reveal.c_str());
-    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) lv_label_set_text(s_notice_body, s_notice_text.c_str());
+    const bool held = code == LV_EVENT_LONG_PRESSED;
+    if (!held && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
+    lv_label_set_text(s_notice_body, held ? s_notice_reveal.c_str() : s_notice_text.c_str());
+    if (s_notice_hint) lv_obj_set_flag(s_notice_hint, LV_OBJ_FLAG_HIDDEN, held);
 }
 
 constexpr int NOTICE_QR = 240;
+
+// A question's No and Yes (show_question): paint's answers, drawn in their own object, which the flex column places.
+// The press and the lift on the same one answer it; anywhere else, nothing. The one pressed shows as pressed while the
+// finger stays on it (s_answer_lit).
+int s_answer_down = -1, s_answer_lit = -1;
+lv_point_t answers_mid(lv_obj_t* o) {
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    return {(a.x1 + a.x2 + 1) / 2, (a.y1 + a.y2 + 1) / 2};
+}
+void answers_draw(lv_event_t* e) {
+    paint::Painter p{lv_event_get_layer(e)};
+    const lv_point_t m = answers_mid(lv_event_get_target_obj(e));
+    p.answers(m.x, m.y, paint::VIOLET, {}, s_answer_lit);
+}
+void answers_touch(lv_event_t* e) {
+    lv_point_t pt{};
+    lv_indev_get_point(lv_indev_active(), &pt);
+    const lv_point_t m = answers_mid((lv_obj_t*)lv_event_get_user_data(e));
+    const int k = paint::answer_at(m.x, m.y, pt);
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) s_answer_down = k;
+    // Lit while the finger is on the one it pressed; the lift (RELEASED comes before SHORT_CLICKED) puts it out.
+    const int lit = code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING ? (k == s_answer_down ? k : -1) : -1;
+    if (lit != s_answer_lit) {
+        s_answer_lit = lit;
+        lv_obj_invalidate((lv_obj_t*)lv_event_get_user_data(e));
+    }
+    if (code != LV_EVENT_SHORT_CLICKED) return;
+    if (k >= 0 && k == s_answer_down && s_cb.on_answer) s_cb.on_answer(k == 1);
+    s_answer_down = -1;
+}
 
 // ---- the steps (show_steps): a notice drawn as a ring ----
 // In parts of the screen's width: the ring's middle at a radius of 0.41, its stroke 0.05, and 0.10 along the ring
@@ -1976,9 +2366,17 @@ const CustomScene* custom_scene() { return s_custom; }
 const CustomScene* disc_scene() { return s_custom && s_custom->disc_r ? s_custom : nullptr; }
 bool tab_home() { return !s_jarvis; }
 bool hint_shown() { return s_want_status; }
+bool mic_off() { return s_mic_off; }
+bool in_conversation() { return s_call_live; }
+std::string pressed() {
+    if (const char* b = shade::pressed()) return b;
+    if (const int a = wizard::pressed(); a >= 0) return a ? "yes" : "no";
+    if (s_answer_lit >= 0) return s_answer_lit ? "yes" : "no";
+    return s_pressing ? "face" : "";
+}
 const Callbacks& callbacks() { return s_cb; }
 void panel_changed() {
-    lv_obj_set_flag(s_tv, LV_OBJ_FLAG_SCROLLABLE, !shade::shown());
+    pages_follow();
     apply_visibility();
 }
 std::string hud_letters(const std::string& s) { return hud_text(s); }
@@ -2010,10 +2408,12 @@ void clear_overlays() {
     hide_assistants();
 }
 
-bool make_way() {
-    if (s_notice || lock_shown()) return false;
-    clear_overlays();
-    return true;
+bool overlay_shown() { return shade::shown() || wizard::shown() || tutorial::shown(); }
+
+void set_reply_stop(bool on) {
+    if (on == s_reply_stop_on) return;
+    s_reply_stop_on = on;
+    refresh_reply_stop();
 }
 
 bool screen_free() {
@@ -2050,9 +2450,9 @@ void nudge_pages(float px) {
 
 void init(const Callbacks& cb) {
     s_cb = cb;
-    // Press and hold (the settings): LVGL's 400 ms is short enough that a slow tap counts, all the more when a busy
-    // frame delays reading the touch. Every touch input (the puck's; the simulator's mouse and script).
-    for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i)) lv_indev_set_long_press_time(i, 700);
+    // Press and hold (the settings), for every touch input (the puck's; the simulator's mouse and script).
+    for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
+        lv_indev_set_long_press_time(i, HOLD_MS);
     lv_obj_t* scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
@@ -2084,22 +2484,31 @@ void init(const Callbacks& cb) {
     home_events(s_sky);
     // Labels aren't clickable: a tap on them still reaches the sky object under them.
 
-    s_status = make_label(scr, &font_ui_24, 0xD0D0D0);
+    s_page_hint = lv_obj_create(scr);
+    style_plain(s_page_hint);
+    lv_obj_set_size(s_page_hint, W, H - PAGE_HINT_TOP);
+    lv_obj_set_pos(s_page_hint, 0, PAGE_HINT_TOP);
+    lv_obj_add_flag(s_page_hint, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_page_hint, page_hint_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+
+    const lv_font_t* ui_font = paint::text_font();
+    const int ui_lh = paint::text_line_h(ui_font);
+    s_status = make_label(scr, ui_font, 0xD0D0D0);
     lv_obj_set_width(s_status, 380);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - 12);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - ui_lh / 2);
 
     // What you said: centred across the top, up to two lines.
-    s_you = make_label(scr, &font_ui_24, 0x9A9A9A);
+    s_you = make_label(scr, ui_font, 0x9A9A9A);
     lv_label_set_text(s_you, "You");
     lv_obj_align(s_you, LV_ALIGN_TOP_MID, 0, 58);
-    s_you_text = make_label(scr, &font_ui_24, 0xFFFFFF);
+    s_you_text = make_label(scr, ui_font, 0xFFFFFF);
     lv_obj_set_width(s_you_text, 330);
     lv_obj_set_style_text_align(s_you_text, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_you_text, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_height(s_you_text, 64);
-    lv_obj_align(s_you_text, LV_ALIGN_TOP_MID, 0, 88);
+    lv_obj_set_height(s_you_text, 2 * ui_lh + 8);
+    lv_obj_align(s_you_text, LV_ALIGN_TOP_MID, 0, 58 + ui_lh + 4);
 
     s_wave = lv_obj_create(scr);
     style_plain(s_wave);
@@ -2135,10 +2544,29 @@ void init(const Callbacks& cb) {
             lv_obj_add_event_cb(b, call_event_cb, c, nullptr);
     }
 
+    s_hold = lv_obj_create(scr);  // the hold's ring: over the home screens, under everything else
+    style_plain(s_hold);
+    lv_obj_set_size(s_hold, W, H);
+    lv_obj_add_flag(s_hold, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_hold, hold_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+
     status::init(scr);    // over the home screens
     tutorial::init(scr);  // over them and the status
     shade::init(scr);     // over all of those: a lesson pulls it down
     wizard::init(scr);  // over all of it
+    s_reply_stop = lv_obj_create(lv_layer_top());
+    style_plain(s_reply_stop);
+    lv_obj_set_size(s_reply_stop, REPLY_STOP_W, REPLY_STOP_H);
+    lv_obj_add_flag(s_reply_stop, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_reply_stop, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_reply_stop, reply_stop_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+    for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST, LV_EVENT_CLICKED})
+        lv_obj_add_event_cb(s_reply_stop, reply_stop_event_cb, c, nullptr);
+    s_boot_hold = lv_obj_create(lv_layer_top());
+    style_plain(s_boot_hold);
+    lv_obj_set_size(s_boot_hold, W, H);
+    lv_obj_add_flag(s_boot_hold, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_boot_hold, boot_hold_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
     lockscreen::init();  // on the top layer: over the notices too
     s_news_y = status::news_y();
     build();
@@ -2151,6 +2579,7 @@ void build() {
     // the pages (rows_at), whose objects the cleaning has just deleted. Switching assistants from another bot's page
     // than the first restarted the puck there (2026-12-02).
     s_pages.clear();
+    s_pull.down = false;  // a finger on a page that goes: LVGL drops its press without a word
     s_building = true;
     lv_obj_clean(s_tv);
     s_building = false;
@@ -2167,6 +2596,7 @@ void build() {
     for (const Bot* bp : roster) {
         const Bot& b = *bp;
         Page pg;
+        pg.name = b.name;
         pg.color = shapes::body_color(b.shape, b.color);
         if (!b.members.empty()) {
             for (const auto& id : b.members) {
@@ -2175,7 +2605,6 @@ void build() {
                     pg.members.push_back({m->shape, shapes::body_color(m->shape, m->color), m->tilt, m->remote_id});
             }
             if (pg.members.size() < 2) pg.members = {{b.shape, pg.color, b.tilt, b.remote_id}};
-            else pg.name = b.name;
         } else {
             pg.members.push_back({b.shape, pg.color, b.tilt, b.remote_id});
         }
@@ -2280,8 +2709,9 @@ void set_call_open(bool open) {
 // make way only for the pill the setting wants (s_call_on), not for one the top button's hold brings up for a moment.
 void refresh_call() {
     const bool on = s_call_live && s_call_pill;
-    const bool badge = s_call_live && s_call_muted && !s_call_pill, hang = s_call_live && !s_call_pill && s_call_hold >= 0;
+    const bool badge = s_call_live && s_mic_off && !s_call_pill, hang = s_call_live && !s_call_pill && s_call_hold >= 0;
     const bool changed = on != s_call_on || badge != s_call_badge || hang != s_call_hang_badge;
+    if (on && !s_call_on) s_call_shown_at = lv_tick_get();
     s_call_on = on;
     s_call_badge = badge;
     s_call_hang_badge = hang;
@@ -2292,11 +2722,19 @@ void refresh_call() {
 }
 
 void set_call_buttons(bool on, bool muted, bool pill) {
+    const bool live_changed = on != s_call_live;
+    if (live_changed && wizard::asking()) wizard::refresh();  // its question says whether a change ends a call
     s_call_live = on;
-    s_call_muted = muted;
+    if (live_changed && shade::shown()) shade::refresh();     // moon vs red handset
+    const bool was = s_mic_off;
+    s_mic_off = muted;
+    if (muted != was) status::refresh();  // the tab's mic-off glyph (the HUD's MIC OFF follows its levels)
     s_call_pill = pill;
     if (!on) s_call_hold = -1;
+    pages_follow();
     refresh_call();
+    refresh_boot_hold();
+    update_page_hint();
 }
 
 void set_call_hold(float p) {
@@ -2305,6 +2743,13 @@ void set_call_hold(float p) {
     s_call_hold = p;
     if ((p >= 0) != held) refresh_call();  // without the pill, it shows while held
     else lv_obj_invalidate(s_call_btn[1]);
+    refresh_boot_hold();
+}
+
+void set_boot_hold(float p) {
+    if (p == s_boot_hold_p) return;
+    s_boot_hold_p = p;
+    refresh_boot_hold();
 }
 
 void set_layout(Layout l) {
@@ -2322,7 +2767,10 @@ void set_face(Face f) {
     if (f == s_face) return;
     s_face = f;
     if (s_custom) apply_visibility();  // the custom scene's hint placement
-    else status::refresh();
+    else {
+        status::refresh();
+        update_page_hint();
+    }
     s_a.next_look = 0;
     std::fill(std::begin(s_bars), std::end(s_bars), 0.0f);  // the old voice's wave doesn't trail into the new state
     lv_obj_invalidate(s_wave);
@@ -2331,6 +2779,12 @@ void set_face(Face f) {
 void set_status(const std::string& text) {
     s_status_text = text;
     show_status();
+}
+const std::string& status() { return s_status_text; }
+
+void pulse() {
+    s_pulse_at = lv_tick_get();
+    s_pulsing = true;
 }
 
 void set_user_text(const std::string& text, bool dim) {
@@ -2367,13 +2821,43 @@ bool back() {
 
 void woke() {
     s_dimmed = false;
+    pages_follow();
+    // A finger on the glass as the screen comes on is the touch that woke it (light sleep ends on a touch LVGL never
+    // saw begin) or a hand holding the puck: the rest of that touch does nothing.
+    for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
+        if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) lv_indev_wait_release(i);
     lockscreen::asleep(false);
+    show_standby(false);
     s_woke_at = lv_tick_get();
     status::woke();
+    show_page_hint();
+}
+
+void show_standby(bool on) {
+    if (s_standby) lv_obj_delete(s_standby);
+    s_standby = nullptr;
+    if (!on) return;
+    s_standby = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_standby);
+    lv_obj_set_size(s_standby, W, H);
+    lv_obj_set_style_bg_color(s_standby, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_standby, LV_OPA_COVER, 0);
+    lv_obj_add_event_cb(
+        s_standby,
+        [](lv_event_t* e) {
+            paint::Painter p{lv_event_get_layer(e)};
+            p.moon(paint::CX, 172, 56, paint::G1);
+            p.text(paint::CX, 252, "Standby", paint::WHITE, &font_rsvp_38);
+            p.text(paint::CX, 306, "Press Back/Sleep to wake", paint::G1);
+        },
+        LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_move_foreground(s_standby);
 }
 
 void dimmed() {
     s_dimmed = true;
+    pages_follow();
+    update_page_hint();
     lockscreen::asleep(true);
     drop_pull();
     shade::close(false);
@@ -2382,7 +2866,7 @@ void dimmed() {
 }
 
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,
-                 bool over_lock) {
+                 bool over_lock, const std::string& hint) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text = body;
     s_notice_reveal = reveal;
@@ -2431,8 +2915,9 @@ void show_notice(const std::string& title, const std::string& body, const std::s
             lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
         }
     }
-    lv_obj_t* t = make_label(row, &font_ui_24, 0xFFFFFF);
+    lv_obj_t* t = make_label(row, paint::text_font(), 0xFFFFFF);
     lv_label_set_text(t, title.c_str());
+    s_notice_title = t;
 #if LV_USE_QRCODE
     if (!qr.empty()) {
         lv_obj_t* q = lv_qrcode_create(s_notice);
@@ -2445,20 +2930,27 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     }
 #endif
     // Same size as the title: the line under a QR is the instruction, and 16 px grey was too small to read.
-    lv_obj_t* b = make_label(s_notice, &font_ui_24, 0xFFFFFF);
+    lv_obj_t* b = make_label(s_notice, paint::text_font(), 0xFFFFFF);
     lv_obj_set_width(b, 330);
     lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(b, 4, 0);
     lv_label_set_text(b, body.c_str());
     s_notice_body = b;
+    s_notice_hint = nullptr;
+    if (!qr.empty()) {
+        s_notice_hint = make_label(s_notice, paint::text_font(), paint::G2);
+        lv_label_set_text(s_notice_hint, hint.empty() ? "Tap to close" : hint.c_str());
+    }
+    refresh_reply_stop();
 }
 
 void hide_notice() {
     if (s_notice) {
         lv_obj_delete(s_notice);
         s_notice = nullptr;
-        s_notice_body = nullptr;
+        s_notice_title = s_notice_body = s_notice_hint = nullptr;
         s_notice_reveal.clear();
+        refresh_reply_stop();
     }
 }
 
@@ -2468,22 +2960,23 @@ void show_question(const std::string& title, const std::string& body) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text.clear();
     s_notice_reveal.clear();
-    s_notice_body = nullptr;
+    s_notice_title = s_notice_body = s_notice_hint = nullptr;
     s_notice = lv_obj_create(lv_layer_top());
     lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
     lv_obj_set_size(s_notice, W, H);
     lv_obj_set_style_bg_color(s_notice, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_notice, LV_OPA_COVER, 0);
-    lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);  // a tap beside the buttons goes nowhere
+    lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);  // takes every touch: answers_touch
     lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(s_notice, 14, 0);
 
-    lv_obj_t* t = make_label(s_notice, &font_ui_24, paint::G1);
+    lv_obj_t* t = make_label(s_notice, paint::text_font(), paint::G1);
     lv_obj_set_width(t, 330);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(t, title.c_str());
+    s_notice_title = t;
     lv_obj_t* b = make_label(s_notice, &font_rsvp_38, 0xFFFFFF);
     lv_obj_set_width(b, 380);
     lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
@@ -2491,27 +2984,15 @@ void show_question(const std::string& title, const std::string& body) {
 
     lv_obj_t* row = lv_obj_create(s_notice);
     lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 20, 0);
-    lv_obj_set_style_pad_top(row, 10, 0);
+    lv_obj_set_size(row, (int)(2 * paint::ANSWER_W + paint::ANSWER_GAP), (int)paint::ANSWER_H);
+    lv_obj_set_style_margin_top(row, 10, 0);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    struct Button { const char* text; uint32_t bg, fg; bool yes; };
-    for (const Button& k : {Button{"No", paint::G3, 0xFFFFFF, false}, Button{"Yes", 0x9B7CFF, 0x000000, true}}) {
-        lv_obj_t* btn = lv_obj_create(row);
-        lv_obj_remove_style_all(btn);
-        lv_obj_set_size(btn, 114, 72);
-        lv_obj_set_style_radius(btn, 36, 0);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(k.bg), 0);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(
-            btn, [](lv_event_t* e) { if (s_cb.on_answer) s_cb.on_answer(lv_event_get_user_data(e) != nullptr); },
-            LV_EVENT_SHORT_CLICKED, k.yes ? (void*)&s_notice : nullptr);
-        lv_obj_t* l = make_label(btn, &font_rsvp_38, k.fg);
-        lv_label_set_text(l, k.text);
-        lv_obj_center(l);
-    }
+    lv_obj_add_event_cb(row, answers_draw, LV_EVENT_DRAW_MAIN, nullptr);
+    s_answer_down = s_answer_lit = -1;
+    for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
+                              LV_EVENT_SHORT_CLICKED})
+        lv_obj_add_event_cb(s_notice, answers_touch, c, row);
+    refresh_reply_stop();
 }
 
 void show_steps(const Steps& s) {
@@ -2529,7 +3010,7 @@ void show_steps(const Steps& s) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text.clear();
     s_notice_reveal.clear();
-    s_notice_body = nullptr;
+    s_notice_title = s_notice_body = s_notice_hint = nullptr;
     s_steps = s;
     s_steps_opa = steps_breath();
     s_notice = lv_obj_create(lv_layer_top());
@@ -2543,6 +3024,35 @@ void show_steps(const Steps& s) {
     lv_obj_add_event_cb(s_notice, steps_draw, LV_EVENT_DRAW_MAIN_END, nullptr);
     lv_obj_add_event_cb(s_notice, steps_deleted, LV_EVENT_DELETE, nullptr);
     s_steps_timer = lv_timer_create(steps_breathe, 50, nullptr);
+    refresh_reply_stop();
+}
+
+void set_text_size(int size) {
+    paint::set_text_size(size);
+    if (!s_tv) return;  // before init()
+    const lv_font_t* f = paint::text_font();
+    const int lh = paint::text_line_h(f);
+    if (s_you) lv_obj_set_style_text_font(s_you, f, 0);
+    if (s_you_text) {
+        lv_obj_set_style_text_font(s_you_text, f, 0);
+        lv_obj_set_height(s_you_text, 2 * lh + 8);
+        lv_obj_align(s_you_text, LV_ALIGN_TOP_MID, 0, 58 + lh + 4);
+    }
+    if (s_status) apply_visibility();
+    if (s_notice_title) lv_obj_set_style_text_font(s_notice_title, f, 0);
+    if (s_notice_body) lv_obj_set_style_text_font(s_notice_body, f, 0);
+    if (s_notice_hint) lv_obj_set_style_text_font(s_notice_hint, f, 0);
+    status::refresh();
+    shade::refresh();
+    wizard::refresh();
+    tutorial::refresh();
+    lockscreen::refresh();
+    refresh_reply_stop();
+    if (s_page_hint) lv_obj_invalidate(s_page_hint);
+    if (s_boot_hold) lv_obj_invalidate(s_boot_hold);
+    if (s_standby) lv_obj_invalidate(s_standby);
+    if (s_notice) lv_obj_invalidate(s_notice);
+    if (lv_screen_active()) lv_obj_invalidate(lv_screen_active());
 }
 
 }  // namespace ui

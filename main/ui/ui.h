@@ -18,8 +18,7 @@ enum class Face { Idle, Listen, Think, Speak };
 
 // What the quick panel's controls ask of the app (ui/shade.cpp; a swipe down from the top of a home screen opens it).
 enum class Action {
-    Mute,       // the microphone off, or back on: the quick panel's, kept until it's turned back on
-    CallMute,   // the same from the call's own Mute (the pill, the badge, the top button): back on when the call ends
+    Mute,       // the microphone off, or back on, until it's turned back on: the quick panel's and the call's Mute
     HangUp,     // the call's Hang up button: the conversation ends and the voice call hangs up
     Sleep,      // standby, as the top button's short press
     Assistant,  // switch to the other assistant, or choose among them (show_assistants)
@@ -33,7 +32,7 @@ enum class Action {
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
 // Tutorial shows the tutorial's gestures again on one card over the home screen, closed by a tap (the UI alone).
 // Extra is an optional extension action page (Action::Extra).
-enum class Setting { Volume, Brightness, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Voice, SetupPage, Extra, Tutorial, Restart };
+enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, Restart };
 
 struct Callbacks {
     void (*on_page)(int index);    // settled on a new bot page
@@ -51,10 +50,12 @@ struct Callbacks {
     // SettingsView::network is that one). A level's value (speed in hundredths), a list's index into SettingsView's
     // choices (the assistants: provider::all()'s; the Wi-Fi page: networks'), 0 or 1 for off or on.
     void (*on_setting)(Setting s, int value);
-    void (*on_tutorial)();  // the tutorial ended, was skipped or gave way to the screen dimming: it is seen
+    void (*on_tutorial)();      // the tutorial ended, was skipped or gave way to the screen dimming: it is seen
+    void (*on_panel_labels)();  // the quick panel's first-open arc labels showed: remembered in settings
     // The screen lock's keypad (show_lock): a finger on it (it keeps the screen on, and wakes it from dim), and the 4
     // digits typed.
     void (*on_lock_touch)();
+    void (*on_pin_key)();  // a digit typed (the app's tick)
     void (*on_pin)(const std::string& pin);
     void (*on_answer)(bool yes);  // a question's No or Yes was tapped (show_question)
 };
@@ -96,7 +97,15 @@ struct SceneView {
     float panel;
     bool moving;
     bool buttons;  // the call's buttons show (set_call_buttons): keep the screen under CALL_TOP clear
+    // A tap that did nothing (ui::pulse): 0 .. 1 .. 0 over a moment. A scene with a face or a middle swells or
+    // lights it by that much, so the tap is seen to have been felt.
+    float pulse;
+    // A finger down on the screen that may still be a tap: 0 .. 1 as it lands, back to 0 as it lifts or becomes a
+    // swipe or a pull. A scene with a face or a middle squeezes it by PRESS_SQUEEZE times this, so the touch shows at
+    // once. (moving is set while it changes.)
+    float press;
 };
+constexpr float PRESS_SQUEEZE = 0.03f;
 constexpr float DISC_DIAL = 0.2f;  // the middle's size with the quick panel's dial open (of the screen's width)
 struct CustomScene {
     void (*draw)(lv_event_t* e);   // the object's LV_EVENT_DRAW_MAIN
@@ -108,7 +117,8 @@ struct CustomScene {
     // A screen drawn round a disc in the middle gives its radius with a hint under it, and the core's overlays work
     // round the disc: the quick panel is a dial round it with the volume and brightness arcs; the lessons ring it.
     // The levels are on the pull tab at the top, as on every screen but the HUD. ink: the colour of the overlays'
-    // marks over it (rings). disc_r 0: the quick panel is the sheet over the screen. The settings are the drum over
+    // marks over it (rings). disc_r 0: the quick panel is still the dial, fading the screen to black round its X. The
+    // settings are the drum over
     // every screen.
     int disc_r = 0;
     uint32_t ink = 0xFFFFFF;
@@ -127,19 +137,22 @@ Scene scene();
 // Jarvis mode: a single HUD ring stands in for the bot pages (no swiping, no pill or transcript).
 void set_jarvis(bool on);
 bool jarvis();
-void set_call_open(bool open);  // Jarvis HUD idle label: ONLINE while a voice call is open, else STANDBY
+void set_call_open(bool open);  // Jarvis HUD idle label: ONLINE while a voice call is open, else READY
 
 // The call's buttons, while a conversation is on: one pill at the bottom of every home screen, Mute on its left half
-// (Action::Mute; white while the microphone is off) and Hang up on its right (Action::HangUp, red). Only it (and the
-// top button) ends a call: a tap anywhere else never does. While it shows, the screen above CALL_TOP is the scene's,
-// and under it a tap is the pill's (its left half Mute, its right half Hang up: the pill alone is too small a
-// target), and no hint shows under a provider's own screen (its place is theirs). pill false (the setting
+// (Action::Mute; amber while the microphone is off) and Hang up on its right (Action::HangUp, red), a gap between
+// them. Only Hang up (and the top button) ends a call: a tap anywhere else never does. While the pill shows, the
+// screen above CALL_TOP is the scene's and under it the pill's: all of its left half is Mute (the pill's half alone
+// is too small a target), on the right Hang up is its painted half and a margin, and the rest does nothing. The
+// pill takes no touch for its first 400 ms, so the tap that began the conversation, made twice, doesn't end it. No
+// hint shows under a provider's own screen (its place is the pill's). pill false (the setting
 // call_buttons off): no pill, only the top button; while muted, a small mic-off badge at the bottom (a tap on it
 // unmutes), and the screen above it stays the scene's. Held to hang up, the top button shows a red circle with the
 // handset meanwhile, a ring filling round it (set_call_hold), beside the mic-off one if muted.
 constexpr int CALL_TOP = 348;
 void set_call_buttons(bool on, bool muted, bool pill = true);
-void set_call_hold(float p);  // the top button held to hang up: the red half fills, p 0..1; < 0: not held
+void set_call_hold(float p);  // the top button held to hang up: the red half and bezel ring fill, p 0..1; < 0: not held
+void set_boot_hold(float p);  // the top button held for setup (0..1 from 600 ms to 5 s; < 0: not held): ring and label
 
 void set_layout(Layout l);
 Layout layout();
@@ -148,6 +161,9 @@ void set_face(Face f);
 // shows three dots filling up (Jarvis: SENDING, the outer segments lighting up). Negative: not sending.
 void set_sending(float progress);
 void set_status(const std::string& text);              // empty hides
+// A tap that does nothing (listening, with nothing to send): the face, the HUD's core or a scene's middle pulses once.
+void pulse();
+const std::string& status();  // the app's hint or error, as set_status was last told ("": none)
 void set_user_text(const std::string& text, bool dim); // convo "You" transcript; empty hides
 void pill_show(bool on);
 void pill_word(const std::string& word);               // empty clears (ticks stay)
@@ -170,18 +186,19 @@ void hide_assistants();
 // The quick panel (ui/shade.cpp): what it shows, from the app whenever it changes. A bezel dial round the home
 // screen's middle (a bot's face, the Jarvis HUD's core, a provider's disc: CustomScene::disc_r), with volume and
 // brightness on the bezel, the battery at the top with the network under it, five buttons, and an X over the middle
-// that closes it; in Jarvis mode in the HUD's own parts and lettering. Over a provider's screen without a disc: a
-// sheet with the status row, four tiles and Settings.
+// that closes it; in Jarvis mode in the HUD's own parts and lettering. Over a provider's screen without a disc, it
+// fades the screen to black round its X.
 struct Quick {
     std::string network;          // the Wi-Fi joined; empty: none
     std::string assistant;        // the name of the one in use
-    bool switchable = false;      // two or more in the build: a tap on its tile switches (Action::Assistant)
+    bool switchable = false;      // two or more in the build: a tap opens the chooser (Action::Assistant)
     bool muted = false;           // the microphone is off
     int volume = -1, brightness = -1;  // 0..100; -1: unavailable, no arc for it
     bool setup = true;            // the setup page's QR can be shown (Action::Setup)
     // The settings lock (doc/settings-lock.md), for guests: only Mute and the levels (no Sleep, Assistant, Setup or
     // Settings), and a Wi-Fi button when guests can change the Wi-Fi (Action::Wifi).
     bool locked = false, wifi = false;
+    bool arc_labels = false;      // show Volume and Brightness along the arcs for 3 s on first open
     bool operator==(const Quick&) const = default;
 };
 void set_quick(const Quick& q);
@@ -196,16 +213,18 @@ void close_panel();  // at once (an action that leaves it)
 struct SettingsView {
     std::vector<Setting> pages;  // the settings there are, in the list's order (one alone: its page, without a list)
     int volume = 0, brightness = 0, speed = 100;  // 0..100; speed in hundredths (70..150)
+    int text_size = 1;           // 0 Smaller, 1 Normal, 2 Larger
     std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
     std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
     std::string extra_title, extra_button, extra_subtitle;  // Setting::Extra page labels
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
-    bool words = false, interrupt = false;
+    bool words = false, interrupt = false, sounds = true;
     std::string network;  // the Wi-Fi joined; empty: none
     std::vector<std::string> networks;  // the known ones in range, the one joined among them: the Wi-Fi page's list
     bool operator==(const SettingsView&) const = default;
 };
 void set_settings(const SettingsView& v);
+void set_text_size(int size);  // 0 Smaller (24 px), 1 Normal (30 px), 2 Larger (32 px); redraws at once
 // Opens them on their list; first: the first time ever, a ghost finger shows its roll and its tap once.
 void show_settings(bool first);
 // Leaves them for the home screen; false when they weren't open. A sideways swipe on the list (or the top button's
@@ -227,7 +246,7 @@ bool back();
 // button, over the settings the hold opened; Jarvis and a provider's own screen: no swipe sideways). The gestures do
 // the tutorial's, not the app's: a tap starts no conversation. Skip, or BOOT's short press (back()), ends
 // them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
-// them; make_way ends them, unseen.
+// them.
 bool start_tutorial(const std::string& assistant);
 
 // The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it
@@ -246,19 +265,26 @@ void set_levels(const Levels& l);
 // is on.
 void woke();
 // The screen dimmed or went off (standby, sleep): the quick panel and the settings close, and until woke() a touch
-// only wakes the puck (the app's on_tap or on_long_press), so a swipe down doesn't open the panel.
+// on a home screen only wakes the puck (the app's on_tap), whatever it goes on to be: no swipe down opens the panel
+// and no swipe sideways turns the page.
 void dimmed();
+// The way into standby, the one only the button ends: a card that says so ("Standby", "Press Back/Sleep to wake")
+// over everything, until woke() or show_standby(false).
+void show_standby(bool on);
 
-// Something the person didn't do needs the screen (a bot speaking up on its own): the quick panel, the settings, the
-// assistant chooser and the tutorial go, the lessons without being seen (they come again later). False, leaving
-// everything as it is, while a notice is up (setup, an update): that one isn't to be covered.
-bool make_way();
+// True while the quick panel, settings, assistant chooser or tutorial is over the home screen.
+bool overlay_shown();
+// A bot spoke up on its own while an overlay was open: show a small "Tap to stop" pill over the overlay so the
+// reply can play out (or be stopped) without losing the user's place.
+void set_reply_stop(bool on);
 
 // Full-screen message (setup mode, missing key, errors). qr may be empty. reveal (if any) replaces body only while
 // the screen is held down.
 // While the screen lock shows, a notice waits under it, unless over_lock (a firmware update's, which asks nothing).
+// A QR fills the screen and says nothing of how to leave it: a line under it does, hint, or "Tap to close" without
+// one (a tap closes those).
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 bool over_lock = false);
+                 bool over_lock = false, const std::string& hint = "");
 void hide_notice();
 bool notice_visible();
 // A question: a notice with a line to read under its title (a name, a code to compare) and two buttons, No and Yes,

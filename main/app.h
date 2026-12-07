@@ -67,6 +67,8 @@ void show_busy_steps(const ui::Steps& steps);
 // extension asks again later.
 bool ask(int id, const std::string& title, const std::string& body, bool owner_only = false, uint32_t timeout_ms = 60000);
 void set_status_message(const std::string& text, uint32_t hide_ms = 0);
+// An error on the home screen, saying what to do: it stays until the next touch or 8 s, where a hint keeps its time.
+void show_error_message(const std::string& text);
 void refresh_quick();
 // Syncs the active assistant's roster again soon (an assistant whose name or picture changed over its own connection).
 // Any task.
@@ -112,6 +114,7 @@ const char* lock_state();
 const char* settings_lock_state();
 void trigger_button();
 void trigger_sleep();
+void trigger_dim();  // the screen dims, as after two minutes without a touch (the simulator's scripts)
 void trigger_action(ui::Action a);
 void trigger_setup_qr();
 // The bot shown speaks up on its own (a task's answer), for the simulator's scripts; with say, its reply starts too.

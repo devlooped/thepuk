@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 #include "src/misc/lv_area_private.h"  // lv_area_intersect
 #include "src/misc/lv_text_private.h"  // lv_text_encoded_next
 
@@ -21,7 +22,22 @@ bool off(const lv_layer_t* L, float x0, float y0, float x1, float y1) {
     const lv_area_t& c = L->_clip_area;
     return x1 < c.x1 - 2 || x0 > c.x2 + 2 || y1 < c.y1 - 2 || y0 > c.y2 + 2;
 }
+int s_text_size = 1;  // 0 Smaller (24), 1 Normal (30, default), 2 Larger (32)
 }  // namespace
+
+const lv_font_t* text_font() {
+    static const lv_font_t* const FONTS[3] = {&font_ui_24, &font_ui_30, &font_ui_32};
+    return FONTS[std::clamp(s_text_size, 0, 2)];
+}
+int text_size() { return s_text_size; }
+void set_text_size(int size) { s_text_size = std::clamp(size, 0, 2); }
+int wrapped_h(const char* text, int max_w, const lv_font_t* f) {
+    if (!text || !*text) return 0;
+    if (!f) f = text_font();
+    lv_point_t sz{};
+    lv_text_get_size(&sz, text, f, 0, 0, max_w, LV_TEXT_FLAG_NONE);
+    return (int)sz.y;
+}
 
 float ease(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
@@ -149,6 +165,7 @@ void Painter::tri(float x0, float y0, float x1, float y1, float x2, float y2, ui
 }
 
 int Painter::text_w(const char* s, const lv_font_t* f, int space) {
+    if (!f) f = text_font();
     lv_point_t sz;
     lv_text_get_size(&sz, s, f, space, 4, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return sz.x;
@@ -156,6 +173,7 @@ int Painter::text_w(const char* s, const lv_font_t* f, int space) {
 
 void Painter::text(float cx, float cy, const char* s, uint32_t c, const lv_font_t* f, int opa, int align, int space) {
     if (mute) return;
+    if (!f) f = text_font();
     cx += ox, cy += oy, opa = (int)(opa * alpha);
     {   // before measuring it: a strip its lines can't reach
         int lines = 1;
@@ -182,6 +200,7 @@ void Painter::text(float cx, float cy, const char* s, uint32_t c, const lv_font_
 
 void Painter::arc_text(float r, float angle, const char* s, uint32_t c, const lv_font_t* f, int opa, bool inside) {
     if (mute) return;
+    if (!f) f = text_font();
     // As LVGL's arc label: one rotated letter at a time, each centred on its place along the circle. A title's
     // letters, on the stack: it is drawn in every frame of a slide.
     constexpr int MAX = 48;
@@ -216,9 +235,14 @@ void Painter::arc_text(float r, float angle, const char* s, uint32_t c, const lv
 
 // ------------------------------------------------------------------ icons ---
 
+namespace {
+// One wire stroke across the icon set (~3.8 px at 36 px, floor 2 px at small sizes).
+float stroke(float size) { return std::max(2.0f, size * 0.105f); }
+}  // namespace
+
 void Painter::wifi(float cx, float cy, float size, Wifi st, uint32_t c, int opa, float t) {
     // A dot and three arcs over it, as a phone's, at any size; weak: lit in amber, lost: struck through in red.
-    const float w = std::max(2.0f, size * 0.105f);
+    const float w = stroke(size);
     const float by = cy + size * 0.42f;  // the dot
     int lit = st == Wifi::Good ? 3 : st == Wifi::Fair ? 2 : st == Wifi::Weak ? 1 : 0;
     if (st == Wifi::Connecting) lit = (int)(t * 4) % 4;  // 0: the dot alone, then one more arc each step
@@ -248,19 +272,38 @@ void Painter::battery(float cx, float cy, float w, int pct, bool charging, uint3
     rect(x + pad, y + pad, std::max(ih * 0.5f, iw * std::clamp(pct, 0, 100) / 100.0f), ih, ih * 0.22f, fc, opa);
 }
 
-void Painter::gear(float cx, float cy, float r, uint32_t c, int opa, uint32_t bg) {
-    for (int i = 0; i < 8; i++) {
-        const float a = (i * 45 + 22.5f) * PI / 180;
-        line(cx + std::cos(a) * r * 0.55f, cy + std::sin(a) * r * 0.55f, cx + std::cos(a) * r * 0.90f,
-             cy + std::sin(a) * r * 0.90f, r * 0.30f, c, opa, false);
+void Painter::gear(float cx, float cy, float r, uint32_t c, int opa, uint32_t) {
+    // A cog's outline, six broad teeth (one at the top), and its hub hole as a ring: drawn as lines only, so nothing
+    // stays opaque while it fades. Thin rays round a disc read as the sun beside it; these don't.
+    // r1, r2: the body's and the tips' radius, at the middle of the stroke.
+    const float w = stroke(2 * r), r2 = r * 0.97f - w / 2, r1 = r * 0.71f - w / 2, hub = r * 0.27f;
+    const float base = 18, top = 13;  // each tooth's half-width, in degrees, where it leaves the body and at its tip
+    auto at = [&](float rad, float deg, float& x, float& y) {
+        x = cx + std::cos(deg * PI / 180) * rad, y = cy + std::sin(deg * PI / 180) * rad;
+    };
+    for (int i = 0; i < 6; i++) {
+        const float a = 270 + i * 60;
+        float x0, y0, x1, y1;
+        at(r1, a - base, x0, y0), at(r2, a - top, x1, y1);
+        line(x0, y0, x1, y1, w, c, opa);
+        arc(cx, cy, r2, w, a - top, a + top, c, opa);
+        at(r2, a + top, x0, y0), at(r1, a + base, x1, y1);
+        line(x0, y0, x1, y1, w, c, opa);
+        arc(cx, cy, r1, w, a + base, a + 60 - base, c, opa);  // the body, to the next tooth
     }
-    disc(cx, cy, r * 0.72f, c, opa);
-    disc(cx, cy, r * 0.30f, bg, 255);
+    ring(cx, cy, hub, w, c, opa);
+}
+
+void Painter::wrench(float cx, float cy, float size, uint32_t c, int opa) {
+    // Diagonal handle + open jaw facing top-right on a 24-unit grid: "not set up yet", distinct from Settings' gear.
+    const float k = size / 24.0f, x0 = cx - 12.0f * k, y0 = cy - 12.0f * k, w = stroke(size);
+    line(x0 + 4.5f * k, y0 + 19.5f * k, x0 + 12.8f * k, y0 + 11.2f * k, w * 1.1f, c, opa);
+    arc(x0 + 16.2f * k, y0 + 7.8f * k, 4.6f * k, w, 10, 260, c, opa, true);
 }
 
 void Painter::cart_add(float cx, float cy, float size, uint32_t c, int opa) {
     // Shopping cart silhouette with a crisp '+' at top-right on a 24-unit grid.
-    const float k = size / 24.0f, x0 = cx - 12.0f * k, y0 = cy - 12.0f * k, w = std::max(1.8f, 2.0f * k);
+    const float k = size / 24.0f, x0 = cx - 12.0f * k, y0 = cy - 12.0f * k, w = stroke(size);
     auto L = [&](float ax, float ay, float bx, float by) {
         line(x0 + ax * k, y0 + ay * k, x0 + bx * k, y0 + by * k, w, c, opa);
     };
@@ -269,7 +312,7 @@ void Painter::cart_add(float cx, float cy, float size, uint32_t c, int opa) {
     L(7.5f, 16.0f, 19.0f, 16.0f);  // bottom rail
     L(19.0f, 16.0f, 21.0f, 10.5f); // right wall
     L(6.0f, 8.5f, 13.5f, 8.5f);    // top rail (stops short of '+')
-    const float wr = std::max(1.5f, 1.8f * k);
+    const float wr = std::max(1.5f, w * 0.72f);
     disc(x0 + 9.0f * k, y0 + 20.0f * k, wr, c, opa);
     disc(x0 + 17.5f * k, y0 + 20.0f * k, wr, c, opa);
     L(15.0f, 5.5f, 21.0f, 5.5f);   // '+' horizontal
@@ -303,7 +346,7 @@ void Painter::speaker(float cx, float cy, float size, uint32_t c, int opa, int w
     rect(x - s * 0.20f, cy - s * 0.16f, s * 0.24f, s * 0.32f, s * 0.04f, c, opa);
     // The cone in one triangle, its tip hidden in the body: two triangles left a seam where they met.
     tri(x - s * 0.18f, cy, x + s * 0.22f, cy - s * 0.40f, x + s * 0.22f, cy + s * 0.40f, c, opa);
-    const float w = std::max(2.0f, s * 0.09f);
+    const float w = stroke(s);
     for (int i = 0; i < waves; i++) arc(x + s * 0.16f, cy, s * (0.24f + 0.20f * i), w, -42, 42, c, opa);
     if (waves == 0) {  // muted: a cross
         line(cx + s * 0.14f, cy - s * 0.16f, cx + s * 0.44f, cy + s * 0.16f, w, c, opa);
@@ -312,8 +355,8 @@ void Painter::speaker(float cx, float cy, float size, uint32_t c, int opa, int w
 }
 
 void Painter::sun(float cx, float cy, float size, uint32_t c, int opa) {
-    const float r = size / 2, w = std::max(2.0f, size * 0.09f);
-    disc(cx, cy, r * 0.42f, c, opa);
+    const float r = size / 2, w = stroke(size);
+    disc(cx, cy, r * 0.40f, c, opa);
     for (int i = 0; i < 8; i++) {
         const float a = i * 45 * PI / 180;
         line(cx + std::cos(a) * r * 0.68f, cy + std::sin(a) * r * 0.68f, cx + std::cos(a) * r * 0.95f,
@@ -321,27 +364,37 @@ void Painter::sun(float cx, float cy, float size, uint32_t c, int opa) {
     }
 }
 
-void Painter::moon(float cx, float cy, float size, uint32_t c, int opa, uint32_t bg) {
-    const float r = size / 2;
-    disc(cx, cy, r * 0.86f, c, opa);
-    disc(cx + r * 0.36f, cy - r * 0.30f, r * 0.74f, bg, 255);
+void Painter::moon(float cx, float cy, float size, uint32_t c, int opa, uint32_t) {
+    // Wire crescent from two intersecting arcs (outer R=0.44, inner r2=0.38 offset along -42 deg by d=0.42):
+    // no opaque bite disc, so it fades cleanly with p.alpha on any background.
+    const float w = stroke(size);
+    const float R = size * 0.44f, d = size * 0.42f, r2 = size * 0.38f;
+    const float phi = -42.0f * PI / 180.0f;
+    const float ix = cx + d * std::cos(phi), iy = cy + d * std::sin(phi);
+    arc(cx, cy, R, w, 10, 266, c, opa, true);
+    arc(ix, iy, r2, w, 72, 204, c, opa, true);
+}
+
+void Painter::sleep_timer(float cx, float cy, float size, uint32_t c, int opa) {
+    // Open clock dial + hands + small night star at top-right: "sleep after" (distinct from "sleep now"'s moon).
+    const float w = stroke(size);
+    const float r = size * 0.39f, mx = cx - size * 0.04f, my = cy + size * 0.04f;
+    arc(mx, my, r, w, 5, 265, c, opa, true);
+    line(mx, my, mx, my - r * 0.56f, w * 0.90f, c, opa);
+    line(mx, my, mx + r * 0.44f, my + r * 0.22f, w * 0.90f, c, opa);
+    sparkle(cx + size * 0.31f, cy - size * 0.31f, size * 0.32f, c, opa);
 }
 
 void Painter::qr(float cx, float cy, float size, uint32_t c, int opa) {
-    // Three corner markers and a few squares: reads as "a code to scan" at 30 px.
-    const float s = size, m = s * 0.40f, b = std::max(2.0f, s * 0.09f), x = cx - s / 2, y = cy - s / 2;
-    for (auto [mx, my] : {std::pair{x, y}, std::pair{x + s - m, y}, std::pair{x, y + s - m}}) {
-        frame(mx, my, m, m, b * 0.6f, b, c, opa);
-        rect(mx + m * 0.36f, my + m * 0.36f, m * 0.28f, m * 0.28f, 0, c, opa);
-    }
-    const float q = s * 0.16f;
-    rect(x + s - m, y + s - m, q, q, 0, c, opa);
-    rect(x + s - q, y + s - q, q, q, 0, c, opa);
-    rect(x + s - m + q * 1.1f, y + s - m + q * 1.1f, q * 0.8f, q * 0.8f, 0, c, opa);
+    // Three bold finder corners and one bottom-right dot: crisp and readable at 36 px.
+    const float s = size, w = stroke(s), m = s * 0.43f, x = cx - s / 2, y = cy - s / 2;
+    for (auto [mx, my] : {std::pair{x, y}, std::pair{x + s - m, y}, std::pair{x, y + s - m}})
+        frame(mx, my, m, m, w * 0.65f, w, c, opa);
+    disc(x + s - m / 2, y + s - m / 2, m * 0.28f, c, opa);
 }
 
 void Painter::mic(float cx, float cy, float size, uint32_t c, int opa, bool off) {
-    const float s = size, w = std::max(2.0f, s * 0.09f);
+    const float s = size, w = stroke(s);
     if (off) line(cx - s * 0.42f, cy - s * 0.42f, cx + s * 0.42f, cy + s * 0.42f, w, c, opa);
     rect(cx - s * 0.16f, cy - s * 0.48f, s * 0.32f, s * 0.58f, s * 0.16f, c, opa);
     arc(cx, cy - s * 0.06f, s * 0.30f, w, 0, 180, c, opa);
@@ -374,7 +427,7 @@ void Painter::cross(float cx, float cy, float size, float w, uint32_t c, int opa
 // bottom left: end the call. Drawn on a 24-unit grid (the common outline-icon one), size: its side; bg: what is behind
 // it, the gap either side of the stroke through it.
 void Painter::hangup(float cx, float cy, float size, uint32_t c, int opa, uint32_t bg) {
-    const float k = size / 24, x0 = cx - 12 * k, y0 = cy - 12 * k, w = std::max(2.0f, 2 * k);
+    const float k = size / 24, x0 = cx - 12 * k, y0 = cy - 12 * k, w = stroke(size);
     auto L = [&](float ax, float ay, float bx, float by) { line(x0 + ax * k, y0 + ay * k, x0 + bx * k, y0 + by * k, w, c, opa); };
     auto A = [&](float ax, float ay, float r, float a0, float a1) { arc(x0 + ax * k, y0 + ay * k, r * k, w, a0, a1, c, opa); };
     L(5, 4, 9, 4);  // the earpiece
@@ -392,7 +445,7 @@ void Painter::hangup(float cx, float cy, float size, uint32_t c, int opa, uint32
 }
 
 void Painter::power(float cx, float cy, float size, uint32_t c, int opa) {
-    const float r = size * 0.40f, w = std::max(2.0f, size * 0.10f);
+    const float r = size * 0.40f, w = stroke(size);
     arc(cx, cy + size * 0.04f, r, w, 300, 600, c, opa);
     line(cx, cy - size * 0.48f, cx, cy - size * 0.04f, w, c, opa);
 }
@@ -414,20 +467,86 @@ void Painter::finger(float cx, float cy, float press, int opa) {
     ring(cx, cy, r, 3, WHITE, (int)(lerp(110, 230, press) * opa / 255));
 }
 
+void Painter::hold_ring(float fill) {
+    arc(CX, CY, HOLD_RING_R, HOLD_RING_W, 0, 360, G5);
+    if (fill > 0) arc(CX, CY, HOLD_RING_R, HOLD_RING_W, 270, 270 + 360 * std::min(fill, 1.0f), LILAC);
+}
+
+namespace {
+// Where Painter::answers puts its two buttons round cx: their middles and widths (No, Yes), and their words' letters.
+struct AnswersAt {
+    const lv_font_t* f;
+    float x[2], w[2];
+};
+AnswersAt answers_at(float cx, const Answers& words) {
+    AnswersAt a{};
+    for (const lv_font_t* f : {&font_rsvp_38, text_font(), &font_ui_24}) {
+        a.f = f;
+        const char* s[2] = {words.no, words.yes};
+        for (int i = 0; i < 2; i++) {
+            lv_point_t sz;
+            lv_text_get_size(&sz, s[i], f, 0, 4, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            a.w[i] = std::max(ANSWER_W, sz.x + 2 * ANSWER_PAD);
+        }
+        if (a.w[0] + ANSWER_GAP + a.w[1] <= ANSWER_ROOM) break;
+    }
+    const float total = a.w[0] + ANSWER_GAP + a.w[1];
+    a.x[0] = cx - total / 2 + a.w[0] / 2;
+    a.x[1] = cx + total / 2 - a.w[1] / 2;
+    return a;
+}
+}  // namespace
+
+uint32_t pressed(uint32_t fill) {
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        const int ch = (fill >> sh) & 0xFF;
+        out |= (uint32_t)std::lround(ch + (255 - ch) * PRESS_LIGHT) << sh;
+    }
+    return out;
+}
+
+void Painter::answers(float cx, float cy, uint32_t yes, const Answers& words, int down) {
+    const AnswersAt a = answers_at(cx, words);
+    const uint32_t fill[2] = {G3, yes};
+    for (int i = 0; i < 2; i++) {
+        const float k = i == down ? 1 - PRESS_SHRINK : 1, w = a.w[i] * k, h = ANSWER_H * k;
+        rect(a.x[i] - w / 2, cy - h / 2, w, h, h / 2, i == down ? pressed(fill[i]) : fill[i]);
+    }
+    text(a.x[0], cy, words.no, WHITE, a.f);
+    text(a.x[1], cy, words.yes, yes == RED ? WHITE : BLACK, a.f);
+}
+
+int answer_at(float cx, float cy, lv_point_t pt, const Answers& words) {
+    if (std::fabs(pt.y - cy) > ANSWER_H / 2 + ANSWER_SLOP) return -1;
+    const AnswersAt a = answers_at(cx, words);
+    for (int i = 0; i < 2; i++)  // the middle, where both reach, is No's
+        if (std::fabs(pt.x - a.x[i]) <= a.w[i] / 2 + ANSWER_SLOP) return i;
+    return -1;
+}
+
 // ------------------------------------------------------------------ by name ---
 
 void icon(Painter& p, Icon i, float cx, float cy, float size, uint32_t c, uint32_t bg, int opa) {
-    const float w = std::max(2.0f, size * 0.09f);
+    const float w = stroke(size);
     switch (i) {
         case Icon::Mic: p.mic(cx, cy, size, c, opa); break;
         case Icon::MicOff: p.mic(cx, cy, size, c, opa, true); break;
-        case Icon::Check: p.check(cx, cy, size * 0.8f, w * 1.3f, c, opa); break;
+        case Icon::Check: p.check(cx, cy, size * 0.8f, w * 1.1f, c, opa); break;
         case Icon::Moon: p.moon(cx, cy, size, c, opa, bg); break;
+        case Icon::SleepTimer: p.sleep_timer(cx, cy, size, c, opa); break;
         case Icon::Spark: p.sparkle(cx, cy, size, c, opa); break;
-        case Icon::Qr: p.qr(cx, cy, size * 0.9f, c, opa); break;
+        case Icon::Qr: p.qr(cx, cy, size * 0.94f, c, opa); break;
         case Icon::Gear: p.gear(cx, cy, size / 2, c, opa, bg); break;
+        case Icon::Wrench: p.wrench(cx, cy, size, c, opa); break;
         case Icon::Speaker: p.speaker(cx, cy, size, c, opa); break;
         case Icon::Sun: p.sun(cx, cy, size, c, opa); break;
+        case Icon::TextSize:  // a smaller T beside a taller one
+            p.line(cx - size * 0.44f, cy - size * 0.04f, cx - size * 0.08f, cy - size * 0.04f, w, c, opa);
+            p.line(cx - size * 0.26f, cy - size * 0.04f, cx - size * 0.26f, cy + size * 0.38f, w, c, opa);
+            p.line(cx - size * 0.04f, cy - size * 0.38f, cx + size * 0.44f, cy - size * 0.38f, w, c, opa);
+            p.line(cx + size * 0.20f, cy - size * 0.38f, cx + size * 0.20f, cy + size * 0.38f, w, c, opa);
+            break;
         case Icon::Wifi: p.wifi(cx, cy, size, Wifi::Good, c, opa); break;
         case Icon::Power: p.power(cx, cy, size, c, opa); break;
         case Icon::Words:  // lines of text
@@ -441,22 +560,27 @@ void icon(Painter& p, Icon i, float cx, float cy, float size, uint32_t c, uint32
         case Icon::Voice:  // a voice: five bars, the tallest in the middle
             for (int k = -2; k <= 2; k++) {
                 const float h = size * (k == 0 ? 0.46f : k == 1 || k == -1 ? 0.30f : 0.14f);
-                p.line(cx + k * size * 0.21f, cy - h, cx + k * size * 0.21f, cy + h, w * 1.2f, c, opa);
+                p.line(cx + k * size * 0.21f, cy - h, cx + k * size * 0.21f, cy + h, w, c, opa);
             }
             break;
         case Icon::Lock:  // a padlock: the shackle's arch and legs over its body
-            p.arc(cx, cy - size * 0.16f, size * 0.22f, w * 1.2f, 180, 360, c, opa, false);
+            p.arc(cx, cy - size * 0.16f, size * 0.22f, w, 180, 360, c, opa, false);
             for (int side = -1; side <= 1; side += 2)
-                p.line(cx + side * size * 0.22f, cy - size * 0.16f, cx + side * size * 0.22f, cy, w * 1.2f, c, opa, false);
+                p.line(cx + side * size * 0.22f, cy - size * 0.16f, cx + side * size * 0.22f, cy, w, c, opa, false);
             p.rect(cx - size * 0.36f, cy - size * 0.04f, size * 0.72f, size * 0.50f, size * 0.10f, c, opa);
             break;
         case Icon::CartAdd: p.cart_add(cx, cy, size, c, opa); break;
-        case Icon::Bot:  // any assistant (not one bot's face): a robot's head, an antenna on top, the eyes cut out
-            p.line(cx, cy - size * 0.46f, cx, cy - size * 0.30f, size * 0.09f, c, opa);
-            p.disc(cx, cy - size * 0.48f, size * 0.08f, c, opa);
-            p.rect(cx - size * 0.44f, cy - size * 0.30f, size * 0.88f, size * 0.70f, size * 0.20f, c, opa);
-            p.disc(cx - size * 0.18f, cy + size * 0.05f, size * 0.09f, bg, 255);
-            p.disc(cx + size * 0.18f, cy + size * 0.05f, size * 0.09f, bg, 255);
+        case Icon::Note:  // a quaver: its head a ring, its stem, and the flag
+            p.ring(cx - size * 0.16f, cy + size * 0.28f, size * 0.15f, w, c, opa);
+            p.line(cx - size * 0.01f + w / 2, cy + size * 0.26f, cx - size * 0.01f + w / 2, cy - size * 0.42f, w, c, opa);
+            p.line(cx - size * 0.01f + w / 2, cy - size * 0.42f, cx + size * 0.30f, cy - size * 0.18f, w, c, opa);
+            break;
+        case Icon::Bot:  // any assistant: outlined robot head, wire antenna, foreground eyes (fades cleanly with alpha)
+            p.line(cx, cy - size * 0.44f, cx, cy - size * 0.26f, w, c, opa);
+            p.disc(cx, cy - size * 0.46f, w * 0.78f, c, opa);
+            p.frame(cx - size * 0.44f, cy - size * 0.26f, size * 0.88f, size * 0.68f, size * 0.18f, w, c, opa);
+            p.disc(cx - size * 0.17f, cy + size * 0.08f, w * 0.72f, c, opa);
+            p.disc(cx + size * 0.17f, cy + size * 0.08f, w * 0.72f, c, opa);
             break;
         case Icon::Replay:  // most of a ring, with an arrow head
             p.arc(cx, cy, size * 0.38f, w, 300, 600, c, opa);
@@ -474,6 +598,43 @@ std::string fit(Painter& p, std::string s, float w, const lv_font_t* f, int spac
         if (p.text_w((s + dots).c_str(), f, space) <= w) break;
     }
     return s + dots;
+}
+
+namespace {
+// Where each letter of s starts (UTF-8), and s.size() last.
+std::vector<size_t> letter_starts(const std::string& s) {
+    std::vector<size_t> at;
+    for (size_t i = 0; i < s.size(); i++)
+        if (((unsigned char)s[i] & 0xC0) != 0x80) at.push_back(i);
+    at.push_back(s.size());
+    return at;
+}
+}  // namespace
+
+std::string fit_ends(Painter& p, const std::string& s, float w, const lv_font_t* f) {
+    if (p.text_w(s.c_str(), f) <= w) return s;
+    const std::vector<size_t> at = letter_starts(s);
+    const std::string dots = "\xE2\x80\xA6";
+    std::string best = dots;
+    // As many letters as fit, the start's share one more than the end's when they're odd.
+    for (size_t n = 1; n < at.size() - 1; n++) {
+        const size_t head = (n + 1) / 2, tail = n / 2;
+        const std::string t = s.substr(0, at[head]) + dots + s.substr(at[at.size() - 1 - tail]);
+        if (p.text_w(t.c_str(), f) > w) break;
+        best = t;
+    }
+    return best;
+}
+
+std::string two_lines(Painter& p, const std::string& s, float w, const lv_font_t* f) {
+    if (p.text_w(s.c_str(), f) <= w) return s;
+    const std::vector<size_t> at = letter_starts(s);
+    size_t cut = 1;  // letters on the first line: as many as fit
+    while (cut + 1 < at.size() && p.text_w(s.substr(0, at[cut + 1]).c_str(), f) <= w) cut++;
+    size_t brk = at[cut], next = brk;
+    const size_t sp = s.rfind(' ', brk);
+    if (sp != std::string::npos && sp > brk / 2) brk = sp, next = sp + 1;  // after a word, the space dropped
+    return s.substr(0, brk) + "\n" + fit_ends(p, s.substr(next), w, f);
 }
 
 }  // namespace paint

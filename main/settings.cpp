@@ -309,11 +309,13 @@ void init() {
         s.tz = get_str(h, "tz", s.tz);
         s.volume = get_int(h, "vol", s.volume);
         s.brightness = get_int(h, "bright", s.brightness);
+        s.text_size = std::clamp(get_int(h, "textsz", s.text_size), 0, 2);
         s.mic_gain = get_int(h, "micgain", s.mic_gain);
         s.speed = get_int(h, "speed", (int)(s.speed * 100)) / 100.0f;
         s.show_words = get_int(h, "words", s.show_words ? 1 : 0) != 0;
         s.talk_over = get_int(h, "talkover", s.talk_over ? 1 : 0) != 0;
         s.call_buttons = get_int(h, "callbtns", s.call_buttons ? 1 : 0) != 0;
+        s.sounds = get_int(h, "sounds", s.sounds ? 1 : 0) != 0;
         s.light_sleep_min = get_int(h, "lsleep", s.light_sleep_min);
         s.deep_sleep_min = get_int(h, "dsleep", s.deep_sleep_min);
         s.provider = get_str(h, "provider", "");
@@ -368,11 +370,13 @@ void save() {
     nvs_set_str(h, "tz", s.tz.c_str());
     nvs_set_i32(h, "vol", s.volume);
     nvs_set_i32(h, "bright", s.brightness);
+    nvs_set_i32(h, "textsz", s.text_size);
     nvs_set_i32(h, "micgain", s.mic_gain);
     nvs_set_i32(h, "speed", (int32_t)(s.speed * 100 + 0.5f));
     nvs_set_i32(h, "words", s.show_words ? 1 : 0);
     nvs_set_i32(h, "talkover", s.talk_over ? 1 : 0);
     nvs_set_i32(h, "callbtns", s.call_buttons ? 1 : 0);
+    nvs_set_i32(h, "sounds", s.sounds ? 1 : 0);
     nvs_set_i32(h, "lsleep", s.light_sleep_min);
     nvs_set_i32(h, "dsleep", s.deep_sleep_min);
     nvs_set_str(h, "provider", s.provider.c_str());
@@ -403,11 +407,14 @@ std::string to_json(bool include_secrets) {
     cJSON_AddStringToObject(o, "tz", s.tz.c_str());
     cJSON_AddNumberToObject(o, "volume", s.volume);
     cJSON_AddNumberToObject(o, "brightness", s.brightness);
+    static const char* const TEXT_SIZES[3] = {"smaller", "normal", "larger"};
+    cJSON_AddStringToObject(o, "text_size", TEXT_SIZES[std::clamp(s.text_size, 0, 2)]);
     cJSON_AddNumberToObject(o, "mic_gain", s.mic_gain);
     cJSON_AddNumberToObject(o, "speed", s.speed);
     cJSON_AddBoolToObject(o, "show_words", s.show_words);
     cJSON_AddBoolToObject(o, "talk_over", s.talk_over);
     cJSON_AddBoolToObject(o, "call_buttons", s.call_buttons);
+    cJSON_AddBoolToObject(o, "sounds", s.sounds);
     cJSON_AddNumberToObject(o, "light_sleep_min", s.light_sleep_min);
     cJSON_AddNumberToObject(o, "deep_sleep_min", s.deep_sleep_min);
     cJSON_AddStringToObject(o, "provider", provider::active().id());
@@ -510,6 +517,13 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
     if ((v = jstr(o, "tz")) && *v) s.tz = v;
     if (jnum(o, "volume", &d)) s.volume = std::clamp((int)d, 0, 100);
     if (jnum(o, "brightness", &d)) s.brightness = std::clamp((int)d, 5, 100);
+    if ((v = jstr(o, "text_size"))) {
+        if (std::strcmp(v, "smaller") == 0) s.text_size = 0;
+        else if (std::strcmp(v, "normal") == 0) s.text_size = 1;
+        else if (std::strcmp(v, "larger") == 0) s.text_size = 2;
+    } else if (jnum(o, "text_size", &d)) {
+        s.text_size = std::clamp((int)d, 0, 2);
+    }
     if (jnum(o, "mic_gain", &d)) s.mic_gain = std::clamp((int)d, 0, 42);
     if (jnum(o, "speed", &d)) s.speed = std::clamp((float)d, 0.7f, 1.5f);
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "show_words"); cJSON_IsBool(b))
@@ -518,6 +532,7 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
         s.talk_over = cJSON_IsTrue(b);
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "call_buttons"); cJSON_IsBool(b))
         s.call_buttons = cJSON_IsTrue(b);
+    if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "sounds"); cJSON_IsBool(b)) s.sounds = cJSON_IsTrue(b);
     if (jnum(o, "light_sleep_min", &d)) s.light_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if (jnum(o, "deep_sleep_min", &d)) s.deep_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if ((v = jstr(o, "provider"))) {  // a provider in this build

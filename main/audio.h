@@ -43,7 +43,11 @@ bool pause();
 void resume();
 bool paused();
 
-// Short UI earcon (generated tone), mixed into the speaker queue.
-void chime(bool rising);
+// Short UI sounds (generated tones), mixed into the speaker queue at the set volume: a conversation's Start (rising)
+// and End (falling), an Error (two low notes), and a Tick (a key typed, the microphone turned off or on). The mic hears
+// nothing while one plays (it would take it for speech), so the app plays them only where nobody talks.
+enum class Earcon { Start, End, Error, Tick };
+void earcon(Earcon e);
+uint32_t earcons();  // how many have played since the start (the simulator's UI scripts count them)
 
 }  // namespace audio

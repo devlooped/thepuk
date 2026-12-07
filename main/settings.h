@@ -19,11 +19,15 @@ struct Settings {
     std::string tz = "UTC0";    // POSIX TZ string
     int volume = 70;
     int brightness = 50;
+    int text_size = 1;          // UI text size: 0 Smaller (24 px), 1 Normal (30 px, default), 2 Larger (32 px)
     int mic_gain = 30;          // dB
     float speed = 1.0f;         // speech speed 0.7..1.5 for bots without their own voice speed
     bool show_words = false;    // normal mode: the bot's words flash in a pill while it speaks
     bool talk_over = true;      // talking over the bot interrupts it, where the mic has an echo canceller (audio.h)
     bool call_buttons = true;   // the call's Mute | Hang up pill on screen; off: only the top button (press mutes, hold hangs up)
+    // Short sounds (audio::Earcon): a conversation's end, an error, the microphone off or on, a PIN key. The chime that
+    // starts a conversation plays either way: it says the puck listens.
+    bool sounds = true;
     // Minutes without a touch or a conversation (0 = never): light sleep (screen off, still on Wi-Fi, a tap
     // wakes it at once), then deep sleep (off but for the wake-up; a tap or BOOT restarts it in a few seconds).
     int light_sleep_min = 10;
@@ -40,6 +44,7 @@ enum Seen : uint32_t {
     SEEN_SETTINGS_HINT = 1u << 0,  // the ghost finger showing the settings' two swipes, the first time they open
     SEEN_FIRST_WIFI = 1u << 1,     // the setup QR was shown after the first Wi-Fi join
     SEEN_TUTORIAL = 1u << 2,       // the first bot's arrival and the lessons, ended or skipped (ui::start_tutorial)
+    SEEN_PANEL_LABELS = 1u << 3,   // Volume and Brightness along the quick panel's arcs, the first time it opens
 };
 void init();                    // nvs_flash_init + load
 // Erases everything the puck keeps (the "nvs" and "photos" partitions: its settings, Wi-Fi networks, sign-ins and

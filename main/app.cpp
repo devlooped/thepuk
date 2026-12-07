@@ -44,7 +44,7 @@ enum class Phase { Idle, Listen, Think, Speak };
 enum class Notice { None, Setup, Busy, Page, Steps, Question };
 
 struct Ev {
-    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, Ext, LockTouch, Pin, Answer, Answered } kind;
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, PanelLabels, Ext, LockTouch, PinKey, Pin, Answer, Answered } kind;
     botlink::Event* bl = nullptr;
     std::vector<Bot>* roster = nullptr;
     provider::Provider* prov = nullptr;  // Roster: whose bots they are
@@ -99,7 +99,8 @@ std::string s_user_text;
 std::atomic<bool> s_mic_open{false};
 uint32_t s_turn = 0;
 bool s_turn_done = false, s_spoke = false;
-bool s_bye = false;  // the bot ended the call: go idle after this turn instead of listening again
+bool s_bye = false;       // the bot ended the call: go idle after this turn instead of listening again
+bool s_bg_reply = false;  // the bot spoke up while an overlay was open: keep it open and don't follow up with listen
 std::deque<Seg> s_segs;
 uint64_t s_seg_word = 0;
 std::vector<Bot>* s_pending_roster = nullptr;
@@ -108,6 +109,10 @@ bool s_sync_started = false;
 std::atomic<bool> s_sync_wanted{false};  // app::request_sync(): sync the active assistant again
 
 uint32_t s_layout_reset_at = 0, s_status_hide_at = 0;
+// An error waits to be read: it stays until the next touch or ERROR_MS (s_error_at: when it came up; 0: none showing),
+// where a hint that isn't one keeps its own few seconds.
+constexpr uint32_t ERROR_MS = 8000;
+uint32_t s_error_at = 0;
 uint32_t s_last_touch = 0;
 int s_dim = 0;
 // The puck's light sleep (board::doze, audio::pause): s_dim is 2 meanwhile. A tap that woke it does nothing else.
@@ -115,21 +120,25 @@ bool s_dozing = false;
 uint32_t s_doze_retry_at = 0, s_ignore_tap_until = 0;
 uint32_t s_boot_down_at = 0;
 bool s_boot_long = false;
-// The top button pressed in a conversation: held BOOT_HANG_MS it hangs up (s_boot_hung), the hang-up filling from
-// BOOT_HOLD_SHOWN_MS (the pill's red half, or the red circle without the pill); let go once that shows, nothing
-// happens (a hold given up); a shorter press mutes (boot_press).
+// The top button held in a conversation: 1 s hangs up (s_boot_hung), showing the ring and fill from 300 ms; outside a
+// conversation: 5 s opens setup, showing "Keep holding for setup" and the ring from 600 ms. Letting go once either
+// shows cancels and does nothing else; a shorter press is Back / Mute / standby (boot_press).
 constexpr uint32_t BOOT_HOLD_SHOWN_MS = 300, BOOT_HANG_MS = 1000;
+constexpr uint32_t BOOT_SETUP_SHOWN_MS = 600, BOOT_SETUP_MS = 5000;
 bool s_boot_in_call = false, s_boot_hung = false;
 // Standby: the top (BOOT) button put it to sleep. Touches do nothing until the button wakes it again, so a hand in a
 // pocket can't wake it or start a conversation (set_standby). Dimming after a while untouched is not standby: a tap
-// still wakes it from that.
+// still wakes it from that. Two black screens that wake differently: on the way in, the screen says so for
+// STANDBY_CARD_MS before it goes dark (s_standby_dark_at: when it does; 0 once dark).
 bool s_standby = false;
-// The microphone off (the quick panel's Mute, the call's Mute button): a tap still starts a conversation, the call's
-// Mute lit (a tap on it to talk); in a conversation nothing goes up, but the call stays on, waiting as long as an open
-// conversation does (CONVO_QUIET_MS), until the Hang up button or Mute again. Not kept across restarts.
-// s_call_muted: it was turned off by the call's own Mute (Action::CallMute), so it comes back on when that conversation
-// ends, however it ends; the quick panel's stays off until it's turned back on.
-bool s_muted = false, s_call_muted = false;
+constexpr uint32_t STANDBY_CARD_MS = 900;
+uint32_t s_standby_dark_at = 0;
+// The microphone off. One mute: the quick panel's Mute, the call's and the top button's press in a conversation turn
+// the same one off and on, and it stays off, from one conversation to the next, until one of them turns it back on
+// (the home screen shows it). Not kept across restarts. A tap still starts a conversation, the call's Mute lit (a tap
+// on it to talk); in a conversation nothing goes up, but the call stays on, waiting as long as an open conversation
+// does (CONVO_QUIET_MS), until the Hang up button or Mute again.
+bool s_muted = false;
 Notice s_notice = Notice::None;
 // The screen lock (doc/screen-lock.md; screenlock.h holds the PIN): locked, the keypad is over everything and only it
 // and the top button do anything. It locks once the screen has been off for the lock's "Lock after" (s_off_at: when
@@ -140,12 +149,13 @@ uint32_t s_off_at = 0;
 // keypad shows for it, and only the PIN typed there turns the lock on. The top button cancels it.
 bool s_confirming = false;
 // The settings lock (doc/settings-lock.md; settingslock.h holds the PIN): the puck keeps talking, and only the owner
-// changes it. The settings PIN typed on the keypad (s_sl_keypad: opened by holding the screen or the top button 5 s)
-// opens the puck as if unlocked (s_owner_open) until the screen dims, then it's locked for guests again by itself;
-// s_sl_then: what opens after the PIN. A PIN set on the setup page waits to be typed on the puck (s_sl_confirming).
-enum class AfterPin { Settings, SetupQr, Question };
+// changes it. The settings PIN typed on the keypad (s_sl_keypad: opened by the top button held 5 s, or by a
+// question's Yes) opens the puck as if unlocked (s_owner_open) until the screen dims, then it's locked for guests
+// again by itself; s_sl_then: what opens after the PIN. A PIN set on the setup page waits to be typed on the puck
+// (s_sl_confirming).
+enum class AfterPin { SetupQr, Question };
 bool s_sl_keypad = false, s_sl_confirming = false, s_owner_open = false;
-AfterPin s_sl_then = AfterPin::Settings;
+AfterPin s_sl_then = AfterPin::SetupQr;
 bool s_wifi_only = false;  // the settings opened as the guests' Wi-Fi page alone (Action::Wifi)
 bool keypad_up() { return s_locked || s_confirming || s_sl_keypad || s_sl_confirming; }  // only the keypad and the top button
 // The settings lock is on and its PIN wasn't typed: what a guest gets.
@@ -247,6 +257,21 @@ void update_rsvp() {
 void set_status(const std::string& s, uint32_t hide_after_ms = 0) {
     with_ui([&] { ui::set_status(s); });
     s_status_hide_at = hide_after_ms ? now_ms() + hide_after_ms : 0;
+    s_error_at = 0;
+}
+
+// The short sounds, with the setting Sounds on: never over the bot's voice, nor into an open microphone, which
+// would take them for speech (the chime that starts a conversation plays before it opens: start_listen).
+void sound(audio::Earcon e) {
+    if (!settings::get().sounds || s_phase == Phase::Speak || audio::capturing() || audio::paused()) return;
+    audio::earcon(e);
+}
+
+// An error, saying what to do about it: until the next touch or ERROR_MS (tick). Two low notes with it.
+void show_error(const std::string& s) {
+    set_status(s, ERROR_MS);
+    s_error_at = now_ms();
+    sound(audio::Earcon::Error);
 }
 
 std::vector<std::string> s_news;  // bots with a task answer waiting (botlink::news), refreshed by tick()
@@ -262,7 +287,7 @@ constexpr const char* SAFE_MODE_HINT = "Restarted after crashing. Assistants are
 
 // The way to assistant p, which isn't allowed: what the access gate asks for, or why there is none in safe mode.
 void show_locked(provider::Provider& p) {
-    if (crash::safe_mode()) set_status(SAFE_MODE_HINT, 5000);
+    if (crash::safe_mode()) show_error(SAFE_MODE_HINT);
     else ext::gate_show_locked(p);
 }
 
@@ -318,15 +343,6 @@ void choose_assistant(const char* title) {
         if (all[i] == &provider::active()) current = (int)i;
     }
     with_ui([&] { ui::show_assistants(title, names, states, current); });
-}
-
-// The quick panel's assistant: with two in the build and the other one signed in, a tap switches to it (its
-// provider::by_name() index); with more, or the other one still to sign in to, the chooser opens (-1).
-int other_assistant() {
-    const auto all = provider::by_name();
-    if (all.size() != 2) return -1;
-    const int other = all[0] == &provider::active() ? 1 : 0;
-    return linked(*all[other]) ? other : -1;
 }
 
 // The settings' pages (ui::set_settings), and what their lists' choices stand for: the light sleep's minutes, the
@@ -397,9 +413,10 @@ void update_settings_view() {
     if (dev) {
         v.volume = st.volume;
         v.brightness = st.brightness;
+        v.text_size = st.text_size;
         v.network = net::connected() ? net::ssid() : "";
         v.networks = s_wifi_names = net::networks();
-        v.pages = {S::Volume, S::Brightness};
+        v.pages = {S::Volume, S::Brightness, S::TextSize};
     }
     v.pages.push_back(S::Speed);
     if (all.size() >= 2 && ext::gate_claims_valid()) {
@@ -425,6 +442,8 @@ void update_settings_view() {
     }
     if (provider::active().scene() == ui::Scene::Bots) v.pages.push_back(S::Words);
     if (dev) v.pages.push_back(S::Interrupt);
+    v.sounds = st.sounds;
+    if (dev) v.pages.push_back(S::Sounds);
     // The provider's voice, as its setup-page field offers it.
     if (voice_choices(&v.voices, &v.voice)) v.pages.push_back(S::Voice);
     if (dev) {
@@ -465,6 +484,7 @@ bool update_quick() {
         q.switchable = false;
         q.wifi = settingslock::guest_wifi();
     }
+    q.arc_labels = !(settings::get().seen & settings::SEEN_PANEL_LABELS);
     if (told && q == shown) return false;
     told = true;
     shown = q;
@@ -478,6 +498,7 @@ void stop_turn() {
     s_turn = 0;
     s_turn_done = s_spoke = false;
     s_bye = false;
+    s_bg_reply = false;
     s_segs.clear();
     s_seg_word = 0;
 }
@@ -490,6 +511,7 @@ void go_idle() {
     s_phase = Phase::Idle;
     s_send_shown = -1;
     with_ui([&] {
+        ui::set_reply_stop(false);
         ui::set_sending(-1);
         ui::set_face(ui::Face::Idle);
         ui::set_status("");
@@ -499,7 +521,7 @@ void go_idle() {
 }
 
 void reset_view() {
-    s_layout_reset_at = s_status_hide_at = 0;
+    s_layout_reset_at = s_status_hide_at = s_error_at = 0;
     const std::string hint = idle_hint();
     with_ui([&] {
         ui::set_layout(ui::Layout::Brief);
@@ -521,13 +543,14 @@ void start_listen(bool first) {
     // Whatever is still in the speaker belongs to a turn that is over (a call dropped mid-reply plays out its last
     // seconds): stop it, or the mic hears the puck itself and the bot answers its own words.
     audio::flush();
-    if (first) audio::chime(true);
+    if (first) audio::earcon(audio::Earcon::Start);  // "I'm listening": whatever the setting Sounds
     stop_turn();
     s_turn = botlink::start(s_bot);
     s_mic_open = !s_muted;
     audio::set_capture(!s_muted);
     s_send_shown = -1;
     with_ui([&] {
+        ui::set_reply_stop(false);
         ui::set_sending(-1);
         ui::set_layout(ui::Layout::Convo);
         ui::set_face(ui::Face::Listen);
@@ -580,10 +603,10 @@ void question_over(bool yes) {
 
 // Any other notice, and none: the setup page's QR is gone, and a question is answered No. Under the LVGL lock, as ui's.
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
-                 bool over_lock = false) {
+                 bool over_lock = false, const std::string& hint = "") {
     ext::setup_qr_hide();
     question_over(false);
-    ui::show_notice(title, body, qr, reveal, over_lock);
+    ui::show_notice(title, body, qr, reveal, over_lock, hint);
 }
 void hide_notice() {
     ext::setup_qr_hide();
@@ -603,13 +626,14 @@ void set_up(provider::Provider& p);
 // fallback.)
 bool preflight() {
     if (!net::connected()) {
-        set_status(net::setup_mode() ? "Finish Wi-Fi setup first" : "Connecting to Wi-Fi…", 3000);
+        if (net::setup_mode()) show_error("Finish Wi-Fi setup first");
+        else set_status("Connecting to Wi-Fi…", 3000);
         return false;
     }
     if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
     provider::Provider& p = provider::active();
     if (guest() && (!allowed(p) || !p.linked())) {  // a sign-in is the owner's (doc/settings-lock.md)
-        set_status("This agent isn't available. Ask the puk's owner", 5000);
+        show_error("This agent isn't available. Ask the puk's owner");
         return false;
     }
     if (!allowed(p)) {
@@ -623,7 +647,7 @@ bool preflight() {
         return false;
     }
     if (!have_bot()) {
-        set_status(p.no_assistant_hint(), 4000);
+        show_error(p.no_assistant_hint());
         return false;
     }
     return true;
@@ -638,8 +662,12 @@ void interrupt() {
 
 void end_turn() {
     ESP_LOGI(TAG, "turn finished (reply played out)");
-    if (s_bye) {  // the bot said goodbye and hung up
+    bool overlay = false;
+    if (!s_bye && !s_bg_reply) with_ui([&] { overlay = ui::overlay_shown(); });
+    if (s_bye || s_bg_reply || overlay) {  // the bot said goodbye, or replied behind an overlay
+        const bool bye = s_bye;
         go_idle();
+        if (bye) sound(audio::Earcon::End);
         return;
     }
     start_listen(false);  // keep listening for a follow-up
@@ -672,12 +700,14 @@ void select_bot(int idx) {
     botlink::set_viewing(s_bot.remote_id);  // task answers for other bots wait for their page (a dot meanwhile)
 }
 
-void fail(const char* msg) {
+// A conversation failed: the error, and under it "Tap to retry" (a tap starts it again), unless retrying can't help
+// (a sign-in that has to be done again: retry false) or the message already says what to do ("try again").
+void fail(const char* msg, bool retry = true) {
     ESP_LOGW(TAG, "%s", msg);
     if (s_convo && !s_convo_replied) s_convo_failed = true;
     go_idle();
     reset_view();
-    set_status(msg, 4000);
+    show_error(retry && !strstr(msg, "again") ? std::string(msg) + "\nTap to retry" : std::string(msg));
 }
 
 // --------------------------------------------------------------- notices ---
@@ -704,28 +734,32 @@ void refresh_notice() {
     }
     s_notice = want;
     {
-        // Setup needs a phone camera: step 1 joins the hotspot (the password is only in the QR), step 2 opens the
-        // setup page. One short line under the QR, as big as the title.
+        // Setup needs a phone camera: step 1 joins the hotspot (the password is in the QR, and a hold shows it for a
+        // laptop), step 2 opens the setup page. One short line under the QR, as big as the title, and one that says
+        // what the hold shows: a tap doesn't close this one.
         if (guest() && !settingslock::guest_wifi()) {  // the hotspot's password only after the settings PIN
             with_ui([&] { show_notice("No Wi-Fi", "Ask the puk's owner", "", ""); });
             apply_brightness();
             return;
         }
         const std::string ap = net::ap_ssid(), pw = net::ap_password();
-        std::string body = "1/2  Scan to connect", reveal;
+        std::string body = "1/2  Scan to connect", reveal = ap + "\n" + (pw.empty() ? "No password" : pw);
+        std::string hint = "Hold for the password";
         std::string qr = "WIFI:T:" + std::string(pw.empty() ? "nopass" : "WPA") + ";S:" + ap + ";P:" + pw + ";;";
         if (const std::string url = net::setup_url(); !url.empty()) {
             qr = url;
             body = "Scan to open setup";
             reveal = url;
+            hint = "Hold for the address";
         } else if (net::ap_clients() > 0) {
             // A phone joined the hotspot. Phones don't reliably open the setup page by themselves,
             // so a second QR opens it in the browser.
             qr = "http://192.168.4.1/";
             body = "2/2  Scan to open setup";
             reveal = qr;
+            hint = "Hold for the address";
         }
-        with_ui([&] { show_notice("the puk setup", body, qr, reveal); });
+        with_ui([&] { show_notice("the puk setup", body, qr, reveal, false, hint); });
         apply_brightness();
     }
 }
@@ -891,7 +925,7 @@ void start_confirm() {
         audio::flush();
     }
     wake_screen();
-    with_ui([] { ui::show_lock(0, "Type the new PIN\nTop button cancels"); });
+    with_ui([] { ui::show_lock(0, "Type the new PIN\nBack/Sleep cancels"); });
 }
 
 void end_confirm(bool on) {
@@ -907,7 +941,6 @@ void end_confirm(bool on) {
 
 // ---- the settings lock (doc/settings-lock.md) ----
 
-void open_settings();
 void show_setup_page_qr();
 bool update_quick();
 void refresh_notice();
@@ -939,7 +972,7 @@ void open_sl_keypad(AfterPin then) {
     s_sl_then = then;
     ESP_LOGI(TAG, "settings lock: the keypad, for the settings PIN");
     const uint32_t wait = settingslock::wait_ms();
-    with_ui([wait] { ui::show_lock(wait, "Settings PIN\nTop button cancels", settingslock::PIN_LEN); });
+    with_ui([wait] { ui::show_lock(wait, "Settings PIN\nBack/Sleep cancels", settingslock::PIN_LEN); });
 }
 
 void close_sl_keypad() {
@@ -956,8 +989,7 @@ void answer_question(bool yes);
 
 void after_owner_pin() {
     if (s_sl_then == AfterPin::Question) answer_question(true);
-    else if (s_sl_then == AfterPin::SetupQr) show_setup_page_qr();
-    else open_settings();
+    else show_setup_page_qr();
 }
 
 // A question's answer (app::ask): it goes from the screen, and the extension hears of it.
@@ -993,7 +1025,7 @@ void start_sl_confirm() {
         audio::flush();
     }
     wake_screen();
-    with_ui([] { ui::show_lock(0, "Type the new settings PIN\nTop button cancels", settingslock::PIN_LEN); });
+    with_ui([] { ui::show_lock(0, "Type the new settings PIN\nBack/Sleep cancels", settingslock::PIN_LEN); });
 }
 
 void end_sl_confirm(bool on) {
@@ -1065,9 +1097,17 @@ void on_pin(const std::string& pin) {
     }
 }
 
+// Two minutes without a touch: the screen dims, and what was over the home screen goes.
+void dim_screen() {
+    s_dim = 1;
+    board::set_brightness(std::min(15, settings::get().brightness));
+    with_ui([] { ui::dimmed(); });
+}
+
 bool wake_screen() {
     s_last_touch = now_ms();
     set_standby(false);
+    s_standby_dark_at = 0;
     if (s_dim == 0) return false;
     lock_if_due();  // before the screen shows what's under the lock
     s_off_at = 0;
@@ -1119,7 +1159,7 @@ void boot_press() {
     if (back) ESP_LOGI(TAG, "BOOT: back");
     else if (s_phase != Phase::Idle) {
         ESP_LOGI(TAG, "BOOT: mute");
-        on_action(ui::Action::CallMute);
+        on_action(ui::Action::Mute);
     } else go_to_sleep();
 }
 
@@ -1137,9 +1177,18 @@ void go_to_sleep() {
     botlink::hang_up();
     s_dim = 2;
     s_off_at = now_ms();
-    board::set_brightness(0);
     set_standby(true);
     lock_if_due();
+    // Off from now on, touches already ignored; the screen goes dark once its card has said how to wake it (tick).
+    with_ui([] { ui::show_standby(true); });
+    s_standby_dark_at = now_ms() + STANDBY_CARD_MS;
+}
+
+// The standby card has been read: the screen dark, and the puk in light sleep when it may.
+void standby_dark() {
+    s_standby_dark_at = 0;
+    with_ui([] { ui::show_standby(false); });
+    board::set_brightness(0);
     if (ext::has_sleep() && settings::get().light_sleep_min > 0 && can_sleep()) doze_enter();
 }
 
@@ -1216,8 +1265,8 @@ void on_tap() {
     }
     switch (s_phase) {
         case Phase::Idle:
-            // Muted (the quick panel's Mute) the conversation starts all the same, with nothing going up: the call's
-            // Mute shows lit, a tap on it to talk. Without the pill (call_buttons off), the badge does that.
+            // Muted, the conversation starts all the same, with nothing going up: the call's Mute shows lit, a tap
+            // on it to talk. Without the pill (call_buttons off), the badge does that.
             if (preflight()) {
                 convo_open();
                 start_listen(true);
@@ -1227,9 +1276,12 @@ void on_tap() {
         // Hang up button does (on_action), or nobody talking for the listen window.
         case Phase::Listen:
             // Send what you said now. (Where the server hears when you've finished, open conversations, it's sent.)
+            // Nothing to send: the face pulses, so the tap is seen to have been felt, and listening goes on.
             if (!open_convo() && s_heard && s_turn) {
                 botlink::commit();
                 to_think();
+            } else {
+                with_ui([] { ui::pulse(); });
             }
             break;
         case Phase::Think:
@@ -1243,13 +1295,13 @@ void on_tap() {
 
 void open_settings();
 
+// Press and hold: the settings. Not during a conversation, where a hand resting on the screen opened them over it;
+// nor for a guest, whose hold used to bring up the owner's keypad (the owner's way in is the top button held 5 s:
+// doc/settings-lock.md).
 void on_long_press() {
     if (keypad_up()) return;
     if (wake_screen()) return;
-    if (guest()) {  // the settings PIN first (doc/settings-lock.md)
-        open_sl_keypad(AfterPin::Settings);
-        return;
-    }
+    if (s_phase != Phase::Idle || guest()) return;
     if (ext::on_long_press()) return;
     open_settings();  // as the quick panel's Settings
 }
@@ -1257,7 +1309,7 @@ void on_long_press() {
 // The settings' pages (the quick panel's Settings, press and hold). The first time ever, a ghost finger shows their
 // two swipes.
 void open_settings() {
-    if (guest()) return;  // the settings PIN first (on_long_press opens its keypad)
+    if (guest()) return;  // the settings PIN first (the top button held 5 s opens its keypad)
     s_wifi_only = false;
     Settings& st = settings::get();
     const bool first = !(st.seen & settings::SEEN_SETTINGS_HINT);
@@ -1344,10 +1396,9 @@ void on_action(ui::Action a) {
     s_last_touch = now_ms();
     switch (a) {
         case ui::Action::Mute:
-        case ui::Action::CallMute:
             s_muted = !s_muted;
-            s_call_muted = s_muted && a == ui::Action::CallMute && s_phase != Phase::Idle;
             ESP_LOGI(TAG, "microphone %s", s_muted ? "off" : "on");
+            if (!s_muted) sound(audio::Earcon::Tick);  // before the mic opens again (below)
             if (s_muted && s_phase == Phase::Listen && !open_convo() && s_heard && s_turn) {  // what you said goes
                 botlink::commit();
                 to_think();
@@ -1365,6 +1416,7 @@ void on_action(ui::Action a) {
                 s_listen_deadline = now_ms() + s_listen_window;
             }
             // (Back on while the bot thinks or speaks: the mic opens when it listens next.)
+            if (s_muted) sound(audio::Earcon::Tick);  // once the mic is closed
             update_quick();
             break;
         case ui::Action::HangUp:
@@ -1372,6 +1424,7 @@ void on_action(ui::Action a) {
             if (s_phase != Phase::Idle) {
                 go_idle();
                 audio::flush();
+                sound(audio::Earcon::End);
             }
             botlink::hang_up();
             reset_view();
@@ -1383,8 +1436,7 @@ void on_action(ui::Action a) {
             if (!ext::gate_claims_valid()) {
                 with_ui([] { ui::close_panel(); });
                 show_locked(provider::active());
-            } else if (const int i = other_assistant(); i >= 0) pick_assistant(i);
-            else if (provider::all().size() >= 2) {
+            } else if (provider::all().size() >= 2) {
                 with_ui([] { ui::close_panel(); });
                 choose_assistant("Assistant");
             }
@@ -1399,8 +1451,8 @@ void on_action(ui::Action a) {
         case ui::Action::Settings:
             open_settings();
             break;
-        case ui::Action::Wifi:  // a guest's Wi-Fi page alone (settings lock, guests can change the Wi-Fi)
-            if (!guest() || !settingslock::guest_wifi()) break;
+        case ui::Action::Wifi:  // the Wi-Fi page alone (panel's network line, or a guest's Wi-Fi button)
+            if (!ext::has_device_controls() || (guest() && !settingslock::guest_wifi())) break;
             with_ui([] { ui::close_panel(); });
             s_wifi_only = true;
             update_settings_view();
@@ -1424,9 +1476,15 @@ void on_setting(ui::Setting which, int v) {
     switch (which) {
         case ui::Setting::Volume: cJSON_AddNumberToObject(o, "volume", v); break;
         case ui::Setting::Brightness: cJSON_AddNumberToObject(o, "brightness", v); break;
+        case ui::Setting::TextSize: {
+            static const char* const NAMES[3] = {"smaller", "normal", "larger"};
+            cJSON_AddStringToObject(o, "text_size", NAMES[std::clamp(v, 0, 2)]);
+            break;
+        }
         case ui::Setting::Speed: cJSON_AddNumberToObject(o, "speed", v / 100.0); break;
         case ui::Setting::Words: cJSON_AddBoolToObject(o, "show_words", v != 0); break;
         case ui::Setting::Interrupt: cJSON_AddBoolToObject(o, "talk_over", v != 0); break;
+        case ui::Setting::Sounds: cJSON_AddBoolToObject(o, "sounds", v != 0); break;
         case ui::Setting::Sleep:
             if (v >= 0 && v < (int)s_sleep_mins.size()) cJSON_AddNumberToObject(o, "light_sleep_min", s_sleep_mins[v]);
             break;
@@ -1505,13 +1563,16 @@ void set_sync(provider::Provider& p, const char* state, const std::string& msg =
 
 void on_link(botlink::Event* ev) {
     if (ev->type == botlink::Event::Incoming) {
-        // The bot speaks up on its own (a task it was given on the call finished): show it as a turn, only while idle
-        // on that bot's page. What the person had open over it goes, the settings or a lesson (ui::make_way), so a
-        // tap stops the bot. Otherwise drop it (the reply is still in the bot's chat) so the call is not left holding a
-        // turn nobody shows; and under a notice (setup, a sign-in, an update), which isn't to be covered.
-        bool room = false;
+        // The bot speaks up on its own (a task it was given on the call finished): play it while idle on that bot's
+        // page. What the person had open over it (settings, quick panel, assistant chooser, or tutorial) stays open,
+        // with a "Tap to stop" pill over it. Under a notice (setup, a sign-in, an update) or the lock, drop it so
+        // the reply stays in its chat.
+        bool room = false, bg = false;
         if (!s_standby && !keypad_up() && s_phase == Phase::Idle && have_bot() && !s_turn && ev->text == s_bot.remote_id)
-            with_ui([&] { room = ui::make_way(); });
+            with_ui([&] {
+                room = !ui::notice_visible() && !ui::lock_shown();
+                bg = room && ui::overlay_shown();
+            });
         if (!room) {
             ESP_LOGI(TAG, "the bot spoke up while %s: left in its chat",
                      s_standby ? "in standby" : keypad_up() ? "locked" : s_phase == Phase::Idle && !s_turn ? "elsewhere" : "busy");
@@ -1521,24 +1582,28 @@ void on_link(botlink::Event* ev) {
             }
             return;
         }
-        ESP_LOGI(TAG, "the bot speaks up on its own");
+        ESP_LOGI(TAG, "the bot speaks up on its own%s", bg ? " (keeping overlay)" : "");
         wake_screen();
         s_turn = ev->turn;
         s_turn_done = s_spoke = false;
+        s_bg_reply = bg;
         s_segs.clear();
         s_seg_word = 0;
         s_phase = Phase::Think;
         s_think_at = now_ms();
         s_layout_reset_at = 0;
-        if (talk_over()) {  // the mic opens too: the person can cut in
+        if (!bg && talk_over()) {  // the mic opens too: the person can cut in
             s_mic_open = true;
             audio::set_capture(true);
         }
-        with_ui([] {
-            ui::set_layout(ui::Layout::Convo);
+        with_ui([bg] {
+            if (!bg) ui::set_layout(ui::Layout::Convo);
             ui::set_face(ui::Face::Think);
-            ui::set_status("");
-            ui::set_user_text("", false);
+            ui::set_reply_stop(bg);
+            if (!bg) {
+                ui::set_status("");
+                ui::set_user_text("", false);
+            }
         });
         return;
     }
@@ -1573,7 +1638,7 @@ void on_link(botlink::Event* ev) {
                     s_mic_open = false;
                 }
                 s_phase = Phase::Speak;
-                s_status_hide_at = 0;
+                s_status_hide_at = s_error_at = 0;
                 s_send_shown = -1;
                 const bool words = settings::get().show_words && provider::active().caps().word_pill;
                 with_ui([&] {
@@ -1602,7 +1667,7 @@ void on_link(botlink::Event* ev) {
             }
             if (s_phase == Phase::Idle) break;
             audio::flush();
-            fail(ev->text.c_str());
+            fail(ev->text.c_str(), !ev->auth);
             break;
         case botlink::Event::Incoming:
             break;  // handled above
@@ -1741,7 +1806,7 @@ void handle(Ev* e) {
         else if (e->kind == Ev::Setting) drop = !(gw && s_wifi_only && e->setting == ui::Setting::Wifi);
         else if (e->kind == Ev::Action) {
             const ui::Action a = (ui::Action)e->i;
-            drop = !(a == ui::Action::Mute || a == ui::Action::CallMute || a == ui::Action::HangUp ||
+            drop = !(a == ui::Action::Mute || a == ui::Action::HangUp ||
                      (gw && (a == ui::Action::Wifi || (a == ui::Action::Setup && s_wifi_only))));
         } else if (e->kind == Ev::Volume) e->i = std::min(e->i, settingslock::max_volume());
         if (drop) {
@@ -1815,9 +1880,17 @@ void handle(Ev* e) {
             settings::get().seen |= settings::SEEN_TUTORIAL;
             settings::save();
             break;
+        case Ev::PanelLabels:
+            settings::get().seen |= settings::SEEN_PANEL_LABELS;
+            settings::save();
+            update_quick();
+            break;
         case Ev::LockTouch:
             s_last_touch = now_ms();
             if (s_dim) wake_screen();  // a finger on the keypad of a dim screen: it only wakes it (ui/lockscreen.cpp)
+            break;
+        case Ev::PinKey:
+            sound(audio::Earcon::Tick);
             break;
         case Ev::Pin:
             on_pin(e->text);
@@ -1883,7 +1956,7 @@ void tick() {
         first_minutes();
     }
 
-    // Jarvis HUD: ONLINE while the voice call is open, STANDBY once it has hung up (told to the UI on change only).
+    // Jarvis HUD: ONLINE while the voice call is open, READY once it has hung up (told to the UI on change only).
     static bool call_shown = false;
     const bool call = botlink::call_open();
     s_call_open = call;
@@ -1897,11 +1970,6 @@ void tick() {
     // Without the pill (the setting call_buttons off: only the top button), a small mic-off badge while muted.
     static bool buttons_shown = false, muted_shown = false, pill_shown = true;
     const bool pill = settings::get().call_buttons;
-    if (buttons_shown && s_phase == Phase::Idle && s_call_muted) {  // the conversation is over: its Mute too
-        ESP_LOGI(TAG, "microphone on (muted in the call that ended)");
-        s_muted = s_call_muted = false;
-        update_quick();
-    }
     if ((s_phase != Phase::Idle) != buttons_shown || s_muted != muted_shown || pill != pill_shown) {
         buttons_shown = s_phase != Phase::Idle;
         muted_shown = s_muted;
@@ -1948,16 +2016,22 @@ void tick() {
         }
         if (!s_heard && s_send_shown >= 0 && s_send_shown < 1) s_listen_deadline = now + s_listen_window;
     }
-    if (s_phase == Phase::Listen && !s_heard && now > s_listen_deadline) {
+    if (s_phase == Phase::Listen && !s_heard && now > s_listen_deadline) {  // nobody spoke: it is over
         go_idle();
+        sound(audio::Earcon::End);
     }
     if (s_phase == Phase::Think && s_turn && !s_turn_done && now - s_think_at > THINK_QUIET_MS) {
         stop_turn();
         fail("No reply, try again");
     }
     if (s_phase == Phase::Idle && s_layout_reset_at && now > s_layout_reset_at) reset_view();
+    if (s_error_at) {  // read: a touch since it came up (not the one that brought it) takes it away
+        uint32_t idle = 0;
+        with_ui([&] { idle = lv_display_get_inactive_time(nullptr); });
+        if (idle + 100 < now - s_error_at) s_status_hide_at = now - 1;  // goes just below
+    }
     if (s_status_hide_at && now > s_status_hide_at) {
-        s_status_hide_at = 0;
+        s_status_hide_at = s_error_at = 0;
         const std::string hint = s_phase == Phase::Idle ? idle_hint() : "";
         with_ui([&] { ui::set_status(hint); });
     }
@@ -1969,16 +2043,13 @@ void tick() {
     const uint32_t inactive = sleep_now - s_last_touch;
     const Settings& st = settings::get();
     const uint32_t off_ms = (ext::has_sleep() && st.light_sleep_min > 0) ? (uint32_t)st.light_sleep_min * 60000u : OFF_MS;
-    if (s_dim == 0 && inactive > std::min(DIM_MS, off_ms)) {
-        s_dim = 1;
-        board::set_brightness(std::min(15, st.brightness));
-        with_ui([] { ui::dimmed(); });
-    }
+    if (s_dim == 0 && inactive > std::min(DIM_MS, off_ms)) dim_screen();
     if (s_dim == 1 && inactive > off_ms) {
         s_dim = 2;
         s_off_at = sleep_now;
         board::set_brightness(0);
     }
+    if (s_standby_dark_at && sleep_now >= s_standby_dark_at) standby_dark();
     if (s_dim == 2) lock_if_due();
     if (s_locked && !screenlock::on()) unlock("the lock was turned off");  // from the setup page, with the PIN
     if (screenlock::pending_ms()) start_confirm();                         // a PIN set on the setup page
@@ -2010,7 +2081,7 @@ void tick() {
                 ESP_LOGI(TAG, "light sleep: woken by %s", touched ? "a tap" : "the bot");
                 wake_screen();
             }
-        } else if (s_dim == 2 && st.light_sleep_min > 0 && can_sleep()) {
+        } else if (s_dim == 2 && !s_standby_dark_at && st.light_sleep_min > 0 && can_sleep()) {
             doze_enter();
         }
         if (st.deep_sleep_min > 0 && now_ms() - s_last_touch > (uint32_t)st.deep_sleep_min * 60000u && can_sleep() &&
@@ -2018,16 +2089,17 @@ void tick() {
             deep_sleep();
     }
 
-    // BOOT button, held 5 s: the way to the setup page. On Wi-Fi, its QR (as the quick panel's Setup); offline, setup
-    // mode with the hotspot QR. A short press sleeps or wakes the puck. In a conversation, a short press mutes and a
-    // 1 s hold hangs up (the pill's red half, or the red circle without the pill, fills as it's held).
+    // BOOT button, held 5 s: the way to the setup page (from 600 ms, "Keep holding for setup" and the hold ring;
+    // letting go cancels without sleeping). On Wi-Fi, its QR (as the quick panel's Setup); offline, setup mode with
+    // the hotspot QR. A short press sleeps or wakes the puck. In a conversation, a short press mutes and a 1 s hold
+    // hangs up (from 300 ms, the bezel ring and the pill's red half / red circle fill as it's held).
     if (board::boot_button_down()) {
         if (!s_boot_down_at) {
             s_boot_down_at = now;
             s_boot_in_call = s_phase != Phase::Idle;
         }
+        const uint32_t held = now - s_boot_down_at;
         if (s_boot_in_call && !s_boot_hung) {
-            const uint32_t held = now - s_boot_down_at;
             if (held >= BOOT_HANG_MS) {
                 s_boot_hung = true;
                 with_ui([] { ui::set_call_hold(-1); });
@@ -2037,13 +2109,20 @@ void tick() {
                 const float p = (float)(held - BOOT_HOLD_SHOWN_MS) / (BOOT_HANG_MS - BOOT_HOLD_SHOWN_MS);
                 with_ui([p] { ui::set_call_hold(p); });
             }
+        } else if (!s_boot_in_call && !s_boot_long && held >= BOOT_SETUP_SHOWN_MS && held < BOOT_SETUP_MS) {
+            wake_screen();
+            if (!keypad_up()) {
+                const float p = (float)(held - BOOT_SETUP_SHOWN_MS) / (BOOT_SETUP_MS - BOOT_SETUP_SHOWN_MS);
+                with_ui([p] { ui::set_boot_hold(p); });
+            }
         }
-        if (!s_boot_long && now - s_boot_down_at > 5000) {
+        if (!s_boot_long && held >= BOOT_SETUP_MS) {
             s_boot_long = true;
+            with_ui([] { ui::set_boot_hold(-1); });
             wake_screen();
             if (keypad_up()) {
                 ESP_LOGI(TAG, "BOOT held 5 s: locked, no setup page");
-            } else if (guest() && !settingslock::guest_wifi()) {
+            } else if (guest()) {  // the owner's one way in on the puck, whatever the guests may change
                 ESP_LOGI(TAG, "BOOT held 5 s: the settings PIN, then the setup page");
                 open_sl_keypad(AfterPin::SetupQr);
             } else {
@@ -2052,10 +2131,13 @@ void tick() {
             }
         }
     } else if (s_boot_down_at) {
+        const uint32_t held = now - s_boot_down_at;
         if (s_boot_in_call) with_ui([] { ui::set_call_hold(-1); });
-        const bool gave_up = s_boot_in_call && now - s_boot_down_at >= BOOT_HOLD_SHOWN_MS;  // a hold to hang up, let go
-        if (gave_up && !s_boot_hung) ESP_LOGI(TAG, "BOOT: let go before hanging up");
-        if (!s_boot_long && !s_boot_hung && !gave_up && now - s_boot_down_at > 30) boot_press();  // short press
+        else with_ui([] { ui::set_boot_hold(-1); });
+        const bool gave_up = s_boot_in_call ? held >= BOOT_HOLD_SHOWN_MS : held >= BOOT_SETUP_SHOWN_MS;
+        if (gave_up && !s_boot_long && !s_boot_hung)
+            ESP_LOGI(TAG, "BOOT: let go before %s", s_boot_in_call ? "hanging up" : "setup");
+        if (!s_boot_long && !s_boot_hung && !gave_up && held > 30) boot_press();  // short press
         s_boot_down_at = 0;
         s_boot_long = s_boot_in_call = s_boot_hung = false;
     }
@@ -2180,6 +2262,7 @@ void on_settings_changed(bool, bool) {
         s_bot.voice = provider::active().voice(s_bot);  // next turn speaks with the new voice
     }
     apply_brightness();
+    with_ui([sz = st.text_size] { ui::set_text_size(sz); });
     audio::set_volume(st.volume);
     audio::set_mic_gain(st.mic_gain);
     audio::set_talk_over(st.talk_over);
@@ -2232,7 +2315,7 @@ void login_task(void* arg) {
                 set_status(who.name + " linked", 4000);
             } else {
                 set_login(who.id, r == provider::LinkResult::Denied ? "denied" : "failed");
-                set_status(who.name + " sign-in failed", 4000);
+                show_error(who.name + " sign-in failed");
             }
         });
     }
@@ -2465,7 +2548,9 @@ void start(bool setup_mode) {
         post(e);
     };
     cb.on_tutorial = [] { post(new Ev{Ev::Tutorial}); };
+    cb.on_panel_labels = [] { post(new Ev{Ev::PanelLabels}); };
     cb.on_lock_touch = [] { post(new Ev{Ev::LockTouch}); };
+    cb.on_pin_key = [] { post(new Ev{Ev::PinKey}); };
     cb.on_pin = [](const std::string& pin) {
         Ev* e = new Ev{Ev::Pin};
         e->text = pin;
@@ -2477,6 +2562,7 @@ void start(bool setup_mode) {
         post(e);
     };
     with_ui([&] {
+        ui::set_text_size(settings::get().text_size);
         ui::set_page_style(provider::active().page_style());
         ui::set_scene(provider::active().scene(), provider::active().custom_scene());
         ui::init(cb);
@@ -2602,7 +2688,8 @@ bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::str
     ::run_on_app([&] {
         if (only_if_awake && (s_standby || s_dim || s_phase != Phase::Idle)) return;
         if (!net::connected()) {  // asked for: say why not
-            if (!only_if_awake) set_status(net::setup_mode() ? "Finish Wi-Fi setup first" : "Connecting to Wi-Fi…", 3000);
+            if (!only_if_awake && net::setup_mode()) show_error("Finish Wi-Fi setup first");
+            else if (!only_if_awake) set_status("Connecting to Wi-Fi…", 3000);
             return;
         }
         wake_screen();
@@ -2658,6 +2745,10 @@ bool ask(int id, const std::string& title, const std::string& body, bool owner_o
 
 void set_status_message(const std::string& text, uint32_t hide_ms) {
     ::run_on_app([&] { set_status(text, hide_ms); });
+}
+
+void show_error_message(const std::string& text) {
+    ::run_on_app([&] { show_error(text); });
 }
 
 void refresh_quick() {
@@ -2716,6 +2807,12 @@ void trigger_button() {
 
 void trigger_sleep() {
     ::run_on_app([] { go_to_sleep(); });
+}
+
+void trigger_dim() {
+    ::run_on_app([] {
+        if (s_dim == 0) dim_screen();
+    });
 }
 
 void trigger_action(ui::Action a) {

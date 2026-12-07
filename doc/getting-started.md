@@ -63,7 +63,7 @@ Optionally paste an **xAI API key** on Grok Bot's page for classic STT/TTS fallb
 
 | Problem | Fix |
 |---|---|
-| `thepuk-XXXX` hotspot doesn't appear | Hold **BOOT** for 5 s while offline to reopen setup mode. |
+| `thepuk-XXXX` hotspot doesn't appear | Hold **Back/Sleep** (the board's BOOT) for 5 s while offline to reopen setup mode. |
 | Puk can't join Wi-Fi | Confirm the network is 2.4 GHz and the password is correct. After 60 s without reaching a saved network, the puk reopens `thepuk-XXXX`. |
 | `thepuk.local` doesn't load | Swipe down from the top, tap **Setup**, and scan the QR code to open the puk's IP directly on the same LAN. |
 | "Couldn't start the voice call" | Try again, or add an xAI API key on Grok Bot's page for STT/TTS fallback. |

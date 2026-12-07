@@ -1,11 +1,16 @@
 // The settings (ui.h show_settings), opened by the quick panel's Settings or press and hold: a list of them, then one
 // setting's page. They open on the list, a drum of the settings' names: a vertical swipe rolls it, the drum following
 // the finger one step per 62 px, a tap on the upper or lower third steps it, and a tap on the one in the middle opens
-// its page. A page is the same drum with the setting's values on it, rolled and stepped the same way. A value applies
+// its page. A page is the same drum with the setting's values on it, rolled and stepped the same way; level pages
+// (Volume, Brightness, Speech speed) put higher values above and lower below, with + / - marks, so tapping the upper
+// third raises and the drum follows a dragging finger. A value applies
 // (on_setting, which the app sends through the setup page's own path, and saves) at a tap's step and when a rolling
-// finger lifts: a drag saves once. The Assistant and Wi-Fi pages ask first (QUIET_MS), then show "Activating" or
-// "Joining" until the app has switched. The volume and the brightness follow the finger meanwhile, as the quick
-// panel's arcs do (on_volume, on_brightness). Restart, which can't be undone, asks with the same No and Yes.
+// finger lifts: a drag saves once. The Assistant and Wi-Fi pages only show the choice rolled to, and ask when it is
+// tapped, then show "Activating" or "Joining" until the app has switched. The volume and the brightness follow the
+// finger meanwhile, as the quick panel's arcs do (on_volume, on_brightness). Restart, which can't be undone, asks too.
+// A question's two buttons are paint's answers, as a notice's question has them, but say what they do: Cancel, and
+// Join, Switch, Set up, On your phone (a purchase), Add or Restart. During a conversation, joining a network or
+// switching to another assistant ends it, and the question says so ("End call and join Office?").
 // A sideways swipe, either way, goes back (go_back()): from a page to the list, from the list out of the settings.
 // The chevron at the left edge says so, and a tap on it does the same, as does the top button's short press (ui.h
 // back()). A finger held still leaves them from anywhere (the top says "Hold to close" and a ring fills round the
@@ -47,14 +52,16 @@ struct Def {
 const Def DEFS[] = {
     {ui::Setting::Volume, "Volume", Icon::Speaker, Kind::Level, VIOLET, 0, 100, 10, nullptr},
     {ui::Setting::Brightness, "Brightness", Icon::Sun, Kind::Level, VIOLET, 5, 100, 10, nullptr},
+    {ui::Setting::TextSize, "Text size", Icon::TextSize, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Speed, "Speech speed", Icon::Speed, Kind::Level, VIOLET, 70, 150, 10, nullptr},
     {ui::Setting::Assistant, "Assistant", Icon::Bot, Kind::List, VIOLET, 0, 0, 0, nullptr},
     // The known networks in range, the joined one chosen, its signal as the page's icon; the last of the list is Add
     // with phone: a new one needs a password, so it is added from there (the setup QR).
     {ui::Setting::Wifi, "Wi-Fi", Icon::Wifi, Kind::List, VIOLET, 0, 0, 0, nullptr},
-    {ui::Setting::Sleep, "Sleep after", Icon::Moon, Kind::List, VIOLET, 0, 0, 0, nullptr},
+    {ui::Setting::Sleep, "Light sleep", Icon::SleepTimer, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Words, "Show words", Icon::Words, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Interrupt, "Interrupt by voice", Icon::Mic, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    {ui::Setting::Sounds, "Sounds", Icon::Note, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Voice, "Voice", Icon::Voice, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::SetupPage, "Setup page", Icon::Qr, Kind::Action, VIOLET, 0, 0, 0, "Show QR"},
     // Optional extension action page (labels supplied in SettingsView::extra_*).
@@ -71,23 +78,26 @@ constexpr uint32_t SLIDE_MS = 260;      // the list giving way to a page, or com
 constexpr uint32_t ROLL_MS = 140;       // the drum settling by one value
 constexpr uint32_t DEMO_MS = 4000;      // the ghost finger
 constexpr int SLOP = 12;                // a press that moves less than this is a tap
-constexpr int SWIPE_PX = 40;            // sideways this far, the finger lifting goes back (as it changes bot at home)
+constexpr int SWIPE_PX = 40;            // sideways this far, the finger lifting goes back
 constexpr float ROLL_PX = 62;           // the drum: one value per this much of a vertical drag
 constexpr int MAX_PAGES = 16;
 // The Assistant and Wi-Fi pages. Switching is costly (the call hung up; another screen and maybe a sign-in, or the
-// link dropped for a while), so rolling their drum only shows a choice: left alone this long, tapped, or when you
-// go back, it asks; untouched, the question goes away (Restart's too).
-constexpr uint32_t QUIET_MS = 1500;
+// link dropped for a while), so rolling their drum only shows a choice, with what a tap does under it (HINT_Y): a tap
+// on it asks, and going back leaves it. A question left this long goes away (Restart's too): a No.
 constexpr uint32_t ASK_MS = 8000;
 constexpr uint32_t BUSY_SEND_MS = 60;    // "Activating" is on screen before the app starts switching
 constexpr uint32_t BUSY_MIN_MS = 700;    // and stays long enough to read
 constexpr uint32_t BUSY_MAX_MS = 15000;  // the app never said: the drum shows the one in use again
 constexpr uint32_t JOIN_MAX_MS = 25000;  // the same for a network: a join takes up to 20 s (net.cpp)
+constexpr uint32_t FAILED_MS = 8000;     // a join or a switch that didn't happen says so this long, or until a touch
+constexpr float FAILED_Y = CY - 124;     // that line, over the drum
 const char* const ADD_NETWORK = "Add with phone";  // the Wi-Fi list's last: not a network, the way to add one
 
 // A setting's name, straight along the bottom: slides with its page and fades out as it goes.
-constexpr float TITLE_Y = 376;
+constexpr float TITLE_Y = 388;
 constexpr float TOP_Y = 60;  // the setting's icon, at the top
+constexpr float HINT_Y = 342;  // "Tap to switch", under the drum's next value
+constexpr float ANSWER_Y = CY + 62;  // a question's two buttons (answers_of)
 // The way out from anywhere without a swipe (lab: wizard-a-hold): a finger held still. After HOLD_MS a chip at the
 // top says "Hold to close" and a ring fills round the bezel for FILL_MS, then they close; moving or lifting before
 // that cancels it, and that lift is no tap. A finger that has rolled the drum or swiped never becomes a hold, however
@@ -104,9 +114,23 @@ std::vector<std::string> s_names;  // their names: the list's choices
 int s_at = 0;             // the setting chosen in the list; with its page open, that one
 bool s_in = false;        // its page is open (always, when there is no list: listed())
 float s_pos = 0;          // 0: the list shows .. 1: the page, as one slides over to the other
+float s_slide_from = 0;   // where the current slide began
+float s_slide_t = 1;      // 0..1 progress along SLIDE_MS, eased out into s_pos
 float s_frac = 0;         // the drum under the finger between two values (0.4: 40% of the way to the next); settles to 0
+float s_roll_from = 0;    // where the current settle began
+float s_roll_t = 1;       // 0..1 progress along ROLL_MS, eased out into s_frac
 uint32_t s_ticked_at = 0, s_touched_at = 0, s_demo_at = 0;
 int s_drawn_wifi = -1;    // the Wi-Fi page's signal, as drawn
+
+// Cubic ease-out: fast start, gentle stop, no overshoot.
+float ease_out(float t) {
+    t = 1.0f - std::clamp(t, 0.0f, 1.0f);
+    return 1.0f - t * t * t;
+}
+void snap_slide(float pos) { s_pos = s_slide_from = pos; s_slide_t = 1; }
+void start_slide(bool in) { s_in = in; s_slide_from = s_pos; s_slide_t = 0; }
+void snap_roll(float frac = 0) { s_frac = s_roll_from = frac; s_roll_t = 1; }
+void settle_roll() { s_roll_from = s_frac; s_roll_t = 0; }
 
 // The finger.
 // Side: a sideways swipe, which goes back when it lifts. Spent: the top button went back under the finger, and the
@@ -121,12 +145,15 @@ int s_roll_base = 0;      // the value when the roll started
 int s_roll_steps = 0;     // the steps it has applied
 
 // The choice of the page open (the Assistant's or the Wi-Fi's: asks()) while it isn't the one in use: shown, then
-// asked about, then activating or joining.
+// asked about once tapped, then activating or joining.
 int s_pick = -1;          // -1: none
-uint32_t s_pick_at = 0;   // when it was last changed
+int s_answer_lit = -1;  // the question's button a finger is down on, drawn pressed (-1: none)
 uint32_t s_ask_at = 0;    // the page open asks No or Yes since (0: not): "Switch to ...?", "Restart the puk?"
 uint32_t s_busy_at = 0;   // activating since (0: not)
 bool s_busy_sent = false; // the app was given it (on_setting)
+// Activating or joining ended without it: what happened, over the drum, which shows the one still in use.
+std::string s_failed;
+uint32_t s_failed_at = 0;
 // The Wi-Fi page's list, from s_v (build_wifi): the known networks in range and ADD_NETWORK; without a network joined,
 // what the Wi-Fi is doing comes first and is the one chosen (network()). s_pick_name: the network picked, by name,
 // as the list changes under it (a scan's result, the link dropping while it joins).
@@ -166,6 +193,7 @@ int get(ui::Setting s) {
     switch (s) {
         case ui::Setting::Volume: return s_v.volume;
         case ui::Setting::Brightness: return s_v.brightness;
+        case ui::Setting::TextSize: return s_v.text_size;
         case ui::Setting::Speed: return s_v.speed;
         case ui::Setting::Assistant: return chosen(s, s_v.assistant);
         case ui::Setting::Wifi: return chosen(s, s_wifi_at);
@@ -173,6 +201,7 @@ int get(ui::Setting s) {
         case ui::Setting::Voice: return s_v.voice;
         case ui::Setting::Words: return s_v.words;
         case ui::Setting::Interrupt: return s_v.interrupt;
+        case ui::Setting::Sounds: return s_v.sounds;
         default: return 0;
     }
 }
@@ -181,12 +210,14 @@ void put(ui::SettingsView& v, ui::Setting s, int x) {
     switch (s) {
         case ui::Setting::Volume: v.volume = x; break;
         case ui::Setting::Brightness: v.brightness = x; break;
+        case ui::Setting::TextSize: v.text_size = x; break;
         case ui::Setting::Speed: v.speed = x; break;
         case ui::Setting::Assistant: v.assistant = x; break;
         case ui::Setting::Sleep: v.sleep_at = x; break;
         case ui::Setting::Voice: v.voice = x; break;
         case ui::Setting::Words: v.words = x != 0; break;
         case ui::Setting::Interrupt: v.interrupt = x != 0; break;
+        case ui::Setting::Sounds: v.sounds = x != 0; break;
         default: break;
     }
 }
@@ -196,7 +227,9 @@ int value(const Def& d) { return &d == &LIST ? s_at : get(d.id); }
 
 const std::vector<std::string>* options(const Def& d) {
     if (&d == &LIST) return &s_names;
+    static const std::vector<std::string> TEXT_SIZES = {"Smaller", "Normal", "Larger"};
     switch (d.id) {
+        case ui::Setting::TextSize: return &TEXT_SIZES;
         case ui::Setting::Assistant: return &s_v.assistants;
         case ui::Setting::Wifi: return &s_wifi;
         case ui::Setting::Sleep: return &s_v.sleep;
@@ -303,30 +336,89 @@ ui::AssistantState assistant_state(int x) {
     return x >= 0 && x < (int)s_v.assistants_state.size() ? s_v.assistants_state[x] : ui::AssistantState::Active;
 }
 
+// What a tap on the choice x shown does: the question's first words (drum_ask), the line under the drum (hint()), and
+// the question's Yes. A purchase is made on the phone (the setup page's QR), so its Yes says where, not "Buy".
+struct Verb {
+    const char *ask, *hint, *yes;
+};
+Verb verb(const Def& d, int x) {
+    if (confirms(d)) return {d.title, nullptr, d.button};
+    if (adding()) return {"A new network", "Tap to add", "Add"};
+    const bool ends = ui::in_conversation();  // the call hangs up as the puk joins or switches (app.cpp)
+    if (d.id == ui::Setting::Wifi) return {ends ? "End call and join" : "Join", "Tap to join", "Join"};
+    switch (assistant_state(x)) {
+        case ui::AssistantState::Available: return {"Set up", "Tap to set up", "Set up"};
+        case ui::AssistantState::Unavailable: return {"Buy", "Tap to buy", "On your phone"};
+        default: return {ends ? "End call and switch to" : "Switch to", "Tap to switch", "Switch"};
+    }
+}
+// The question's buttons: Cancel, and what Yes does.
+Answers answers_of(const Def& d) { return {"Cancel", verb(d, s_pick).yes}; }
+
 void drum_ask(Painter& p, const Def& d) {
     const bool wifi = d.id == ui::Setting::Wifi, action = confirms(d);
     const std::string name = action ? "the puk" : wifi ? s_pick_name : shown(d, s_pick);
     if (s_busy_at) {
         p.arc(CX, CY - 16, 40, 6, 0, 360, G3);
         p.arc(CX, CY - 16, 40, 6, spin(), spin() + 90, d.color);
-        const std::string s = fit(p, (wifi ? "Joining " : "Activating ") + name + "\xE2\x80\xA6", 320);
+        const char* doing = wifi ? "Joining " : "Activating ";
+        const std::string s = doing + fit_ends(p, name, 320 - p.text_w(doing) - p.text_w("\xE2\x80\xA6")) + "\xE2\x80\xA6";
         p.text(CX, CY + 56, s.c_str(), G1);
         return;
     }
-    const ui::AssistantState ast = wifi || action ? ui::AssistantState::Active : assistant_state(s_pick);
-    const char* prompt = action                                   ? d.title
-                         : adding()                               ? "A new network"
-                         : wifi                                   ? "Join"
-                         : ast == ui::AssistantState::Available   ? "Set up"
-                         : ast == ui::AssistantState::Unavailable ? "Buy"
-                                                                  : "Switch to";
-    p.text(CX, CY - 72, prompt, G1);
-    const std::string q = fit(p, name + "?", 330, &font_rsvp_38);
-    p.text(CX, CY - 28, q.c_str(), WHITE, &font_rsvp_38);
-    p.rect(CX - 124, CY + 22, 114, 72, 36, G3);
-    p.text(CX - 67, CY + 58, "No", WHITE, &font_rsvp_38);
-    p.rect(CX + 10, CY + 22, 114, 72, 36, d.color);
-    p.text(CX + 67, CY + 58, "Yes", d.color == RED ? WHITE : BLACK, &font_rsvp_38);
+    const int lh = text_line_h(), big_h = text_line_h(&font_rsvp_38);
+    const std::string q = name + "?";
+    const float q_bot = ANSWER_Y - ANSWER_H / 2.0f - 14.0f;
+    float q_top;
+    if (p.text_w(q.c_str(), &font_rsvp_38) <= 330) {
+        q_top = q_bot - big_h;
+        p.text(CX, q_top + big_h / 2.0f, q.c_str(), WHITE, &font_rsvp_38);
+    } else {
+        const std::string wrapped = two_lines(p, q, 330);
+        const float q_h = wrapped.find('\n') != std::string::npos ? 2.0f * lh : (float)lh;
+        q_top = q_bot - q_h;
+        p.text(CX, q_top + q_h / 2.0f, wrapped.c_str(), WHITE);
+    }
+    p.text(CX, q_top - 8.0f - lh / 2.0f, verb(d, s_pick).ask, G1);
+    p.answers(CX, ANSWER_Y, d.color, answers_of(d), s_answer_lit);
+}
+
+// A choice too long for the drum's middle row (a network's name can be 32 letters) scrolls in it, so both ends are
+// seen: still at its start a moment, along to its end at SCROLL_PX_S, still there, and back to the start. Moving
+// (the drum rolling) it is cut. s_scrolls: one is drawn scrolling (tick redraws the row).
+constexpr float ROW_W = 340, SCROLL_PX_S = 40;
+constexpr uint32_t SCROLL_REST_MS = 1200;
+bool s_scrolls = false;
+uint32_t s_scroll_at = 0;
+std::string s_scroll_text;
+void row_scroll(Painter& p, const std::string& s, float y, uint32_t c, const lv_font_t* f, bool scroll) {
+    if (!scroll) {
+        p.text(CX, y, fit(p, s, ROW_W, f).c_str(), c, f);
+        return;
+    }
+    if (s != s_scroll_text) {
+        s_scroll_text = s;
+        s_scroll_at = lv_tick_get();
+    }
+    s_scrolls = true;
+    const float over = (float)p.text_w(s.c_str(), f) - ROW_W + 6;  // its last letter whole, a little inside the edge
+    const uint32_t run = (uint32_t)(over * 1000 / SCROLL_PX_S);
+    uint32_t t = lv_tick_elaps(s_scroll_at) % (2 * SCROLL_REST_MS + run);
+    const float off = t < SCROLL_REST_MS ? 0 : t < SCROLL_REST_MS + run ? over * (t - SCROLL_REST_MS) / run : over;
+    const lv_area_t old = p.clip(p.ox + CX - ROW_W / 2, y - 30, p.ox + CX + ROW_W / 2, y + 30);
+    p.text(CX - ROW_W / 2 - off, y, s.c_str(), c, f, 255, -1);
+    p.unclip(old);
+}
+void redraw_row() {
+    if (!s_obj) return;
+    const lv_area_t a = {(int)(CX - ROW_W / 2) - 2, CY - 30, (int)(CX + ROW_W / 2) + 2, CY + 30};
+    lv_obj_invalidate_area(s_obj, &a);
+}
+
+// Under another assistant or network shown, once the drum has settled: "Tap to switch", "Tap to join".
+void hint(Painter& p, const Def& d) {
+    if (!asks(d) || &d != &cur() || s_pick < 0 || s_frac != 0 || s_axis == Axis::Roll) return;
+    p.text(CX, HINT_Y, verb(d, s_pick).hint, LILAC);
 }
 
 // The list or a page: its icon at the top and its drum (a button, for an action).
@@ -340,10 +432,16 @@ void drum_content(Painter& p, const Def& d) {
         }
     }
     if (asking(d)) return drum_ask(p, d);
+    if (&d == &cur() && s_failed_at && asks(d)) {
+        const std::string s = fit(p, s_failed, 300);
+        p.text(CX, FAILED_Y, s.c_str(), RED);
+    }
     if (d.kind == Kind::Action) {
         const char* label = d.id == ui::Setting::Extra ? s_v.extra_button.c_str() : d.button;
-        // A label too long for the 38 px letters at the button's width takes the 24 px ones.
-        const lv_font_t* f = p.text_w(label, &font_rsvp_38) <= 220 ? &font_rsvp_38 : &font_ui_24;
+        // A label too long for the 38 px letters at the button's width takes text_font() (or 24 px if still wider).
+        const lv_font_t* f = p.text_w(label, &font_rsvp_38) <= 220 ? &font_rsvp_38
+                             : p.text_w(label, text_font()) <= 260 ? text_font()
+                                                                   : &font_ui_24;
         const float w = std::max(200.0f, p.text_w(label, f) + 64.0f);
         p.rect(CX - w / 2, CY - 44, w, 88, 44, d.color);
         p.text(CX, CY, label, d.color == RED ? WHITE : BLACK, f);
@@ -353,26 +451,29 @@ void drum_content(Painter& p, const Def& d) {
         p.text(CX, CY + 84, under.c_str(), G1);
         return;
     }
-    // Levels in the 96 px digits, lists and on/off as a drum of words.
+    // Levels in the 96 px digits (higher above, lower below, with + / - marks), lists and on/off as a drum of words.
     const bool big = d.kind == Kind::Level;
-    const float pitch = big ? 80 : 62, frac = frac_of(d);
+    const float pitch = big ? 80.0f : std::max(62.0f, (float)text_line_h() + 30.0f);
+    const float frac = frac_of(d), sign = big ? -1.0f : 1.0f;
     const int v = value(d);
     for (int k = -2; k <= 2; k++) {
         int x;
         if (!shifted(d, v, k, &x)) continue;
         std::string s = shown(d, x);
-        // The next value is below, as on a phone's picker: the drum follows the finger, so a swipe up brings it.
-        const float dd = std::fabs(k - frac), y = CY + (k - frac) * pitch;
-        // Assistant states: Active = plain, Available = leading gear, Unavailable = leading cart+.
+        // For lists the next value sits below (like a phone's picker); for levels higher sits above so up is more.
+        const float dd = std::fabs(k - frac), y = CY + sign * (k - frac) * pitch;
+        // Assistant states: Active = plain, Available = leading wrench (not set up yet), Unavailable = leading cart+.
         const ui::AssistantState ast = d.id == ui::Setting::Assistant ? assistant_state(x) : ui::AssistantState::Active;
         const bool has_ic = d.id == ui::Setting::Assistant && ast != ui::AssistantState::Active;
-        const Icon ic = ast == ui::AssistantState::Unavailable ? Icon::CartAdd : Icon::Gear;
+        const Icon ic = ast == ui::AssistantState::Unavailable ? Icon::CartAdd : Icon::Wrench;
         // A list's choice is cut to the room inside the round edge: a network's name can be 32 letters.
         if (dd < 0.5f) {
             const uint32_t c = ast == ui::AssistantState::Unavailable ? G1 : d.kind == Kind::Toggle && x ? MINT : WHITE;
-            // A setting's name too long for the 38 px letters takes the 24 px ones, whole.
-            const bool small = &d == &LIST && p.text_w(s.c_str(), &font_rsvp_38) > 340;
-            const lv_font_t* f = big ? &font_ui_96 : small ? &font_ui_24 : &font_rsvp_38;
+            // A setting's name too long for the 38 px letters takes text_font() (or 24 px if still wider), whole.
+            const lv_font_t* f = big ? &font_ui_96
+                                 : &d == &LIST && p.text_w(s.c_str(), &font_rsvp_38) > 366
+                                     ? (p.text_w(s.c_str(), text_font()) <= 350 ? text_font() : &font_ui_24)
+                                     : &font_rsvp_38;
             if (has_ic) {
                 constexpr float isz = 24.0f, gap = 8.0f;
                 s = fit(p, s, 340 - isz - gap, f);
@@ -381,28 +482,41 @@ void drum_content(Painter& p, const Def& d) {
                 icon(p, ic, left + isz / 2, y, isz, G1, BLACK, 255);
                 p.text(left + isz + gap, y, s.c_str(), c, f, 255, -1);
             } else {
-                if (d.kind == Kind::List) s = fit(p, s, 340, f);
-                p.text(CX, y + (big ? 4 : 0), s.c_str(), c, f);
+                if (d.kind == Kind::List && p.text_w(s.c_str(), f) > ROW_W) {
+                    row_scroll(p, s, y, c, f, &d == &cur() && s_frac == 0);
+                } else {
+                    p.text(CX, y + (big ? 4 : 0), s.c_str(), c, f);
+                }
             }
         } else if (dd < 1.6f) {
-            const int o = (int)lerp(210, 60, (dd - 0.5f) / 1.1f);
+            // Neighbours dim more as text grows so the 38 px bold choice in the middle always dominates.
+            const int o = (int)lerp(text_size() >= 2 ? 175.0f : 205.0f, 50.0f, (dd - 0.5f) / 1.1f);
             if (has_ic) {
                 constexpr float isz = 16.0f, gap = 8.0f;
                 s = fit(p, s, 340 - isz - gap);
                 const float total = isz + gap + (float)p.text_w(s.c_str());
                 const float left = CX - total / 2;
-                icon(p, ic, left + isz / 2, y, isz, G1, BLACK, o);
-                p.text(left + isz + gap, y, s.c_str(), G1, &font_ui_24, o, -1);
+                icon(p, ic, left + isz / 2, y, isz, G2, BLACK, o);
+                p.text(left + isz + gap, y, s.c_str(), G2, text_font(), o, -1);
             } else {
-                if (d.kind == Kind::List) s = fit(p, s, 340);
-                p.text(CX, y, s.c_str(), G1, &font_ui_24, o);
+                if (d.kind == Kind::List) s = fit_ends(p, s, 340);  // names that differ at their end stay apart
+                p.text(CX, y, s.c_str(), G2, text_font(), o);
             }
         }
     }
-    if (!big) {
+    if (big) {
+        const bool can_up = v < d.hi, can_dn = v > d.lo;
+        constexpr float r = 7.0f, w = 2.5f, py = 110.0f, my = 345.0f;
+        const uint32_t uc = can_up ? G2 : G4, dc = can_dn ? G2 : G4;
+        const int uo = can_up ? 210 : 120, dop = can_dn ? 210 : 120;
+        p.line(CX - r, py, CX + r, py, w, uc, uo);
+        p.line(CX, py - r, CX, py + r, w, uc, uo);
+        p.line(CX - r, my, CX + r, my, w, dc, dop);
+    } else {
         p.rect(CX - 70, CY - 33, 140, 2, 1, G3);
         p.rect(CX - 70, CY + 31, 140, 2, 1, G3);
     }
+    hint(p, d);
 }
 
 // A setting's name along the bottom (the list's: Settings), off screens from the middle.
@@ -410,7 +524,10 @@ void drum_title(Painter& p, const Def& d, float off) {
     const float o = 1 - std::fabs(off);
     const bool own = &d != &LIST && (s_one || d.id == ui::Setting::Extra);  // the chooser's, the extension's
     const char* t = !own ? d.title : s_one ? s_one_title.c_str() : s_v.extra_title.c_str();
-    if (o > 0) p.text(CX + off * W, TITLE_Y, t, G1, &font_ui_24, (int)(255 * o));
+    if (o > 0) {
+        const std::string lbl = fit(p, t, 2.0f * chord(TITLE_Y + text_line_h() / 2.0f, 16));
+        p.text(CX + off * W, TITLE_Y, lbl.c_str(), G1, text_font(), (int)(255 * o));
+    }
 }
 
 // A finger held still: "Hold to close" in the icon's place and the ring filling round the bezel. None while the
@@ -419,12 +536,12 @@ void draw_hold(Painter& p) {
     const float h = hold();
     if (h < 0) return;
     const char* s = "Hold to close";
-    const float y = TOP_Y, w = p.text_w(s) + 58, x0 = CX - w / 2;
-    p.rect(x0, y - 18, w, 36, 18, CHIP);
+    const float y = TOP_Y, ch = (float)std::max(36, text_line_h() + 10);
+    const float w = p.text_w(s) + 58, x0 = CX - w / 2;
+    p.rect(x0, y - ch / 2, w, ch, ch / 2, CHIP);
     p.cross(x0 + 22, y, 11, 3, G1);
-    p.text(x0 + 38, y, s, WHITE, &font_ui_24, 255, -1);
-    p.arc(CX, CY, 227, 6, 0, 360, G5);
-    if (h > 0) p.arc(CX, CY, 227, 6, 270, 270 + 360 * h, LILAC);
+    p.text(x0 + 38, y, s, WHITE, text_font(), 255, -1);
+    p.hold_ring(h);
 }
 
 void draw_cb(lv_event_t* e) {
@@ -433,6 +550,7 @@ void draw_cb(lv_event_t* e) {
 #endif
     Painter p{lv_event_get_layer(e)};
     p.fill(BLACK);
+    s_scrolls = false;
     if (!s_n) return;
     // The list goes off to the left as the page comes in from the right, and back.
     if (s_pos < 1) {
@@ -463,7 +581,7 @@ void redraw() {
 // The value changed alone: what shows it, not the screen.
 void redraw_value() {
     if (!s_obj) return;
-    const lv_area_t a = {60, 90, W - 61, 376};
+    const lv_area_t a = {50, 82, W - 51, 370};
     lv_obj_invalidate_area(s_obj, &a);
 }
 // The page's icon alone (the Wi-Fi page's is the signal).
@@ -479,14 +597,14 @@ void redraw_icon() {
 void show_value(const Def& d, int v) {
     if (&d == &LIST) {
         s_at = v;
-    } else if (asks(d)) {  // only shown: asked about once left alone (tick)
+    } else if (asks(d)) {  // only shown: asked about once tapped (tap)
         s_pick = v == in_use(d) ? -1 : v;
-        s_pick_at = lv_tick_get();
         s_pick_name = s_pick >= 0 && d.id == ui::Setting::Wifi ? s_wifi[s_pick] : std::string();
     } else {
         put(s_v, d.id, v);
     }
-    redraw_value();
+    if (d.id == ui::Setting::TextSize) redraw();
+    else redraw_value();
 }
 void apply(const Def& d) {
     if (&d == &LIST || asks(d)) return;  // nothing to apply; after the question (answer)
@@ -495,7 +613,7 @@ void apply(const Def& d) {
 
 void ask() {
     s_ask_at = lv_tick_get();
-    s_frac = 0;
+    snap_roll();
     redraw();
 }
 // Yes: activating or joining, until the app has switched (tick); Add with phone: the setup page's QR, at once;
@@ -526,18 +644,21 @@ void forget_pick() {
     s_ask_at = s_busy_at = 0;
 }
 
-// Under a rolling finger: the volume and the brightness follow it, unsaved (applied when it lifts).
+// Under a rolling finger: volume, brightness and text size follow it, unsaved (applied when it lifts).
 void follow(const Def& d, int v) {
     const ui::Callbacks& cb = ui::callbacks();
     if (d.id == ui::Setting::Volume && cb.on_volume) cb.on_volume(v);
     if (d.id == ui::Setting::Brightness && cb.on_brightness) cb.on_brightness(v);
+    if (d.id == ui::Setting::TextSize) ui::set_text_size(v);
 }
 
 // The finger that rolled the drum has gone (lifted, or the settings closed under it): its value applies.
 void end_roll() {
     if (s_axis != Axis::Roll) return;
     s_axis = Axis::None;
+    settle_roll();
     if (value(cur()) != s_roll_base) apply(cur());
+    redraw_value();  // what a tap does, under a choice the drum stopped on (hint)
 }
 
 // One step that way, the drum rolling into it.
@@ -548,27 +669,29 @@ void step(int dir) {
     show_value(d, v);
     apply(d);
     s_frac = -(float)dir;
+    settle_roll();
 }
 
 // The setting chosen in the list, tapped: its page.
 void enter() {
-    s_in = true;
-    s_frac = 0;
+    start_slide(true);
+    snap_roll();
     redraw();
 }
 
 // A sideways swipe (or a tap on the chevron, or the top button): back to the list, and from the list, or a page that
-// has none, out of the settings. With another assistant or network shown it is asked about here first; past a
-// question, the answer is No.
+// has none, out of the settings. Another assistant or network only shown is left, the one in use still in use; past
+// a question, the answer is No.
 void go_back() {
     if (s_ask_at) answer(false);
-    else if (s_pick >= 0) return ask();
+    forget_pick();
+    s_failed_at = 0;
     if (!s_in || !listed()) {
         wizard::close();
         return;
     }
-    s_in = false;
-    s_frac = 0;
+    start_slide(false);
+    snap_roll();
     redraw();
 }
 
@@ -594,22 +717,24 @@ void act(const Def& d) {
 
 void tap(lv_point_t pt) {
     const Def& d = cur();
-    if (s_ask_at) {
-        if (pt.y >= CY) answer(pt.x >= CX);  // the buttons: No on the left, Yes on the right
+    const bool middle = pt.y >= H / 3 && pt.y <= 2 * H / 3;
+    if (s_ask_at) {  // No or Yes, on their buttons only; the chevron is a No and goes back
+        if (const int a = answer_at(CX, ANSWER_Y, pt, answers_of(d)); a >= 0) answer(a == 1);
+        else if (middle && pt.x < 80) go_back();
         return;
     }
     if (!s_in && s_pos != 0) return;  // the page it came back from is still on its way out
-    const bool middle = pt.y >= H / 3 && pt.y <= 2 * H / 3;
     if (middle && pt.x < 80) return go_back();  // the chevron
     if (d.kind == Kind::Action) {
         if (middle) act(d);
         return;
     }
-    if (pt.y < H / 3) step(-1);
-    else if (pt.y > 2 * H / 3) step(1);
+    const int up = d.kind == Kind::Level ? 1 : -1;
+    if (pt.y < H / 3) step(up);
+    else if (pt.y > 2 * H / 3) step(-up);
     else if (&d == &LIST) enter();  // the setting in the middle: its page
     else if (d.kind == Kind::Toggle) step(value(d) ? -1 : 1);  // the switch itself
-    else if (asks(d) && s_pick >= 0) ask();  // the choice shown, tapped: that one (no need to wait for the question)
+    else if (asks(d) && s_pick >= 0) ask();  // the choice shown, tapped: the question
     else if (d.id == ui::Setting::Assistant && assistant_state(in_use(d)) != ui::AssistantState::Active) {
         s_pick = in_use(d);
         ask();
@@ -626,6 +751,19 @@ void touch_cb(lv_event_t* e) {
     lv_point_t pt{};
     lv_indev_get_point(lv_indev_active(), &pt);
     s_touched_at = lv_tick_get();
+    // A question's button shows pressed from the touch until the finger lifts, leaves it or moves as far as a tap may
+    // (the answer is the lift's, a tap's).
+    int lit = -1;
+    if (s_ask_at && !s_busy_at && s_n && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+        const int on = answer_at(CX, ANSWER_Y, pt, answers_of(cur()));
+        const bool still = std::abs(pt.x - s_down.x) < SLOP && std::abs(pt.y - s_down.y) < SLOP;  // a tap's, so far
+        if (code == LV_EVENT_PRESSED || (on == s_answer_lit && still)) lit = on;
+    }
+    if (lit != s_answer_lit) {
+        s_answer_lit = lit;
+        const lv_area_t row = {0, (int)(ANSWER_Y - ANSWER_H), W - 1, (int)(ANSWER_Y + ANSWER_H)};
+        if (s_obj) lv_obj_invalidate_area(s_obj, &row);
+    }
     if (code == LV_EVENT_PRESSED) {
         s_down = pt;
         s_axis = Axis::None;
@@ -635,6 +773,10 @@ void touch_cb(lv_event_t* e) {
         if (s_demo_at) {  // a finger of its own stops the ghost's
             s_demo_at = 0;
             redraw();
+        }
+        if (s_failed_at) {  // read
+            s_failed_at = 0;
+            redraw_value();
         }
         return;
     }
@@ -659,7 +801,7 @@ void touch_cb(lv_event_t* e) {
         const bool side = std::abs(dx) >= SLOP && std::abs(dx) >= std::abs(dy);
         if (side && (s_axis == Axis::None || (s_axis == Axis::Roll && s_roll_steps == 0))) {
             if (s_axis == Axis::Roll && s_frac != 0) {  // the drum goes back to where it was
-                s_frac = 0;
+                snap_roll();
                 redraw_value();
             }
             s_axis = Axis::Side;
@@ -670,8 +812,10 @@ void touch_cb(lv_event_t* e) {
             s_roll_steps = 0;
         }
         if (s_axis == Axis::Roll) {
-            // Up brings the next value. Past either end of the range the drum stops.
-            float roll = -(float)dy / ROLL_PX;
+            // The drum follows the finger: pulling down brings what sits above (higher on level pages), pushing up what
+            // sits below. Past either end of the range the drum stops.
+            const float dir = d.kind == Kind::Level ? 1.0f : -1.0f;
+            float roll = dir * (float)dy / ROLL_PX;
             int up = 0, down = 0, v;
             while (up < 64 && shifted(d, s_roll_base, up + 1, &v)) up++;
             while (down < 64 && shifted(d, s_roll_base, -(down + 1), &v)) down++;
@@ -730,14 +874,14 @@ void build_pages() {
     for (int i = 0; i < s_n; i++)
         if (s_pages[i]->id == cur_id) at = i;
     if (at < 0) {
-        s_in = false;
-        s_frac = 0;
+        start_slide(false);
+        snap_roll();
         forget_pick();  // and what it was asking
     }
     s_at = std::clamp(at < 0 ? s_at : at, 0, std::max(0, s_n - 1));
     if (!listed()) {  // no list: the page alone
         s_in = true;
-        s_pos = 1;
+        snap_slide(1);
     }
 }
 
@@ -781,21 +925,22 @@ void tick() {
         if (lv_tick_elaps(s_demo_at) >= DEMO_MS) s_demo_at = 0;
         redraw();
     }
-    if (const float to = s_in ? 1 : 0; s_pos != to) {
-        const float k = (float)dt / SLIDE_MS;
-        s_pos = to > s_pos ? std::min(to, s_pos + k) : std::max(to, s_pos - k);
+    if (const float to = s_in ? 1.0f : 0.0f; s_pos != to) {
+        const float span = std::max(0.01f, std::fabs(to - s_slide_from));
+        s_slide_t = std::min(1.0f, s_slide_t + (float)dt / (SLIDE_MS * span));
+        s_pos = s_slide_t >= 1.0f ? to : lerp(s_slide_from, to, ease_out(s_slide_t));
         redraw();
     }
     if (!held() && s_frac != 0) {
-        const float k = (float)dt / ROLL_MS;
-        s_frac = s_frac > 0 ? std::max(0.0f, s_frac - k) : std::min(0.0f, s_frac + k);
+        const float span = std::max(0.01f, std::fabs(s_roll_from));
+        s_roll_t = std::min(1.0f, s_roll_t + (float)dt / (ROLL_MS * span));
+        s_frac = s_roll_t >= 1.0f ? 0.0f : s_roll_from * (1.0f - ease_out(s_roll_t));
         redraw_value();
     }
-    // The Assistant and Wi-Fi pages: a choice left alone is asked about; an unanswered question goes (Restart's
-    // too: a No); activating (or joining) waits for the app to say the new one is in use (set), drawn a moment first
-    // so it shows before the switch takes the time. A network goes to the app as its place in
-    // SettingsView::networks, and is known by its name: the list may have changed since it was picked.
-    if (s_pick >= 0 && !s_ask_at && !s_busy_at && !held() && lv_tick_elaps(s_pick_at) >= QUIET_MS) ask();
+    // An unanswered question goes (a No). The Assistant and Wi-Fi pages: activating (or joining) waits for the app to
+    // say the new one is in use (set), drawn a moment first so it shows before the switch takes the time. A network
+    // goes to the app as its place in SettingsView::networks, and is known by its name: the list may have changed
+    // since it was picked.
     if (s_ask_at && lv_tick_elaps(s_ask_at) >= ASK_MS) answer(false);
     if (s_busy_at) {
         const bool wifi = page(s_at).id == ui::Setting::Wifi;
@@ -809,6 +954,12 @@ void tick() {
         const bool there = wifi ? s_v.network == s_pick_name : s_v.assistant == s_pick;
         const bool gone = wifi && std::find(s_v.networks.begin(), s_v.networks.end(), s_pick_name) == s_v.networks.end();
         if ((s_busy_sent && (there || gone) && t >= BUSY_MIN_MS) || t >= (wifi ? JOIN_MAX_MS : BUSY_MAX_MS)) {
+            if (!there) {  // out of range while it joined, or nothing came of it in the time it takes
+                s_failed = !wifi ? "Couldn't switch to " + shown(page(s_at), s_pick)
+                           : gone ? s_pick_name + " went out of range"
+                                  : "Couldn't join " + s_pick_name;
+                s_failed_at = lv_tick_get();
+            }
             forget_pick();
             if (s_one && there) {  // the chooser has done its work: home, with the new assistant
                 close();
@@ -818,6 +969,11 @@ void tick() {
         } else {
             redraw_value();  // the spinner turns
         }
+    }
+    if (s_scrolls) redraw_row();
+    if (s_failed_at && lv_tick_elaps(s_failed_at) >= FAILED_MS) {
+        s_failed_at = 0;
+        redraw_value();
     }
     // The Wi-Fi page's signal (and the fan, connecting).
     if (s_in && page(s_at).id == ui::Setting::Wifi) {
@@ -863,11 +1019,12 @@ void open(bool first) {
     }
     s_at = 0;
     s_in = !listed();
-    s_pos = s_in ? 1 : 0;
-    s_frac = 0;
+    snap_slide(s_in ? 1.0f : 0.0f);
+    snap_roll();
     s_axis = Axis::None;
     s_pressed = false;
     forget_pick();
+    s_failed_at = 0;
     s_touched_at = lv_tick_get();
     s_demo_at = first && listed() ? s_touched_at : 0;
     show(true);
@@ -913,6 +1070,9 @@ bool close_one() {
 }
 
 bool shown() { return s_obj && !lv_obj_has_flag(s_obj, LV_OBJ_FLAG_HIDDEN); }
+bool asking() { return shown() && s_ask_at; }
+std::string failed() { return shown() && s_failed_at ? s_failed : std::string(); }
+int pressed() { return shown() ? s_answer_lit : -1; }
 void refresh() { redraw(); }
 bool covers() { return shown(); }
 

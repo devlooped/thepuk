@@ -350,21 +350,39 @@ uint32_t written() { return s_head.load(); }
 uint32_t played() { return s_tail.load(); }
 float out_level() { return s_out_level.load(); }
 
-void chime(bool rising) {
-    constexpr size_t N = RATE * 12 / 100;  // 120 ms
-    EXT_RAM_BSS_ATTR static int16_t tone[N];  // in PSRAM where the build allows it (internal RAM is scarce)
-    float f0 = rising ? 660.f : 880.f, f1 = rising ? 990.f : 587.f;
-    float phase = 0;
-    for (size_t i = 0; i < N; i++) {
-        float t = (float)i / N;
-        float f = f0 + (f1 - f0) * t;
-        phase += 2.0f * (float)M_PI * f / RATE;
-        float env = t < 0.1f ? t / 0.1f : (1.0f - t) / 0.9f;
-        tone[i] = (int16_t)(std::sin(phase) * env * 5000.0f);
+std::atomic<uint32_t> s_earcons{0};
+
+void earcon(Earcon e) {
+    // Each a note or two: from f0 to f1 Hz over ms, then gap ms of silence. A tick is short and decays at once.
+    struct Note {
+        float f0, f1;
+        int ms, gap;
+    };
+    static const Note start[] = {{660, 990, 120, 0}}, end[] = {{880, 587, 120, 0}},
+                      error[] = {{330, 330, 110, 40}, {220, 220, 150, 0}}, tick[] = {{1600, 1600, 18, 0}};
+    const Note* notes = e == Earcon::Start ? start : e == Earcon::End ? end : e == Earcon::Error ? error : tick;
+    const int n = e == Earcon::Error ? 2 : 1;
+    constexpr size_t MAX = RATE * 30 / 100;  // 300 ms, the longest (Error's)
+    EXT_RAM_BSS_ATTR static int16_t tone[MAX];  // in PSRAM where the build allows it (internal RAM is scarce)
+    size_t len = 0;
+    for (int k = 0; k < n; k++) {
+        const Note& nt = notes[k];
+        const size_t N = std::min((size_t)(RATE * nt.ms / 1000), MAX - len);
+        float phase = 0;
+        for (size_t i = 0; i < N; i++) {
+            const float t = (float)i / N, f = nt.f0 + (nt.f1 - nt.f0) * t;
+            phase += 2.0f * (float)M_PI * f / RATE;
+            const float env = e == Earcon::Tick ? std::exp(-5.0f * t) : t < 0.1f ? t / 0.1f : (1.0f - t) / 0.9f;
+            tone[len++] = (int16_t)(std::sin(phase) * env * 5000.0f);
+        }
+        for (size_t i = 0; i < (size_t)(RATE * nt.gap / 1000) && len < MAX; i++) tone[len++] = 0;
     }
-    // 120 ms of tone, ~60 ms in the I2S DMA queue, and some room echo.
-    s_mic_mute_until_us.store(esp_timer_get_time() + 250 * 1000);
-    play(tone, N, 50);
+    // The tone, ~60 ms in the I2S DMA queue, and some room echo.
+    s_mic_mute_until_us.store(esp_timer_get_time() + (int64_t)(len * 1000 / RATE + 130) * 1000);
+    play(tone, len, 50);
+    s_earcons++;
 }
+
+uint32_t earcons() { return s_earcons.load(); }
 
 }  // namespace audio
