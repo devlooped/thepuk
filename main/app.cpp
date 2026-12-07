@@ -2700,7 +2700,9 @@ bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::str
 
 void hide_notice_overlay() {
     ::run_on_app([] {
-        if (s_notice == Notice::None) return;
+        bool visible = false;
+        with_ui([&] { visible = ui::notice_visible(); });
+        if (s_notice == Notice::None && !visible) return;
         s_notice = Notice::None;
         with_ui([] { hide_notice(); });
         apply_brightness();
