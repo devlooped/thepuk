@@ -9,6 +9,8 @@
 
 **Open-source ESP32-S3 voice puk firmware, which we affectionately call the puk.** Built with ESP-IDF 5.5 and LVGL 9 for an off-the-shelf round AMOLED ESP32-S3 board: swipe to pick a bot, tap to talk, and it answers out loud in its own voice while the words stream on screen.
 
+Part of **[open puk](https://puk.bot/open/)**, the puk's open-source side: this firmware and [thepuk for Android](https://github.com/devlooped/thepuk-android), which runs the same code on a tablet, a TV or a photo frame you already have.
+
 This repository is the open core of the puk, with Grok built in. The puk itself lives at [puk.bot](https://puk.bot): there you can see it in use, buy the board it runs on, and install it from your browser without building anything. That version also works with ChatGPT, Claude and Muse.
 
 <p align="center">
@@ -30,13 +32,6 @@ This repository is the open core of the puk, with Grok built in. The puk itself 
 - **No server of your own.** *The puk* talks straight to Grok Bot and xAI. An optional xAI API key enables a speech-to-text and text-to-speech fallback.
 - **On-device setup portal.** Scan a QR code to join *the puk*'s hotspot, pick your Wi-Fi on a phone-friendly setup page, done. Remembers up to 5 networks, including a phone hotspot for when you are out.
 - **Pluggable provider architecture.** Assistants sit behind a clean `provider::Provider` interface (`providers/`), ready for additional voice backends such as [Meta Muse](https://github.com/facebookincubator/muse-gadget-sdk/tree/main/esp32).
-
-## Part of open puk
-
-This firmware is one half of [open puk](https://puk.bot/open/), the puk's open-source side. The other half is
-[thepuk for Android](https://github.com/devlooped/thepuk-android), which runs this same code (the screen, the bots and
-the voice calls) on a tablet, TV or photo frame you already have. Both are MIT: anyone can read, build and improve
-them.
 
 ## Hardware
 
