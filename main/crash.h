@@ -30,6 +30,8 @@ bool safe_mode();
 
 // What the puck is doing, for the record of a crash: the assistant in use, and a call open (the app's tick).
 void note(const char* provider, bool call_open);
+// Light sleep: pauses the 1 Hz context refresh timer while sleeping, refreshes and resumes on wake.
+void set_dozing(bool on);
 
 // The last crash's record as JSON, "" if there is none: when, why, where (task, PC, backtrace, the panic's reason),
 // what the puck was doing, and the log lines from before it. `sent` says whether mark_sent() was called since.

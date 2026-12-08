@@ -8,6 +8,7 @@ void init_log() {}
 bool init() { return false; }
 bool safe_mode() { return false; }
 void note(const char*, bool) {}
+void set_dozing(bool) {}
 std::string record() { return std::string(); }
 std::string history() { return "[]"; }
 bool unsent() { return false; }
@@ -310,6 +311,8 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
     cJSON_Delete(hist);
 }
 
+esp_timer_handle_t s_ctx_timer = nullptr;
+
 }  // namespace
 
 namespace crash {
@@ -359,8 +362,7 @@ bool init() {
     esp_timer_create_args_t a{};
     a.callback = ctx_tick;
     a.name = "crash_ctx";
-    esp_timer_handle_t t = nullptr;
-    if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 1000000);
+    if (esp_timer_create(&a, &s_ctx_timer) == ESP_OK) esp_timer_start_periodic(s_ctx_timer, 1000000);
     return crashed;
 }
 
@@ -373,6 +375,16 @@ void note(const char* provider, bool call_open) {
     s_ctx.call = call_open;
     ctx_seal();
     portEXIT_CRITICAL(&s_ctx_mux);
+}
+
+void set_dozing(bool on) {
+    if (!s_ctx_timer) return;
+    if (on) {
+        esp_timer_stop(s_ctx_timer);
+    } else {
+        ctx_tick(nullptr);
+        esp_timer_start_periodic(s_ctx_timer, 1000000);
+    }
 }
 
 std::string record() { return nvs_get("last"); }

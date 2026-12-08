@@ -2096,6 +2096,9 @@ void tick_cb(lv_timer_t*) {
     if (shade::covers() || wizard::covers() || tutorial::covers() || ui::lock_shown()) return;  // over all of it: nothing under it needs drawing
     if (s_face == ui::Face::Idle) ready_neighbours();
     if (cur_scene() == ui::Scene::Custom) return;  // the provider's scene has its own timer (sync_custom_timer)
+    if (s_dimmed && s_face == ui::Face::Idle && s_layout == ui::Layout::Brief && s_a.lay == 0 && s_a.think == 0 &&
+        !sending())
+        return;  // dimmed and at rest: freeze idle animations to avoid display DMA and CPU wakeups
     if (cur_scene() == ui::Scene::Jarvis) {
         hud_tick();
         return;
@@ -3164,6 +3167,7 @@ bool back() {
 
 void woke() {
     s_dimmed = false;
+    if (s_custom_timer) lv_timer_resume(s_custom_timer);
     pages_follow();
     // A finger on the glass as the screen comes on is the touch that woke it (light sleep ends on a touch LVGL never
     // saw begin) or a hand holding the puck: the rest of that touch does nothing.
@@ -3199,6 +3203,7 @@ void show_standby(bool on) {
 
 void dimmed() {
     s_dimmed = true;
+    if (s_custom_timer) lv_timer_pause(s_custom_timer);
     pages_follow();
     update_page_hint();
     lockscreen::asleep(true);

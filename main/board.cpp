@@ -79,10 +79,23 @@ esp_codec_dev_handle_t s_mic = nullptr;
 esp_codec_dev_sample_info_t s_mic_fs = {}, s_spk_fs = {};  // what they were opened with (audio_power reopens them)
 bool s_audio_on = false;
 
-// Sleep (board::doze / deep_sleep).
+// Sleep (board::doze / deep_sleep) and power management.
 TaskHandle_t s_lv_task = nullptr;
 std::atomic<bool> s_lv_paused{false};  // light sleep: the lvgl task draws nothing
+std::atomic<bool> s_dozing_hw{false};  // light sleep armed on wake GPIOs (read in ISR)
 std::atomic<bool> s_touch_woke{false};
+std::atomic<bool> s_boot_woke{false};
+std::atomic<bool> s_touch_dirty{true}; // edge seen on PIN_TP_INT while awake
+void (*s_wake_cb)() = nullptr;
+bool s_doze_freed_buf2 = false;        // s_buf2 temporarily freed during doze for sleep retention RAM
+bool s_touch_down = false;
+int64_t s_touch_poll_until_us = 0;
+int64_t s_touch_boost_until_us = 0;
+esp_pm_lock_handle_t s_app_cpu_lock = nullptr;
+esp_pm_lock_handle_t s_touch_cpu_lock = nullptr;
+bool s_app_boosted = false;
+bool s_touch_boosted = false;
+esp_timer_handle_t s_batt_timer = nullptr;
 int s_sent_level = -1;                 // brightness last sent to the panel (under the LVGL lock)
 const char* s_woke_by = "";
 
@@ -161,6 +174,13 @@ void rounder_cb(lv_event_t* e) {
     a->y2 |= 1;
 }
 
+void touch_boost(bool on) {
+    if (!s_touch_cpu_lock || on == s_touch_boosted) return;
+    if (on) esp_pm_lock_acquire(s_touch_cpu_lock);
+    else esp_pm_lock_release(s_touch_cpu_lock);
+    s_touch_boosted = on;
+}
+
 void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
     static int32_t last_x = 0, last_y = 0;
     bool pressed = false;
@@ -168,6 +188,15 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
         data->point.x = last_x;
         data->point.y = last_y;
         data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    const int64_t now_us = esp_timer_get_time();
+    const bool dirty = s_touch_dirty.exchange(false, std::memory_order_relaxed);
+    if (!dirty && !s_touch_down && gpio_get_level(PIN_TP_INT) != 0 && now_us >= s_touch_poll_until_us) {
+        if (s_touch_boosted && now_us >= s_touch_boost_until_us) touch_boost(false);
+        data->point.x = last_x;
+        data->point.y = last_y;
+        data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
 #ifdef THEPUK_PROFILE
@@ -187,6 +216,19 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
             data->state = LV_INDEV_STATE_PRESSED;
         }
     }
+    if (data->state == LV_INDEV_STATE_PRESSED) {
+        s_touch_down = true;
+        s_touch_poll_until_us = now_us + 250000;
+        touch_boost(true);
+        s_touch_boost_until_us = now_us + 400000;
+    } else if (s_touch_down) {
+        s_touch_down = false;
+        s_touch_poll_until_us = now_us + 250000;
+        s_touch_boost_until_us = now_us + 400000;
+    } else if (dirty) {
+        s_touch_poll_until_us = now_us + 100000;
+    }
+    if (s_touch_boosted && !s_touch_down && now_us >= s_touch_boost_until_us) touch_boost(false);
     data->point.x = last_x;
     data->point.y = last_y;
 }
@@ -194,12 +236,16 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
 void lvgl_task(void*) {
     while (true) {
         if (s_lv_paused.load()) {  // light sleep: woken by doze(false)
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
 #ifdef THEPUK_PROFILE
         const int64_t t0 = esp_timer_get_time();
         lv_lock();
+        if (s_lv_paused.load()) {
+            lv_unlock();
+            continue;
+        }
         const int64_t t1 = esp_timer_get_time();
         profile::pass_begin();
         uint32_t wait = lv_timer_handler();
@@ -207,6 +253,10 @@ void lvgl_task(void*) {
         profile::lv_pass(esp_timer_get_time() - t1, t1 - t0);
 #else
         lv_lock();
+        if (s_lv_paused.load()) {
+            lv_unlock();
+            continue;
+        }
         uint32_t wait = lv_timer_handler();
         lv_unlock();
 #endif
@@ -226,9 +276,25 @@ esp_err_t init_i2c() {
     return i2c_new_master_bus(&cfg, &s_i2c);
 }
 
-void touch_isr(void*) {
-    gpio_intr_disable(PIN_TP_INT);
-    s_touch_woke = true;
+void IRAM_ATTR touch_isr(void*) {
+    if (s_dozing_hw.load(std::memory_order_relaxed)) {
+        gpio_intr_disable(PIN_TP_INT);
+        s_touch_woke.store(true, std::memory_order_relaxed);
+        if (s_wake_cb) s_wake_cb();
+    } else {
+        s_touch_dirty.store(true, std::memory_order_relaxed);
+    }
+}
+
+void IRAM_ATTR boot_isr(void*) {
+    gpio_intr_disable(PIN_BOOT);
+    s_boot_woke.store(true, std::memory_order_relaxed);
+    if (s_wake_cb) s_wake_cb();
+}
+
+void IRAM_ATTR charge_isr(void*) {
+    gpio_intr_disable(PIN_CHARGE);
+    if (s_wake_cb) s_wake_cb();
 }
 
 esp_err_t init_touch() {
@@ -244,18 +310,22 @@ esp_err_t init_touch() {
     gpio_set_level(PIN_TP_RST, 1);
     vTaskDelay(pdMS_TO_TICKS(200));
 
-    // The interrupt line only wakes the puck from sleep (touches are read by polling while awake). Level-triggered,
-    // the only kind that wakes light sleep: the handler turns itself off at the first one.
+    // Awake: falling-edge interrupt tells touch_read_cb when to poll I2C (avoiding idle I2C polling and PM locks).
+    // Light sleep: switched to low-level wakeup so a touch wakes the CPU and app task.
     gpio_config_t in = {};
     in.pin_bit_mask = 1ULL << PIN_TP_INT;
     in.mode = GPIO_MODE_INPUT;
     in.pull_up_en = GPIO_PULLUP_ENABLE;
-    in.intr_type = GPIO_INTR_DISABLE;
+    in.intr_type = GPIO_INTR_NEGEDGE;
     gpio_config(&in);
     esp_err_t e = gpio_install_isr_service(0);
     if (e == ESP_OK || e == ESP_ERR_INVALID_STATE) {
         gpio_isr_handler_add(PIN_TP_INT, touch_isr, nullptr);
-        gpio_intr_disable(PIN_TP_INT);
+        gpio_intr_enable(PIN_TP_INT);
+        gpio_isr_handler_add(PIN_BOOT, boot_isr, nullptr);
+        gpio_intr_disable(PIN_BOOT);
+        gpio_isr_handler_add(PIN_CHARGE, charge_isr, nullptr);
+        gpio_intr_disable(PIN_CHARGE);
     }
 
     i2c_device_config_t dev = {};
@@ -470,13 +540,26 @@ void init_battery() {
     esp_timer_create_args_t t = {};
     t.callback = battery_sample;
     t.name = "battery";
-    esp_timer_handle_t timer = nullptr;
-    if (esp_timer_create(&t, &timer) == ESP_OK) esp_timer_start_periodic(timer, 5 * 1000 * 1000);
+    if (esp_timer_create(&t, &s_batt_timer) == ESP_OK) esp_timer_start_periodic(s_batt_timer, 5ULL * 1000 * 1000);
 }
 
 }  // namespace
 
 namespace board {
+
+namespace {
+void panel_cmd(uint8_t cmd) {
+    if (s_io) esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (cmd << 8), nullptr, 0);
+}
+void pm_configure(bool light_sleep) {
+    esp_pm_config_t pm = {};
+    pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    // Awake: DFS between 80 MHz and max; light sleep: down to the 40 MHz crystal with CPU/modem power-down.
+    pm.min_freq_mhz = light_sleep ? 40 : 80;
+    pm.light_sleep_enable = light_sleep;
+    if (esp_err_t e = esp_pm_configure(&pm); e != ESP_OK) ESP_LOGW(TAG, "power management: %s", esp_err_to_name(e));
+}
+}  // namespace
 
 esp_err_t init() {
     // Back from deep sleep: the pins deep_sleep() held let go, and the wake-up pins become normal GPIOs again.
@@ -499,8 +582,14 @@ esp_err_t init() {
     init_battery();
     ESP_ERROR_CHECK(init_panel());
     if (init_touch() != ESP_OK) ESP_LOGE(TAG, "touch init failed");
+    // Keep critical power/reset/wake pins in their normal GPIO state during light sleep (never float LDO/PA/reset).
+    for (gpio_num_t p : {PIN_AUDIO_LDO, PIN_PA_EN, PIN_TP_RST, PIN_LCD_RST, PIN_BOOT, PIN_TP_INT, PIN_CHARGE})
+        gpio_sleep_sel_dis(p);
+    esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "app_boost", &s_app_cpu_lock);
+    esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "touch_boost", &s_touch_cpu_lock);
     ESP_ERROR_CHECK(init_lvgl());
     set_brightness(s_brightness);
+    pm_configure(false);
     return ESP_OK;
 }
 
@@ -516,18 +605,14 @@ void set_brightness(int percent) {
     esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (0x51 << 8), &level, 1);
 }
 
-namespace {
-void panel_cmd(uint8_t cmd) {
-    if (s_io) esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (cmd << 8), nullptr, 0);
+void set_wake_cb(void (*cb)()) { s_wake_cb = cb; }
+
+void boost_cpu(bool on) {
+    if (!s_app_cpu_lock || on == s_app_boosted) return;
+    if (on) esp_pm_lock_acquire(s_app_cpu_lock);
+    else esp_pm_lock_release(s_app_cpu_lock);
+    s_app_boosted = on;
 }
-void pm_light_sleep(bool on) {
-    esp_pm_config_t pm = {};
-    pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
-    pm.min_freq_mhz = on ? 40 : CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;  // 40 = the crystal, the lowest it goes
-    pm.light_sleep_enable = on;
-    if (esp_err_t e = esp_pm_configure(&pm); e != ESP_OK) ESP_LOGW(TAG, "power management: %s", esp_err_to_name(e));
-}
-}  // namespace
 
 void doze(bool on, bool touch_wakes) {
     if (on == s_lv_paused.load()) return;
@@ -535,22 +620,74 @@ void doze(bool on, bool touch_wakes) {
         {
             LvLock lk;  // no frame on its way to the panel (see set_brightness)
             s_lv_paused = true;
+            if (s_disp && s_buf2) {
+                lv_display_set_buffers(s_disp, s_buf1, nullptr, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+                s_doze_freed_buf2 = true;
+            }
             panel_cmd(0x28);  // display off
             panel_cmd(0x10);  // sleep in
         }
-        s_touch_woke = false;
-        if (touch_wakes) {  // standby: a touch doesn't even wake the processor (the BOOT button is polled)
-            gpio_wakeup_enable(PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
-            gpio_intr_enable(PIN_TP_INT);
-            esp_sleep_enable_gpio_wakeup();
+        touch_boost(false);
+        if (s_doze_freed_buf2 && s_buf2) {
+            vTaskDelay(pdMS_TO_TICKS(30));  // wait for any in-flight DMA strip from s_buf2
+            heap_caps_free(s_buf2);
+            s_buf2 = nullptr;
         }
-        pm_light_sleep(true);
-    } else {
-        pm_light_sleep(false);
+        if (s_batt_timer) {
+            esp_timer_stop(s_batt_timer);
+            esp_timer_start_periodic(s_batt_timer, 60ULL * 1000 * 1000);
+        }
+        s_touch_woke = false;
+        s_boot_woke = false;
+        s_dozing_hw = true;
         gpio_intr_disable(PIN_TP_INT);
         gpio_wakeup_disable(PIN_TP_INT);
+        if (touch_wakes) {  // standby: only the BOOT button wakes the processor
+            gpio_set_intr_type(PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
+            gpio_wakeup_enable(PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
+            gpio_intr_enable(PIN_TP_INT);
+        }
+        gpio_set_intr_type(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
+        gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
+        gpio_intr_enable(PIN_BOOT);
+        gpio_intr_disable(PIN_CHARGE);
+        gpio_wakeup_disable(PIN_CHARGE);
+        if (gpio_get_level(PIN_CHARGE) != 0) {  // plugging in USB wakes light sleep so USB and mDNS come back
+            gpio_set_intr_type(PIN_CHARGE, GPIO_INTR_LOW_LEVEL);
+            gpio_wakeup_enable(PIN_CHARGE, GPIO_INTR_LOW_LEVEL);
+            gpio_intr_enable(PIN_CHARGE);
+        }
+        esp_sleep_enable_gpio_wakeup();
+        pm_configure(true);
+    } else {
+        pm_configure(false);
+        s_dozing_hw = false;
+        gpio_intr_disable(PIN_CHARGE);
+        gpio_wakeup_disable(PIN_CHARGE);
+        gpio_intr_disable(PIN_BOOT);
+        gpio_wakeup_disable(PIN_BOOT);
+        gpio_intr_disable(PIN_TP_INT);
+        gpio_wakeup_disable(PIN_TP_INT);
+        gpio_set_intr_type(PIN_TP_INT, GPIO_INTR_NEGEDGE);
+        s_touch_dirty = true;
+        s_touch_poll_until_us = esp_timer_get_time() + 250000;
+        gpio_intr_enable(PIN_TP_INT);
+        if (s_batt_timer) {
+            esp_timer_stop(s_batt_timer);
+            battery_sample(nullptr);
+            esp_timer_start_periodic(s_batt_timer, 5ULL * 1000 * 1000);
+        }
+        if (s_doze_freed_buf2) {
+            s_doze_freed_buf2 = false;
+            if (!s_buf2) {
+                s_buf2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+                if (!s_buf2) ESP_LOGW(TAG, "doze wake: second draw buffer allocation failed, continuing with one");
+            }
+        }
         {
             LvLock lk;
+            if (s_disp && s_buf2)
+                lv_display_set_buffers(s_disp, s_buf1, s_buf2, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
             panel_cmd(0x11);  // sleep out: the panel wants 120 ms before more commands
         }
         vTaskDelay(pdMS_TO_TICKS(120));
@@ -566,6 +703,7 @@ void doze(bool on, bool touch_wakes) {
 }
 
 bool touch_woke() { return s_touch_woke.exchange(false); }
+bool boot_woke() { return s_boot_woke.exchange(false); }
 
 void audio_power(bool on) {
     if (!s_spk || !s_mic || on == s_audio_on) return;
@@ -595,17 +733,23 @@ void deep_sleep(bool touch_wakes) {
         panel_cmd(0x10);
     }
     audio_power(false);
+    if (!touch_wakes && s_touch) {
+        const uint8_t sleep_cmd[2] = {0xE5, 0x03};  // CST820 deep sleep (~1 uA); reset wakes it on next boot
+        i2c_master_transmit(s_touch, sleep_cmd, sizeof(sleep_cmd), 20);
+    }
     esp_wifi_stop();
     // Held through deep sleep: amplifier off, codecs unpowered, touch and panel out of reset (the touch chip has to
-    // stay awake to wake the puck).
+    // stay awake when touch_wakes is true).
     gpio_set_level(PIN_PA_EN, 0);
     gpio_set_level(PIN_AUDIO_LDO, 0);
     gpio_set_level(PIN_TP_RST, 1);
     for (gpio_num_t p : {PIN_PA_EN, PIN_AUDIO_LDO, PIN_TP_RST, PIN_LCD_RST}) gpio_hold_en(p);
     gpio_deep_sleep_hold_en();
-    for (gpio_num_t p : {PIN_BOOT, PIN_TP_INT}) {
-        rtc_gpio_pullup_en(p);
-        rtc_gpio_pulldown_dis(p);
+    rtc_gpio_pullup_en(PIN_BOOT);
+    rtc_gpio_pulldown_dis(PIN_BOOT);
+    if (touch_wakes) {
+        rtc_gpio_pullup_en(PIN_TP_INT);
+        rtc_gpio_pulldown_dis(PIN_TP_INT);
     }
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // keeps those pull-ups
     esp_sleep_enable_ext1_wakeup_io((1ULL << PIN_BOOT) | (touch_wakes ? 1ULL << PIN_TP_INT : 0), ESP_EXT1_WAKEUP_ANY_LOW);
@@ -726,7 +870,6 @@ esp_err_t init_audio(int mic_gain_db) {
     s_mic_fs = fs;
     ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_mic, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "mic open");
     esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)mic_gain_db);
-
     fs.channel = 1;
     fs.channel_mask = 0;
     s_spk_fs = fs;

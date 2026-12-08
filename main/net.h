@@ -64,5 +64,9 @@ void reboot_soon();          // restart after the current HTTP response has gone
 void keep_radio_awake(int seconds);
 // Setup mode, a password check, or keep_radio_awake() still running (the puck doesn't sleep meanwhile).
 bool radio_kept_awake();
+// Light sleep: pauses periodic signal polling and mDNS, puts Wi-Fi into max modem sleep, and parks the Wi-Fi task.
+void set_dozing(bool on);
+// Re-evaluates Wi-Fi power-save mode immediately (call when radio_busy() changes).
+void update_radio_ps();
 
 }  // namespace net

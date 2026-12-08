@@ -1426,7 +1426,8 @@ void call_task(void*) {
         // One message a pass left the server's events 20 s behind at -86 dBm ("heard" 18 s late, 24 queued).
         Msg* m = nullptr;
         const int64_t pass_at = mono_ms();
-        TickType_t wait = pdMS_TO_TICKS(20);
+        const bool active = s_sock != nullptr || s_wait_since != 0 || play_pending() > 0;
+        TickType_t wait = active ? pdMS_TO_TICKS(20) : portMAX_DELAY;
         while (xQueueReceive(s_q, &m, wait) == pdTRUE) {
             wait = 0;
             if (!m) continue;

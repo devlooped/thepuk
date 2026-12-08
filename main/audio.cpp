@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "board.h"
@@ -29,6 +30,7 @@ constexpr size_t RING_SAMPLES = audio::RATE * 10;
 constexpr size_t SPK_CHUNK = 480;                  // 20 ms
 constexpr size_t MIC_CHUNK = 960;                  // 40 ms
 constexpr int PREBUFFER_CHUNKS = 5;                // wait up to 100 ms to fill before starting
+constexpr int64_t IDLE_PAUSE_US = 3000000LL;       // auto-pause codecs after 3 s of silence while awake
 
 int16_t* s_ring = nullptr;
 std::atomic<uint32_t> s_head{0};  // written
@@ -41,15 +43,17 @@ std::atomic<float> s_mic_level{0};
 std::atomic<int64_t> s_mic_mute_until_us{0};
 std::atomic<float> s_out_level{0};
 // pause(): both tasks park on a notification until resume().
+std::mutex s_power_mu;
 std::atomic<bool> s_paused{false};
 std::atomic<int> s_parked{0};
+std::atomic<int64_t> s_last_activity_us{0};
 TaskHandle_t s_spk_task = nullptr, s_mic_task = nullptr;
 
 // At the top of each audio task's loop: parks it while paused. True if it parked (the caller starts over).
 bool park_if_paused() {
     if (!s_paused.load()) return false;
     s_parked++;
-    while (s_paused.load()) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000));
+    while (s_paused.load()) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     s_parked--;
     return true;
 }
@@ -242,19 +246,24 @@ esp_err_t start(int vol) {
     s_ring = (int16_t*)heap_caps_malloc(RING_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!s_ring) return ESP_ERR_NO_MEM;
     set_volume(vol);
-    xTaskCreatePinnedToCore(speaker_task, "spk", 4096, nullptr, 9, &s_spk_task, 0);
+    // Like mic_task below, speaker_task never writes flash, so its stack can live in PSRAM to leave internal/DMA RAM
+    // free for Wi-Fi, TLS, and light-sleep retention.
+    xTaskCreatePinnedToCoreWithCaps(speaker_task, "spk", 4096, nullptr, 9, &s_spk_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (board::mic_slots() == 2) s_echo_ok = echo::init();
     // The echo canceller runs on the mic task and needs the stack. It never writes flash, so the stack can live in
     // PSRAM (with it in internal RAM, 12 KB of that were left once Wi-Fi was up).
     xTaskCreatePinnedToCoreWithCaps(mic_task, "mic", 8192, nullptr, 8, &s_mic_task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    ESP_LOGI(TAG, "audio started");
+    // Start in standby: play(), earcon(), and set_capture(true) power the codecs and I2S on demand.
+    pause();
+    ESP_LOGI(TAG, "audio started (standby until active)");
     return ESP_OK;
 }
 
 void set_volume(int v) {
     v = v < 0 ? 0 : (v > 100 ? 100 : v);
+    std::lock_guard<std::mutex> lk(s_power_mu);
     s_volume = v;
-    if (board::speaker()) esp_codec_dev_set_out_vol(board::speaker(), s_volume);
+    if (!s_paused.load() && board::speaker()) esp_codec_dev_set_out_vol(board::speaker(), s_volume);
 }
 
 int volume() { return s_volume; }
@@ -265,7 +274,9 @@ void set_mic_sink(MicSink sink, void* ctx) {
 }
 
 void set_capture(bool on) {
+    if (on) resume();
     s_capture.store(on);
+    s_last_activity_us.store(esp_timer_get_time());
 }
 
 bool capturing() { return s_capture.load(); }
@@ -291,7 +302,9 @@ void set_talk_over(bool on) {
 float mic_level() { return s_mic_level.load(); }
 
 size_t play(const int16_t* pcm, size_t samples, int timeout_ms) {
-    if (!s_ring) return 0;
+    if (!s_ring || !samples) return 0;
+    if (s_paused.load()) resume();
+    s_last_activity_us.store(esp_timer_get_time());
     size_t done = 0;
     int waited = 0;
     while (done < samples) {
@@ -313,6 +326,11 @@ size_t play(const int16_t* pcm, size_t samples, int timeout_ms) {
 }
 
 void flush() {
+    if (s_paused.load()) {
+        s_tail.store(s_head.load());
+        s_active.store(false);
+        return;
+    }
     s_flush.store(true);
     // Wait for the speaker task to acknowledge so callers see a consistent state.
     for (int i = 0; i < 10 && s_flush.load(); i++) vTaskDelay(pdMS_TO_TICKS(5));
@@ -321,6 +339,7 @@ void flush() {
 bool playing() { return s_active.load() || s_head.load() != s_tail.load(); }
 
 bool pause() {
+    std::lock_guard<std::mutex> lk(s_power_mu);
     if (s_paused.load()) return true;
     s_paused = true;
     for (int i = 0; i < 100 && s_parked.load() < 2; i++) vTaskDelay(pdMS_TO_TICKS(10));
@@ -337,15 +356,28 @@ bool pause() {
 }
 
 void resume() {
+    std::lock_guard<std::mutex> lk(s_power_mu);
+    s_last_activity_us.store(esp_timer_get_time());
     if (!s_paused.load()) return;
     board::audio_power(true);
     if (board::mic_slots() == 2) s_gain_dirty = true;  // the mic and reference gains (and a fresh echo canceller)
-    set_volume(s_volume);
+    if (board::speaker()) esp_codec_dev_set_out_vol(board::speaker(), s_volume);
     s_paused = false;
     wake_audio_tasks();
 }
 
 bool paused() { return s_paused.load(); }
+
+void idle_tick() {
+    if (s_paused.load()) return;
+    const int64_t now = esp_timer_get_time();
+    if (s_capture.load() || s_active.load() || s_head.load() != s_tail.load()) {
+        s_last_activity_us.store(now);
+        return;
+    }
+    if (now - s_last_activity_us.load() >= IDLE_PAUSE_US) pause();
+}
+
 uint32_t written() { return s_head.load(); }
 uint32_t played() { return s_tail.load(); }
 float out_level() { return s_out_level.load(); }
@@ -353,6 +385,7 @@ float out_level() { return s_out_level.load(); }
 std::atomic<uint32_t> s_earcons{0};
 
 void earcon(Earcon e) {
+    if (s_paused.load()) resume();
     // Each a note or two: from f0 to f1 Hz over ms, then gap ms of silence. A tick is short and decays at once.
     struct Note {
         float f0, f1;

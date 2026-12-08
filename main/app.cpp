@@ -45,7 +45,7 @@ enum class Phase { Idle, Listen, Think, Speak };
 enum class Notice { None, Setup, Busy, Page, Steps, Question };
 
 struct Ev {
-    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, PanelLabels, Ext, LockTouch, PinKey, Pin, Answer, Answered } kind;
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, PanelLabels, Ext, LockTouch, PinKey, Pin, Answer, Answered, Wake } kind;
     botlink::Event* bl = nullptr;
     std::vector<Bot>* roster = nullptr;
     provider::Provider* prov = nullptr;  // Roster: whose bots they are
@@ -196,6 +196,23 @@ void post(Ev* e) {
     }
 }
 
+Ev s_wake_ev{Ev::Wake};
+
+void
+#ifdef ESP_PLATFORM
+    IRAM_ATTR
+#endif
+    on_wake_isr() {
+    Ev* e = &s_wake_ev;
+#ifdef ESP_PLATFORM
+    BaseType_t woken = pdFALSE;
+    if (s_q) xQueueSendFromISR(s_q, &e, &woken);
+    if (woken) portYIELD_FROM_ISR();
+#else
+    if (s_q) xQueueSend(s_q, &e, 0);
+#endif
+}
+
 bool have_bot() { return !s_bot.remote_id.empty(); }
 
 void mic_sink(const int16_t* pcm, size_t n, void*) {
@@ -274,7 +291,7 @@ void set_status(const std::string& s, uint32_t hide_after_ms = 0) {
 // The short sounds, with the setting Sounds on: never over the bot's voice, nor into an open microphone, which
 // would take them for speech (the chime that starts a conversation plays before it opens: start_listen).
 void sound(audio::Earcon e) {
-    if (!settings::get().sounds || s_phase == Phase::Speak || audio::capturing() || audio::paused()) return;
+    if (!settings::get().sounds || s_phase == Phase::Speak || audio::capturing() || s_dozing) return;
     audio::earcon(e);
 }
 
@@ -985,13 +1002,13 @@ void convo_open() {
     ext::on_conversation(ext::Conversation::Started);
 }
 
-// Sleep only when nothing needs the puck: idle, no notice, not charging (on the cable the battery doesn't matter,
-// and the USB console stays up), no voice call, the setup page not in use. Deep sleep also waits for the cable to go
-// (board::on_cable(): full with the charger stopped counts too), so a puck on its charger stays on Wi-Fi.
+// Sleep only when nothing needs the puck: idle, no notice (or an idle setup QR with the screen off), on battery
+// (on the cable—charging or full—the battery doesn't matter, and USB/mDNS stay up), no voice call, and the setup
+// page not in use.
 bool can_sleep() {
     if (!ext::has_sleep() || !ext::can_sleep()) return false;
-    return s_phase == Phase::Idle && s_notice == Notice::None && !board::charging() && !net::radio_kept_awake() &&
-           !s_call_open.load() && !audio::playing();
+    return s_phase == Phase::Idle && (s_notice == Notice::None || s_notice == Notice::Page) && !board::on_cable() &&
+           !net::radio_kept_awake() && !s_call_open.load() && !audio::playing();
 }
 
 void doze_enter() {
@@ -1000,6 +1017,9 @@ void doze_enter() {
         s_doze_retry_at = now_ms() + 10000;
         return;
     }
+    board::boost_cpu(false);
+    crash::set_dozing(true);
+    net::set_dozing(true);
     board::doze(true, !s_standby);  // in standby the touch doesn't wake the processor at all
     s_dozing = true;
     ESP_LOGI(TAG, "light sleep: %s wakes it", s_standby ? "only BOOT" : "a tap or BOOT");
@@ -1008,7 +1028,8 @@ void doze_enter() {
 void doze_exit() {
     if (!s_dozing) return;
     board::doze(false);
-    audio::resume();
+    net::set_dozing(false);
+    crash::set_dozing(false);
     s_dozing = false;
     ESP_LOGI(TAG, "awake from light sleep");
 }
@@ -1973,6 +1994,7 @@ void pick_assistant(int index);
 bool s_net_was = false;  // on Wi-Fi, as the last Ev::NetState found it
 
 void handle(Ev* e) {
+    if (e == &s_wake_ev) return;  // static wake sentinel posted from ISR; tick() inspects wake sources
     // Locked: what the screen's gestures and controls ask for waits for nobody (only the keypad shows; scripted taps
     // and actions land here too).
     static const Ev::Kind GESTURES[] = {Ev::Tap, Ev::LongPress, Ev::Page, Ev::Volume, Ev::Brightness,
@@ -2086,6 +2108,8 @@ void handle(Ev* e) {
         case Ev::Answered:
             ext::on_answer(e->i, !e->text.empty());
             break;
+        case Ev::Wake:
+            break;
     }
     delete e;
 }
@@ -2112,7 +2136,7 @@ void tick() {
 
     // Answers that landed for a bot while no call with it was up: a dot on its page, a hint when idle on it.
     static uint32_t news_checked = 0;
-    if (now - news_checked >= 1000) {
+    if (!s_dozing && now - news_checked >= 1000) {
         news_checked = now;
         std::vector<std::string> n = jarvis() ? std::vector<std::string>() : botlink::news();
         if (n != s_news) {
@@ -2129,7 +2153,7 @@ void tick() {
     // The levels on screen: the battery, the cable, the signal, and connecting turning into lost after
     // WIFI_GIVE_UP_MS without any network event.
     static uint32_t levels_checked = 0;
-    if (now - levels_checked >= 1000) {
+    if (!s_dozing && now - levels_checked >= 1000) {
         levels_checked = now;
         update_levels();
         // A finger the app isn't told of (on the quick panel, paging through the settings) keeps the screen on too.
@@ -2142,9 +2166,18 @@ void tick() {
 
     // Jarvis HUD: ONLINE while the voice call is open, READY once it has hung up (told to the UI on change only).
     static bool call_shown = false;
+    static Phase last_phase = Phase::Idle;
+    static bool last_call_open = false;
     const bool call = botlink::call_open();
     s_call_open = call;
-    crash::note(provider::active().id(), call);
+    if (!s_dozing || call != last_call_open) crash::note(provider::active().id(), call);
+    if (s_phase != last_phase || call != last_call_open) {
+        last_phase = s_phase;
+        last_call_open = call;
+        net::update_radio_ps();
+        board::boost_cpu(s_phase != Phase::Idle);
+    }
+    if (s_phase == Phase::Idle && !call && !s_dozing) audio::idle_tick();
     if (call != call_shown) {
         call_shown = call;
         with_ui([call] { ui::set_call_open(call); });
@@ -2262,12 +2295,17 @@ void tick() {
     }
     if (ext::has_sleep()) {
         if (s_dozing) {
-            // Something to show or say (the bot speaks up on its own, a task answer), or a touch: wake up.
+            // Something to show or say (the bot speaks up on its own, a task answer), or a touch/quick BOOT tap: wake up.
             const bool touched = board::touch_woke();
-            if (touched || s_phase != Phase::Idle || audio::playing()) {
+            const bool quick_boot = board::boot_woke() && !board::boot_button_down() && !s_boot_down_at;
+            if (touched || quick_boot || s_phase != Phase::Idle || audio::playing()) {
                 if (touched) s_ignore_tap_until = sleep_now + 800;
-                ESP_LOGI(TAG, "light sleep: woken by %s", touched ? "a tap" : "the bot");
+                ESP_LOGI(TAG, "light sleep: woken by %s", touched ? "a tap" : quick_boot ? "BOOT" : "the bot");
                 wake_screen();
+            } else if (board::on_cable()) {
+                ESP_LOGI(TAG, "light sleep: cable connected");
+                doze_exit();
+                board::set_brightness(0);
             }
         } else if (s_dim == 2 && !s_standby_dark_at && st.light_sleep_min > 0 && can_sleep()) {
             doze_enter();
@@ -2325,18 +2363,35 @@ void tick() {
         const bool gave_up = s_boot_in_call ? held >= BOOT_HOLD_SHOWN_MS : held >= BOOT_SETUP_SHOWN_MS;
         if (gave_up && !s_boot_long && !s_boot_hung)
             ESP_LOGI(TAG, "BOOT: let go before %s", s_boot_in_call ? "hanging up" : "setup");
-        if (!s_boot_long && !s_boot_hung && !gave_up && held > 30) boot_press();  // short press
+        if (!s_boot_long && !s_boot_hung && !gave_up && (held > 30 || s_dozing)) boot_press();  // short press
         s_boot_down_at = 0;
         s_boot_long = s_boot_in_call = s_boot_hung = false;
     }
 }
 
+uint32_t doze_wait_ms() {
+    uint32_t next = 60000;
+    const uint32_t now = now_ms();
+    if (!s_locked && s_off_at && lock_enabled()) {
+        const uint32_t due = (uint32_t)screenlock::after_min() * 60000u;
+        const uint32_t elapsed = now - s_off_at;
+        next = std::min(next, elapsed >= due ? 100u : due - elapsed);
+    }
+    const Settings& st = settings::get();
+    if (st.deep_sleep_min > 0 && !board::on_cable()) {
+        const uint32_t due = (uint32_t)st.deep_sleep_min * 60000u;
+        const uint32_t elapsed = now - s_last_touch;
+        next = std::min(next, elapsed >= due ? 100u : due - elapsed);
+    }
+    return std::clamp<uint32_t>(next, 100, 60000);
+}
+
 void app_task(void*) {
     while (true) {
         Ev* e = nullptr;
-        // Light sleep: a slower tick, so the processor sleeps between (the BOOT button is still caught: a press
-        // lasts longer than that).
-        if (xQueueReceive(s_q, &e, pdMS_TO_TICKS(s_dozing ? 100 : 20)) == pdTRUE) {
+        // Light sleep: wait until an event (touch/BOOT ISR, bot, net, portal) or the next timed deadline (up to 60 s).
+        const uint32_t wait_ms = (s_dozing && !s_boot_down_at) ? doze_wait_ms() : 20;
+        if (xQueueReceive(s_q, &e, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
             handle(e);
             // Drain bursts (transcript deltas) before the next tick.
             while (xQueueReceive(s_q, &e, 0) == pdTRUE) handle(e);
@@ -2763,6 +2818,7 @@ void start(bool setup_mode) {
     audio::set_mic_gain(settings::get().mic_gain);
     audio::set_talk_over(settings::get().talk_over);
     s_q = xQueueCreate(96, sizeof(Ev*));
+    board::set_wake_cb(on_wake_isr);
     s_shown_view = all_views_key();
     s_shown_provider = settings::get().provider;
     bots::use(provider::active().roster_key());  // the active provider's roster (bots::load read the default's)

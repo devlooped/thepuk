@@ -45,10 +45,36 @@ std::atomic<bool> s_setup{false};
 std::atomic<bool> s_setup_auto{false};      // setup mode came from the no-Wi-Fi fallback, not from the user
 std::atomic<bool> s_ever_connected{false};  // a network joined since boot
 std::atomic<int64_t> s_radio_awake_until{0};  // ms; keep_radio_awake()
+std::atomic<bool> s_dozing{false};
+std::mutex s_mdns_mu;
+bool s_mdns_on = false;
+esp_timer_handle_t s_rssi_timer = nullptr;
+esp_timer_handle_t s_ps_timer = nullptr;
+std::mutex s_ps_mu;
+int s_ps_cur = 0;  // 0 none, 1 min modem, 2 max modem
+int64_t s_ps_idle_since = 0;
 bool s_sntp = false;
 bool s_dns_running = false;
 std::string s_ap_ssid;
 char s_ip[16] = "";
+
+void start_mdns() {
+    std::lock_guard<std::mutex> lk(s_mdns_mu);
+    if (s_mdns_on) return;
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set("thepuk");
+        mdns_instance_name_set("thepuk");
+        mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
+        s_mdns_on = true;
+    }
+}
+
+void stop_mdns() {
+    std::lock_guard<std::mutex> lk(s_mdns_mu);
+    if (!s_mdns_on) return;
+    mdns_free();
+    s_mdns_on = false;
+}
 
 void notify() {
     if (s_cb.state_changed) s_cb.state_changed();
@@ -295,6 +321,7 @@ bool unanswered(int reason) {
 void run_wifi_test(const WifiNet& w) {
     constexpr int64_t RETRY_ROOM_MS = 8000;  // what one more join needs at least
     s_testing = true;
+    net::update_radio_ps();
     const int64_t start = now_ms();
     bool ok = false, lost = false;
     int reason = 0;
@@ -405,6 +432,7 @@ void wifi_task(void*) {
                     drop_link();
                 }
                 run_wifi_test(t);
+                net::update_radio_ps();
                 next_try = 0;  // back to the usual pick
                 notify();
                 continue;
@@ -494,10 +522,11 @@ void wifi_task(void*) {
             esp_wifi_set_mode(WIFI_MODE_STA);
             s_setup = false;
             s_setup_auto = false;
+            net::update_radio_ps();
             notify();
         }
 
-        if (!attempting && connected) {
+        if (!attempting && connected && !s_dozing.load()) {
             was_connected = true;
             bool has_home = false;
             for (const auto& w : nets) has_home |= !w.hotspot;
@@ -716,11 +745,7 @@ void on_wifi(void*, esp_event_base_t base, int32_t id, void* data) {
             esp_sntp_config_t sc = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             esp_netif_sntp_init(&sc);
             s_sntp = true;
-            if (mdns_init() == ESP_OK) {
-                mdns_hostname_set("thepuk");
-                mdns_instance_name_set("thepuk");
-                mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
-            }
+            if (!s_dozing.load()) start_mdns();
         }
         wake();
         notify();
@@ -746,6 +771,47 @@ namespace net {
 void apply_timezone(const std::string& tz) {
     setenv("TZ", tz.empty() ? "UTC0" : tz.c_str(), 1);
     tzset();
+}
+
+void update_radio_ps() {
+    constexpr int64_t DEEP_IDLE_MS = 60 * 1000;
+    std::lock_guard<std::mutex> lk(s_ps_mu);
+    const int64_t now = now_ms();
+    const int64_t awake_until = s_radio_awake_until.load();
+    const bool dozing = s_dozing.load();
+    const bool busy = s_setup || s_testing || (s_cb.radio_busy && s_cb.radio_busy());
+    const bool awake = busy || now < awake_until;
+    if (awake) s_ps_idle_since = 0;
+    else if (s_ps_idle_since == 0) s_ps_idle_since = now;
+    const int want = awake ? 0 : (dozing || now - s_ps_idle_since >= DEEP_IDLE_MS ? 2 : 1);  // 0 none, 1 min, 2 max
+    if (want != s_ps_cur) {
+        static const wifi_ps_type_t PS_MODE[] = {WIFI_PS_NONE, WIFI_PS_MIN_MODEM, WIFI_PS_MAX_MODEM};
+        static const char* const NAME[] = {"fully awake", "saving power (idle)", "saving more power (deep idle)"};
+        if (esp_wifi_set_ps(PS_MODE[want]) == ESP_OK) {
+            s_ps_cur = want;
+            ESP_LOGI(TAG, "radio %s", NAME[want]);
+        }
+    }
+    if (s_ps_timer) {
+        esp_timer_stop(s_ps_timer);
+        int64_t next_ms = -1;
+        if (awake && !busy && now < awake_until) next_ms = awake_until - now;
+        else if (!awake && want == 1 && !dozing) next_ms = DEEP_IDLE_MS - (now - s_ps_idle_since);
+        if (next_ms > 0) esp_timer_start_once(s_ps_timer, (uint64_t)std::max<int64_t>(next_ms, 50) * 1000ULL);
+    }
+}
+
+void set_dozing(bool on) {
+    if (s_dozing.exchange(on) == on) return;
+    if (on) {
+        if (s_rssi_timer) esp_timer_stop(s_rssi_timer);
+        stop_mdns();
+    } else {
+        if (s_sntp) start_mdns();
+        if (s_rssi_timer) esp_timer_start_periodic(s_rssi_timer, 5ULL * 1000000ULL);
+        wake();
+    }
+    update_radio_ps();
 }
 
 void start(bool setup, const Callbacks& cb) {
@@ -782,7 +848,7 @@ void start(bool setup, const Callbacks& cb) {
     xTaskCreatePinnedToCoreWithCaps(wifi_task, "wifi_mgr", 4096, nullptr, 5, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     {
         // Signal every 5 s while joined (logged every 10 s): a weak link (around -80 dBm) explains slow or broken
-        // calls, and the screen shows it.
+        // calls, and the screen shows it. Paused during light sleep (set_dozing).
         esp_timer_create_args_t ra{};
         ra.callback = [](void*) {
             static int n = 0;
@@ -801,41 +867,19 @@ void start(bool setup, const Callbacks& cb) {
             }
         };
         ra.name = "rssi_log";
-        esp_timer_handle_t rt = nullptr;
-        if (esp_timer_create(&ra, &rt) == ESP_OK) esp_timer_start_periodic(rt, 5ULL * 1000000ULL);
+        if (esp_timer_create(&ra, &s_rssi_timer) == ESP_OK) esp_timer_start_periodic(s_rssi_timer, 5ULL * 1000000ULL);
     }
     ESP_ERROR_CHECK(esp_wifi_start());
-    // Modem sleep only while idle. It was off for good: with it, at -77 dBm a voice call took 25 s to set up (vs 5 s)
-    // and the puck lost the AP on beacon timeouts. But a radio that's always on is most of the idle draw (~70-80 mA
-    // of ~110), so it's on whenever the puck is idle: no conversation, no open voice call, no setup mode or password
-    // check, setup page not in use. Checked every 250 ms, so a tap has the radio fully awake before the call starts.
-    // After 5 min idle it sleeps deeper (PS_MAX_MODEM: wakes every listen_interval beacons, ~1 s, instead of every
-    // DTIM): still joined, back to PS_NONE on the same 250 ms check.
+    // Event-driven Wi-Fi modem sleep: PS_NONE while busy or within keep_radio_awake(), PS_MIN_MODEM when idle, and
+    // PS_MAX_MODEM after 60 s idle or immediately when dozing (no periodic polling timer).
     esp_wifi_set_ps(WIFI_PS_NONE);
     {
         esp_timer_create_args_t pa{};
-        pa.callback = [](void*) {
-            constexpr int64_t DEEP_IDLE_MS = 5 * 60 * 1000;
-            static int64_t idle_since = 0;
-            const int64_t now = now_ms();
-            const bool awake = s_setup || s_testing || (s_cb.radio_busy && s_cb.radio_busy()) ||
-                               now < s_radio_awake_until;
-            if (awake) idle_since = 0;
-            else if (idle_since == 0) idle_since = now;
-            const int want = awake ? 0 : (now - idle_since >= DEEP_IDLE_MS ? 2 : 1);  // 0 none, 1 min, 2 max
-            static int cur = 0;  // starts awake (WIFI_PS_NONE above)
-            if (cur == want) return;
-            static const wifi_ps_type_t PS_MODE[] = {WIFI_PS_NONE, WIFI_PS_MIN_MODEM, WIFI_PS_MAX_MODEM};
-            static const char* const NAME[] = {"fully awake", "saving power (idle)", "saving more power (5 min idle)"};
-            if (esp_wifi_set_ps(PS_MODE[want]) == ESP_OK) {
-                cur = want;
-                ESP_LOGI(TAG, "radio %s", NAME[want]);
-            }
-        };
+        pa.callback = [](void*) { update_radio_ps(); };
         pa.name = "radio_ps";
-        esp_timer_handle_t pt = nullptr;
-        s_radio_awake_until = 30000;  // the first sync after boot at full speed
-        if (esp_timer_create(&pa, &pt) == ESP_OK) esp_timer_start_periodic(pt, 250 * 1000);
+        esp_timer_create(&pa, &s_ps_timer);
+        s_radio_awake_until = now_ms() + 15000;  // the first sync after boot at full speed
+        update_radio_ps();
     }
     // 20 MHz channels only: a voice call needs well under 1 Mbps, and a 40 MHz channel takes twice the noise, which
     // counts at the edge of range (a puck at -87 dBm on a 40 MHz link stalled its uplink for 13-30 s at a time).
@@ -871,6 +915,7 @@ void enter_setup() {
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     configure_ap();
     start_dns();
+    update_radio_ps();
     notify();
 }
 
@@ -932,6 +977,7 @@ std::string setup_url() { return {}; }
 void keep_radio_awake(int seconds) {
     const int64_t until = now_ms() + seconds * 1000LL;
     if (until > s_radio_awake_until) s_radio_awake_until = until;
+    update_radio_ps();
 }
 
 bool radio_kept_awake() { return s_setup || s_testing || now_ms() < s_radio_awake_until; }

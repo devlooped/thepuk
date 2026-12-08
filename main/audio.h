@@ -36,12 +36,12 @@ uint32_t written();           // total samples ever queued
 uint32_t played();            // total samples consumed (flushed samples count as consumed)
 float out_level();            // 0..1, smoothed
 
-// Sleep (the puck's light sleep, app.cpp): the speaker and mic tasks park and the chips go off (board::audio_power),
-// so nothing runs; resume() turns them on again with the volume and gains. Call from one task (the app). pause()
-// returns false (and leaves audio running) if the tasks didn't park within a second.
+// Standby (light sleep or idle while awake): the speaker and mic tasks park and the chips go off (board::audio_power),
+// so I2S and codecs draw nothing when silent. play(), earcon(), set_capture(true), and resume() turn them back on.
 bool pause();
 void resume();
 bool paused();
+void idle_tick();  // call periodically when idle to pause codecs after a short quiet window
 
 // Short UI sounds (generated tones), mixed into the speaker queue at the set volume: a conversation's Start (rising)
 // and End (falling), an Error (two low notes), and a Tick (a key typed, the microphone turned off or on). The mic hears
