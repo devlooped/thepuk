@@ -122,7 +122,7 @@ for the cable to come out: a puk on its charger with the battery full stays in l
 
 ## First-run tutorial
 
-On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, the Back/Sleep button: in a call, press to mute, hold to end). Tap **Skip** or press **Back/Sleep** to exit early; view the gesture card any time under **Settings → Tutorial**.
+On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, the Back/Sleep button: in a call, press to mute, hold to end). Tap **Skip** or press **Back/Sleep** to exit early; play the lessons again any time from **Settings → Tutorial**, which ends on a card of all the gestures.
 
 ## Talking, tasks, and interrupting
 

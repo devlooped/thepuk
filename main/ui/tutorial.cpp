@@ -50,6 +50,7 @@ uint32_t s_wait_from = 0;  // the lesson has waited since then (its start, the l
 uint32_t s_done_at = 0;    // its gesture came (0: not yet)
 uint32_t s_ghost_at = 0;   // the ghost hand shows it (0: not)
 bool s_opened = false;     // the hold lesson opened the settings
+bool s_replay = false;     // played again from the settings: the end gives way to the card
 uint32_t s_paused_at = 0;  // a notice came over it then: its clocks wait (0: none)
 
 // The finger.
@@ -481,6 +482,13 @@ void finish() {
     show(Stage::Done);
 }
 
+// The end over: the home screen, or after a replay the card of all the gestures.
+void after_done() {
+    const bool replay = s_replay;
+    s_replay = false;
+    show(replay ? Stage::Card : Stage::Off);
+}
+
 void learnt() {
     s_done_at = lv_tick_get();
     stop_ghost();
@@ -548,6 +556,8 @@ void touch_cb(lv_event_t* e) {
     lv_indev_get_point(lv_indev_active(), &pt);
     switch (s_stage) {
         case Stage::Done:
+            if (code == LV_EVENT_RELEASED) after_done();
+            return;
         case Stage::Card:
             if (code == LV_EVENT_RELEASED) show(Stage::Off);
             return;
@@ -664,7 +674,7 @@ void tick() {
             }
             break;
         case Stage::Done:
-            if (t >= DONE_MS) show(Stage::Off);
+            if (t >= DONE_MS) after_done();
             else if (frame && t < DONE_ANIM_MS + FRAME_MS) redraw();
             break;
         case Stage::Lesson: lesson_tick(frame); break;
@@ -743,8 +753,18 @@ bool start_tutorial(const std::string& assistant) {
     s_list[s_n++] = Lesson::Back;  // over the settings the hold opened
     s_i = 0;
     s_say = "Say hi to " + assistant;
+    s_replay = false;
     show(Stage::Arrival);
     return true;
+}
+
+void replay_tutorial(const std::string& assistant) {
+    wizard::close();
+    if (!assistant.empty() && start_tutorial(assistant)) {
+        s_replay = true;
+        return;
+    }
+    if (!tutorial::shown()) tutorial::card();
 }
 
 }  // namespace ui

@@ -32,10 +32,11 @@ enum class Action {
     Restart,    // the settings' Restart page, its "Restart the puk?" answered Yes
     Extra,      // optional extension action page (Setting::Extra)
     Wifi,       // the settings lock's Wi-Fi button (Quick::wifi): the Wi-Fi page alone, for guests
+    Tutorial,   // the settings' Tutorial page: its lessons again (replay_tutorial)
 };
 
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
-// Tutorial shows the tutorial's gestures again on one card over the home screen, closed by a tap (the UI alone).
+// Tutorial plays the tutorial's lessons again (Action::Tutorial; without an app to ask, its card alone).
 // Extra is an optional extension action page (Action::Extra).
 enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, Restart };
 
@@ -272,6 +273,10 @@ bool back();
 // them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
 // them.
 bool start_tutorial(const std::string& assistant);
+// The same lessons again, from the settings' Tutorial page: the settings close, the lessons play as the first time,
+// and their end gives way to the card of all the gestures. assistant "" (in a conversation, or the screen has
+// something else up): the card alone.
+void replay_tutorial(const std::string& assistant);
 
 // The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it
 // changes. Normal mode: a pull tab at the top edge; Jarvis: the HUD's words, segments and orange arc; a provider's

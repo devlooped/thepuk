@@ -47,7 +47,7 @@ Sign in on the setup page: open the setup QR (swipe down → **Setup**, or visit
 
 From the puk, tap the placeholder screen ("Tap to set up Grok Bot") and scan the QR: it opens the setup page at Grok Bot.
 
-Once linked, your bots sync with their names, avatars, custom photos, and voices, followed by an interactive gesture tutorial (tap **Skip** any time; replay the card from **Settings → Tutorial**).
+Once linked, your bots sync with their names, avatars, custom photos, and voices, followed by an interactive gesture tutorial (tap **Skip** any time; play it again from **Settings → Tutorial**).
 
 Optionally paste an **xAI API key** on Grok Bot's page for classic STT/TTS fallback.
 

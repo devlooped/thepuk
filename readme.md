@@ -27,7 +27,7 @@ This repository is the open core of the puk, with Grok built in. The puk itself 
 - **Real voice calls.** Tap and talk: speech-to-speech on xAI's realtime API, in the bot's voice and with its instructions. Talk over the bot to interrupt it and say something else, or tap to stop it.
 - **Real work.** Ask for something that needs tools (web, mail, another bot) and it is handed to the bot's own chat, with its memory and tools. *The puk* speaks the result when it lands.
 - **Jarvis mode.** Optional HUD ring instead of avatars, where every tap talks to one chief bot ([details](doc/usage.md#jarvis-mode)).
-- **Interactive tutorial.** Guided gesture lessons on first setup, plus a reference card under Settings → Tutorial.
+- **Interactive tutorial.** Guided gesture lessons on first setup, played again from Settings → Tutorial and ending on a reference card.
 - **Word-by-word display.** Optional Spritz-style pill synced to the voice output.
 - **No server of your own.** *The puk* talks straight to Grok Bot and xAI. An optional xAI API key enables a speech-to-text and text-to-speech fallback.
 - **On-device setup portal.** Scan a QR code to join *the puk*'s hotspot, pick your Wi-Fi on a phone-friendly setup page, done. Remembers up to 5 networks, including a phone hotspot for when you are out.

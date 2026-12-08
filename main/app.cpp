@@ -1542,6 +1542,11 @@ bool first_wifi_setup() {
 
 void pick_assistant(int index);
 
+// Who says hello in the tutorial: the bot on the first page, or the assistant behind the HUD or custom scene.
+std::string tutorial_hello() {
+    return jarvis() ? std::string("Jarvis") : open_convo() ? provider::active().name() : s_bot.name;
+}
+
 // A control of the quick panel.
 void on_action(ui::Action a) {
     s_last_touch = now_ms();
@@ -1602,6 +1607,12 @@ void on_action(ui::Action a) {
         case ui::Action::Settings:
             open_settings();
             break;
+        case ui::Action::Tutorial: {  // the settings' Tutorial page: the lessons again, out of a conversation
+            const bool can = s_phase == Phase::Idle && have_bot() && linked(provider::active());
+            const std::string name = can ? tutorial_hello() : std::string();
+            with_ui([name] { ui::replay_tutorial(name); });
+            break;
+        }
         case ui::Action::Wifi:  // the Wi-Fi page alone (panel's network line, or a guest's Wi-Fi button)
             if (!ext::has_device_controls() || (guest() && !settingslock::guest_wifi())) break;
             with_ui([] { ui::close_panel(); });
@@ -2086,8 +2097,7 @@ void first_minutes() {
     if (first_wifi_setup()) return;
     if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim || guest()) return;
     if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active()) && !ext::hold_tutorial()) {
-        // Who says hello: the bot on the first page, or the assistant behind the HUD or custom scene.
-        const std::string name = jarvis() ? std::string("Jarvis") : open_convo() ? provider::active().name() : s_bot.name;
+        const std::string name = tutorial_hello();
         with_ui([&] { ui::start_tutorial(name); });  // seen when it ends (Ev::Tutorial)
     }
 }

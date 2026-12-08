@@ -704,9 +704,13 @@ void act(const Def& d) {
         case ui::Setting::Extra:
             if (cb.on_action) cb.on_action(ui::Action::Extra);
             break;
-        case ui::Setting::Tutorial:  // the card, over the home screen
-            wizard::close();
-            tutorial::card();
+        case ui::Setting::Tutorial:  // the lessons again (the app says on whom), or the card alone
+            if (cb.on_action) {
+                cb.on_action(ui::Action::Tutorial);
+            } else {
+                wizard::close();
+                tutorial::card();
+            }
             break;
         case ui::Setting::Restart:  // asked first, so a stray tap doesn't (answer)
             ask();
