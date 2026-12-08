@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include "battery.h"
 #include "ext.h"
 #include "driver/gpio.h"
@@ -110,14 +111,16 @@ const sh8601_lcd_init_cmd_t kLcdInit[] = {
     {0x3A, (uint8_t[]){0x55}, 1, 0},
     {0x35, (uint8_t[]){0x00}, 1, 0},
     {0x53, (uint8_t[]){0x20}, 1, 0},
-    {0x51, (uint8_t[]){0xFF}, 1, 0},
+    {0x51, (uint8_t[]){0x00}, 1, 0},  // dark until set_brightness
     {0x36, (uint8_t[]){0xC0}, 1, 0},
     {0x63, (uint8_t[]){0xFF}, 1, 0},
     {0x2A, (uint8_t[]){0x00, 0x06, 0x01, 0xD7}, 4, 0},
     {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xD1}, 4, 0},
     {0x11, (uint8_t[]){0x00}, 0, 100},
-    {0x29, (uint8_t[]){0x00}, 0, 0},
+    // No display on (0x29) here: the panel's memory holds whatever it held at power-on (it showed as a white screen
+    // with a black band). flush_cb turns the display on once the first frame is in it.
 };
+bool s_lit = false;  // the display is on (the first frame reached the panel)
 
 uint32_t lv_tick_cb() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -133,6 +136,10 @@ void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
 #endif
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
     const esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
+    if (!s_lit && lv_display_flush_is_last(disp)) {  // waits for this strip to reach the panel first
+        s_lit = true;
+        esp_lcd_panel_disp_on_off(s_panel, true);
+    }
     if (err != ESP_OK) {
         // No transfer means no on_color_trans_done: without this LVGL waits for the flush forever (seen on the
         // board: lvgl spinning in wait_for_flushing, the UI frozen, taps ignored).
@@ -293,8 +300,45 @@ esp_err_t init_panel() {
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, 8, 0));
-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
     return ESP_OK;
+}
+
+// What the screen shows from the moment it lights up until the UI is built on it: the puk's mark (the site's
+// favicon: a dark disc with a violet ring and five voice-wave bars), centred on black. LVGL's own empty screen is
+// white, and the start-up (audio, settings, the UI) takes a while.
+void boot_logo_cb(lv_event_t* e) {
+    lv_obj_t* scr = (lv_obj_t*)lv_event_get_current_target(e);
+    if (lv_obj_get_child_count(scr) > 0) return;  // the UI is up
+    lv_layer_t* layer = lv_event_get_layer(e);
+    constexpr float S = 1.8f;  // pixels per unit of the mark's 100-unit box
+    auto u = [](float v) { return (int32_t)lroundf(v * S); };
+    const int32_t ox = (board::LCD_W - u(100)) / 2, oy = (board::LCD_H - u(100)) / 2;
+    auto box = [&](float x, float y, float w, float h) {
+        return lv_area_t{ox + u(x), oy + u(y), ox + u(x + w) - 1, oy + u(y + h) - 1};
+    };
+
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = lv_color_hex(0x0E0C17);
+    d.bg_opa = LV_OPA_COVER;
+    d.border_color = lv_color_hex(0x9B7CFF);
+    d.border_width = u(7);
+    d.border_opa = LV_OPA_COVER;
+    lv_area_t disc = box(3.5f, 3.5f, 93, 93);  // r 43 with a 7-wide stroke on it
+    lv_draw_rect(layer, &d, &disc);
+
+    struct Bar { float x, y, h; uint32_t color; };
+    for (const Bar& b : {Bar{22, 42, 16, 0xF2F0F8}, Bar{34.1f, 34, 32, 0xF2F0F8}, Bar{46.25f, 26.5f, 47, 0x5CF2C6},
+                         Bar{58.4f, 34, 32, 0xF2F0F8}, Bar{70.5f, 42, 16, 0xF2F0F8}}) {
+        lv_draw_rect_dsc_t r;
+        lv_draw_rect_dsc_init(&r);
+        r.radius = LV_RADIUS_CIRCLE;
+        r.bg_color = lv_color_hex(b.color);
+        r.bg_opa = LV_OPA_COVER;
+        lv_area_t a = box(b.x, b.y, 7.5f, b.h);
+        lv_draw_rect(layer, &r, &a);
+    }
 }
 
 esp_err_t init_lvgl() {
@@ -314,6 +358,10 @@ esp_err_t init_lvgl() {
     lv_display_set_buffers(s_disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
     lv_display_add_event_cb(s_disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
+    lv_obj_t* scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_add_event_cb(scr, boot_logo_cb, LV_EVENT_DRAW_MAIN_END, nullptr);
 
     esp_lcd_panel_io_callbacks_t cbs = {};
     cbs.on_color_trans_done = on_color_trans_done;
