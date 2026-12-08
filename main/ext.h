@@ -77,6 +77,9 @@ void on_mic_frame(int16_t* mic, int16_t* ref, size_t samples, float makeup, bool
 bool gate_enabled();
 bool gate_claims_valid();  // what the account says can be gone by: signed in, and checked not too long ago
 bool gate_allows(const char* provider_id);
+// An assistant the gate doesn't allow still shows where one is chosen, to be got (gate_show_locked); false: it's left
+// out there (the one in use always shows).
+bool gate_offers(const char* provider_id);
 std::string gate_account_name();
 std::string gate_idle_hint();     // under the avatar, for the assistant in use when it isn't allowed
 void gate_on_net_connected();     // the puck joined a network (app task): check the claims, ask for the sign-in

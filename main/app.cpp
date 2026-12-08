@@ -482,9 +482,20 @@ ui::AssistantState state_of(provider::Provider& p) {
     return linked(p) ? ui::AssistantState::Active : ui::AssistantState::Available;
 }
 
-// The assistant chooser: every provider in the build with its state, the active one marked (on_assistant picks one).
+// The assistants where one is chosen (the chooser, the settings' Assistant page), in provider::by_name()'s order:
+// each one allowed, each one the access gate still offers to get (ext::gate_offers), and the one in use.
+std::vector<provider::Provider*> choosable() {
+    std::vector<provider::Provider*> out;
+    for (provider::Provider* p : provider::by_name()) {
+        if (allowed(*p) || ext::gate_offers(p->id()) || p == &provider::active()) out.push_back(p);
+    }
+    return out;
+}
+
+// The assistant chooser: each one there is to choose (choosable) with its state, the active one marked (on_assistant
+// picks one).
 void choose_assistant(const char* title) {
-    const auto all = provider::by_name();
+    const auto all = choosable();
     std::vector<std::string> names;
     std::vector<ui::AssistantState> states;
     int current = 0;
@@ -497,7 +508,7 @@ void choose_assistant(const char* title) {
 }
 
 // The settings' pages (ui::set_settings), and what their lists' choices stand for: the light sleep's minutes, the
-// voices' ids and the setting they go in. (The assistants' are provider::by_name()'s indexes.)
+// voices' ids and the setting they go in. (The assistants' are choosable()'s indexes.)
 std::vector<int> s_sleep_mins;
 std::vector<std::string> s_wifi_names;  // the Wi-Fi page's networks, as shown (ui::SettingsView::networks)
 std::vector<std::string> s_voice_ids;
@@ -557,7 +568,7 @@ void update_settings_view() {
     const bool dev = ext::has_device_controls();
     ui::SettingsView v;
     using S = ui::Setting;
-    const auto all = provider::by_name();
+    const auto all = choosable();
     v.speed = (int)std::lround(st.speed * 100);
     v.words = st.show_words;
     v.interrupt = st.talk_over;
@@ -621,7 +632,7 @@ bool update_quick() {
     q.network = net::connected() ? net::ssid() : "";
     q.assistant = provider::active().name();  // as one word, to fit its button ("Grok Bot" -> "GrokBot")
     q.assistant.erase(std::remove(q.assistant.begin(), q.assistant.end(), ' '), q.assistant.end());
-    q.switchable = provider::all().size() >= 2 && ext::gate_claims_valid();
+    q.switchable = choosable().size() >= 2 && ext::gate_claims_valid();
     q.muted = s_muted;
     if (ext::has_device_controls()) {
         q.volume = settings::get().volume;
@@ -1576,7 +1587,7 @@ void on_action(ui::Action a) {
             if (!ext::gate_claims_valid()) {
                 with_ui([] { ui::close_panel(); });
                 show_locked(provider::active());
-            } else if (provider::all().size() >= 2) {
+            } else if (choosable().size() >= 2) {
                 with_ui([] { ui::close_panel(); });
                 choose_assistant("Assistant");
             }
@@ -2462,7 +2473,7 @@ void use_assistant(provider::Provider& p) {
 // the puck switches to it (the setting `provider`). Otherwise the one in use stays, and the settings give way to the
 // setup page's QR: to set it up, or to what the access gate asks first (ext::gate_show_locked).
 void pick_assistant(int index) {
-    const auto all = provider::by_name();
+    const auto all = choosable();
     if (index < 0 || index >= (int)all.size()) return;
     provider::Provider* p = all[index];
     with_ui([] { ui::hide_assistants(); });

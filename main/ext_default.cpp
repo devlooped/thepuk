@@ -46,6 +46,7 @@ void on_mic_frame(int16_t*, int16_t*, size_t, float, bool) {}
 bool gate_enabled() { return false; }
 bool gate_claims_valid() { return true; }
 bool gate_allows(const char*) { return true; }
+bool gate_offers(const char*) { return true; }
 std::string gate_account_name() { return {}; }
 std::string gate_idle_hint() { return {}; }
 void gate_on_net_connected() {}
