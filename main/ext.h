@@ -26,6 +26,7 @@ bool has_device_controls();
 bool can_sleep();
 int wifi_signal_override();  // -1 = use hardware RSSI; 0..5 = ui::Wifi index
 bool force_all_linked();
+bool force_linked(const char* provider_id);
 bool full_swipe_repaint();
 
 // ---- Lifecycle ----

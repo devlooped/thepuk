@@ -18,6 +18,7 @@ bool full_swipe_repaint() { return false; }
 SocketTuning socket_tuning() { return {}; }
 void on_speaker_underrun() {}
 bool force_all_linked() { return false; }
+bool force_linked(const char*) { return false; }
 
 void on_early_boot() {}
 void on_boot() {}
@@ -105,8 +106,8 @@ const char* portal_device_noun() { return "puk"; }
 bool portal_trusted(httpd_req_t*) { return true; }
 bool is_extra_secret_blob(const char*) { return false; }
 
-// The pages an assistant draws itself (Provider::page_renderer()), and its avatars' words in the saved roster.
-const PageRenderer* custom_page_renderer() { return provider::active().page_renderer(); }
+// Standalone builds have no default custom-page renderer (assistants that bring their own use Provider::page_renderer()).
+const PageRenderer* custom_page_renderer() { return nullptr; }
 bool custom_shape_from_str(const char* s, Shape* out) {
     for (provider::Provider* p : provider::all())
         if (const PageRenderer* r = p->page_renderer(); r && r->shape_from_key && r->shape_from_key(s, out)) return true;

@@ -355,7 +355,7 @@ void card(Painter& p) {
     const float close_top = close_y - lh / 2.0f;
     const float scrim_h = card_scrim_h();
     float scrim_top;
-    if (bots && ui::page_count() >= 2) {
+    if (ui::page_count() >= 2) {
         scrim_top = close_top - 6 - scrim_h;
         const float bots_y = (top_end + scrim_top) / 2.0f;
         const float edge_x = chord(bots_y, 26);
@@ -568,11 +568,8 @@ void touch_cb(lv_event_t* e) {
     if (l == Lesson::Tap && s_moved < SLOP && lv_tick_elaps(s_down_at) < ui::HOLD_MS) {
         learnt();
     } else if (l == Lesson::Swipe && std::abs(dx) >= ui::SWIPE_PX && std::abs(dx) > std::abs(dy)) {  // as between bots
-        // The next bot that way, or the one the other way at the end of the row: the page stays there.
         const int n = ui::page_count(), way = dx < 0 ? 1 : -1;
-        int to = ui::page() + way;
-        if (to < 0 || to >= n) to = ui::page() - way;
-        ui::go_to(to, true);
+        if (n >= 2) ui::go_to((ui::page() + way + n) % n, true);
         learnt();
     }
 }
@@ -701,7 +698,7 @@ bool start_tutorial(const std::string& assistant) {
     if (!screen_free()) return false;
     s_n = 0;
     s_list[s_n++] = Lesson::Tap;
-    if (bot_pages() && page_count() >= 2) s_list[s_n++] = Lesson::Swipe;  // no bots to swipe between otherwise
+    if (page_count() >= 2) s_list[s_n++] = Lesson::Swipe;  // nothing to swipe between otherwise
     s_list[s_n++] = Lesson::Down;
     s_list[s_n++] = Lesson::Hold;
     s_list[s_n++] = Lesson::Back;  // over the settings the hold opened

@@ -19,6 +19,7 @@
 #include "esp_random.h"
 #include "ext.h"
 #include "paint.h"
+#include "provider.h"
 #include "shapes.h"
 #include "src/core/lv_obj_event_private.h"  // lv_cover_check_info_t (set_covered)
 #include "src/misc/lv_area_private.h"       // lv_area_intersect
@@ -57,17 +58,23 @@ struct Member {
     Shape shape;
     uint32_t color;
     float tilt;
-    std::string agent;  // Grok Bot agentId: its custom picture (photos::get) replaces the shape and eyes
+    std::string agent;  // agent id: its custom picture (photos::get) replaces the shape and eyes
 };
 
 struct Page {
+    ui::Scene scene = ui::Scene::Bots;
+    ui::PageStyle style = ui::PageStyle::Grok;
+    const ext::PageRenderer* renderer = nullptr;  // Scene::Bots with PageStyle::Custom
+    const ui::CustomScene* custom = nullptr;      // Scene::Custom
     lv_obj_t* tile = nullptr;
-    lv_obj_t* av = nullptr;
-    std::vector<Member> members;  // 1 = single bot; 2 = group (back, front)
-    std::string name;             // drawn under group avatars and in the lower-rim page indicator
+    lv_obj_t* av = nullptr;        // avatar, HUD, or custom scene canvas on primary tile
+    lv_obj_t* clone_av = nullptr;  // canvas on wrap-around clone tile (pages 0 and N-1 when N >= 2)
+    std::vector<Member> members;   // Scene::Bots: 1 = single bot; 2 = group (back, front)
+    std::string name;              // drawn under group avatars and in the lower-rim page indicator
     uint32_t color = 0;
-    std::string id;               // the bot's agent id
-    lv_obj_t* dot = nullptr;      // an answer is waiting (set_news)
+    std::string id;                // news-dot match key
+    lv_obj_t* dot = nullptr;       // an answer is waiting (set_news)
+    lv_obj_t* clone_dot = nullptr; // answer-waiting dot on wrap-around clone tile
 };
 
 struct AnimState {
@@ -99,10 +106,54 @@ float s_send = -1;
 bool sending() { return s_send >= 0 && s_face == ui::Face::Listen; }
 AnimState s_a;
 bool s_scrolling = false;
-// How the bot pages draw (ui.h PageStyle): built-in avatars, or an extension renderer (ext.h).
-ui::PageStyle s_style = ui::PageStyle::Grok;
-const ext::PageRenderer* custom_page() {
-    return s_style == ui::PageStyle::Custom ? ext::custom_page_renderer() : nullptr;
+// Defaults used by the 0-arg build() and before init(). Per-page values live on Page.
+ui::Scene s_default_scene = ui::Scene::Bots;
+const ui::CustomScene* s_default_custom = nullptr;
+ui::PageStyle s_default_style = ui::PageStyle::Grok;
+// Renderers whose keep() currently holds cached avatars; any that leaves the carousel is released on keep_near().
+std::vector<const ext::PageRenderer*> s_kept_renderers;
+
+const Page* active_page() {
+    return (s_page >= 0 && s_page < (int)s_pages.size()) ? &s_pages[s_page] : nullptr;
+}
+ui::Scene cur_scene() {
+    const Page* p = active_page();
+    return p ? p->scene : s_default_scene;
+}
+const ui::CustomScene* cur_custom() {
+    const Page* p = active_page();
+    if (p) return p->scene == ui::Scene::Custom ? p->custom : nullptr;
+    return s_default_scene == ui::Scene::Custom ? s_default_custom : nullptr;
+}
+bool cur_jarvis() { return cur_scene() == ui::Scene::Jarvis; }
+ui::PageStyle cur_style() {
+    const Page* p = active_page();
+    return p ? p->style : s_default_style;
+}
+const ext::PageRenderer* page_renderer(int idx) {
+    if (idx < 0 || idx >= (int)s_pages.size()) return nullptr;
+    const Page& pg = s_pages[idx];
+    return (pg.scene == ui::Scene::Bots && pg.style == ui::PageStyle::Custom) ? pg.renderer : nullptr;
+}
+// When there are 2+ pages, column 0 holds a clone of page N-1 and column N+1 holds a clone of page 0,
+// so swiping past either end wraps smoothly and snaps back to the primary column once settled.
+bool has_wrap() { return s_pages.size() >= 2; }
+int tile_col(int idx) { return has_wrap() ? idx + 1 : idx; }
+int tile_count() { return has_wrap() ? (int)s_pages.size() + 2 : (int)s_pages.size(); }
+int col_to_page(int col) {
+    const int n = (int)s_pages.size();
+    if (n == 0) return 0;
+    if (!has_wrap()) return std::clamp(col, 0, n - 1);
+    if (col <= 0) return n - 1;
+    if (col > n) return 0;
+    return col - 1;
+}
+lv_obj_t* col_av(int col) {
+    const int n = (int)s_pages.size();
+    if (n == 0) return nullptr;
+    const int idx = col_to_page(col);
+    if (has_wrap() && (col == 0 || col == n + 1) && s_pages[idx].clone_av) return s_pages[idx].clone_av;
+    return s_pages[idx].av;
 }
 float s_override_mic = -1, s_override_out = -1;  // set_level_override; < 0: live audio levels
 bool s_still = false;                            // hold_still: freeze idle motion
@@ -164,7 +215,10 @@ lv_color_t darken(uint32_t c, float k) {
     return lv_color_make((uint8_t)(((c >> 16) & 0xFF) * k), (uint8_t)(((c >> 8) & 0xFF) * k), (uint8_t)((c & 0xFF) * k));
 }
 
-bool is_group(int idx) { return idx >= 0 && idx < (int)s_pages.size() && s_pages[idx].members.size() > 1; }
+bool is_group(int idx) {
+    return idx >= 0 && idx < (int)s_pages.size() && s_pages[idx].scene == ui::Scene::Bots &&
+           s_pages[idx].members.size() > 1;
+}
 
 // ---------------------------------------------------------------- avatar ---
 
@@ -368,9 +422,9 @@ Pose pose_for(int idx) {
     Pose p{};
     const bool active = idx == s_page;
     const AnimState& a = active ? s_a : AnimState{};
-    const float brief_cy = is_group(idx) ? GROUP_CY : s_brief_cy;
+    const float brief_cy = is_group(idx) ? GROUP_CY : (active ? s_brief_cy : H / 2.0f);
     const float t = idle_t();
-    const ext::PageRenderer* cr = custom_page();
+    const ext::PageRenderer* cr = page_renderer(idx);
     p.lay = a.lay;
     if (cr) {  // custom page renderer draws its own voice motion
         p.cx = lerp(W / 2.0f, cr->convo_cx, a.lay);
@@ -405,7 +459,7 @@ Pose pose_for(int idx) {
 }
 
 lv_area_t avatar_bounds(int idx, const Pose& p) {
-    if (const ext::PageRenderer* cr = custom_page()) {
+    if (const ext::PageRenderer* cr = page_renderer(idx)) {
         const float r = p.size * cr->extent;
         return {(int32_t)(p.cx - r) - 3, (int32_t)(p.cy - r) - 3, (int32_t)(p.cx + r) + 3, (int32_t)(p.cy + r) + 3};
     }
@@ -510,6 +564,7 @@ void avatar_draw_cb(lv_event_t* e) {
     int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
     if (idx < 0 || idx >= (int)s_pages.size()) return;
     const Page& pg = s_pages[idx];
+    if (pg.members.empty()) return;
     Pose p = pose_for(idx);
     lv_area_t c;
     lv_obj_get_coords(obj, &c);
@@ -521,7 +576,7 @@ void avatar_draw_cb(lv_event_t* e) {
     p.cy += c.y1;
     const float t = idle_t();
 
-    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw) {
+    if (const ext::PageRenderer* cr = page_renderer(idx); cr && cr->draw) {
         const Member& m = pg.members.back();
         cr->draw(layer, m.shape, m.color, photos::get(m.agent), custom_pose(idx, p), LV_OPA_COVER);
         return;
@@ -575,7 +630,7 @@ void wave_draw_cb(lv_event_t* e) {
     lv_obj_get_coords(obj, &c);
     const float vis = s_a.lay;
     if (vis < 0.02f) return;
-    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw_wave) {
+    if (const ext::PageRenderer* cr = page_renderer(s_page); cr && cr->draw_wave) {
         cr->draw_wave(layer, c, s_pages[s_page].color, s_face, sending(), vis, s_bars, WAVE_BARS, lv_tick_get());
         return;
     }
@@ -720,29 +775,42 @@ struct HudState {
     int drawn_send = -1;  // sending: outer segments lit (-1: not sending)
 };
 
-bool s_jarvis = false;
 bool s_call_open = false;  // a voice call is open (the idle label says ONLINE, else READY)
 bool s_call_on = false;  // the call's buttons show
 bool s_mic_off = false;  // the microphone is off, in a conversation or not (ui::set_call_buttons)
 bool s_call_badge = false;  // no pill (the setting): the mic-off badge shows instead, in a call while muted
 // ui::set_call_buttons as told: a conversation is on, and the setting wants the pill.
 bool s_call_live = false, s_call_pill = true;
-lv_obj_t* s_hud = nullptr;
 HudState s_h;
 
+lv_obj_t* active_hud_obj() {
+    const Page* p = active_page();
+    return p && p->scene == ui::Scene::Jarvis ? p->av : nullptr;
+}
+
 // -------------------------------------------------------------------------------- custom scene ---
-// A screen the active provider draws itself (ui::CustomScene): one full-screen object whose
-// drawing and timer go to the provider's scene. Everything on top of it stays ui's.
-const ui::CustomScene* s_custom = nullptr;  // showing (nullptr: the bot pages or the HUD)
-const ui::CustomScene* s_custom_last = nullptr;  // the last one shown: its object keeps drawing it while hidden
-lv_obj_t* s_sky = nullptr;
+// A screen a provider draws itself (ui::CustomScene): a full-screen tile canvas whose drawing and timer
+// go to the page's scene. Everything on top of it stays ui's.
 lv_timer_t* s_custom_timer = nullptr;
+struct PrimedCustom {
+    const ui::CustomScene* scene = nullptr;
+    lv_obj_t* obj = nullptr;
+};
+std::vector<PrimedCustom> s_primed_customs;
 
 void custom_draw_cb(lv_event_t* e) {
-    if (s_custom_last && s_custom_last->draw) s_custom_last->draw(e);
+    lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
+    const int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
+    if (idx < 0 || idx >= (int)s_pages.size()) return;
+    const ui::CustomScene* c = s_pages[idx].custom;
+    if (c && c->draw) c->draw(e);
 }
 void custom_cover_cb(lv_event_t* e) {
-    if (s_custom && s_custom->cover) s_custom->cover(e);
+    lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
+    const int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
+    if (idx < 0 || idx >= (int)s_pages.size()) return;
+    const ui::CustomScene* c = s_pages[idx].custom;
+    if (c && c->cover) c->cover(e);
 }
 // What the custom scene is told at each of its frames (ui.h SceneView).
 ui::SceneView scene_view() {
@@ -759,26 +827,83 @@ ui::SceneView scene_view() {
     v.press = face_press();
     return v;
 }
+ui::SceneView idle_scene_view() {
+    ui::SceneView v{};
+    v.face = ui::Face::Idle;
+    v.now_ms = lv_tick_get();
+    v.levels = &status::levels();
+    return v;
+}
+void prime_custom(int idx, lv_obj_t* target = nullptr) {
+    if (idx < 0 || idx >= (int)s_pages.size()) return;
+    const Page& pg = s_pages[idx];
+    if (pg.scene != ui::Scene::Custom || !pg.custom || !pg.custom->tick) return;
+    lv_obj_t* obj = target ? target : pg.av;
+    if (!obj) return;
+    for (auto& pc : s_primed_customs) {
+        if (pc.scene == pg.custom) {
+            pc.obj = obj;
+            return;
+        }
+    }
+    s_primed_customs.push_back({pg.custom, obj});
+    pg.custom->tick(obj, idx == s_page ? scene_view() : idle_scene_view());
+}
+void tick_primed_neighbors() {
+    const ui::CustomScene* active = cur_custom();
+    const ui::SceneView idle = idle_scene_view();
+    for (const auto& pc : s_primed_customs) {
+        if (pc.scene && pc.scene != active && pc.scene->tick && pc.obj) pc.scene->tick(pc.obj, idle);
+    }
+}
+void leave_unused_customs(const ui::CustomScene* keep) {
+    lv_obj_t* keep_obj = nullptr;
+    for (const auto& pc : s_primed_customs) {
+        if (pc.scene == keep) {
+            keep_obj = pc.obj;
+        } else if (pc.scene && pc.scene->leave) {
+            pc.scene->leave();
+        }
+    }
+    s_primed_customs.clear();
+    if (keep && keep_obj) s_primed_customs.push_back({keep, keep_obj});
+}
+void sync_custom_timer() {
+    const ui::CustomScene* c = cur_custom();
+    if (!c) return;
+    if (!s_custom_timer) {
+        s_custom_timer = lv_timer_create([](lv_timer_t*) {
+            if (s_scrolling) return;
+            const Page* pg = active_page();
+            if (!pg || pg->scene != ui::Scene::Custom || !pg->custom || !pg->custom->tick || !pg->av) return;
+            pg->custom->tick(pg->av, scene_view());
+        }, c->frame_ms, nullptr);
+    } else {
+        lv_timer_set_period(s_custom_timer, c->frame_ms);
+    }
+}
 
-lv_color_t hud_color() { return hex(HUD_PAL[(int)s_face].ring); }
+lv_color_t hud_color(ui::Face f = s_face) { return hex(HUD_PAL[(int)f].ring); }
 
 // The core grows a little with the voice: more for the bot's voice than for yours.
-float core_radius() {
+float core_radius(bool active = true) {
+    if (!active) return HUD_CORE_R;
     return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Face::Speak ? 0.07f : 0.04f) + PULSE_GROW * tap_pulse()) *
            (1.0f - ui::PRESS_SQUEEZE * face_press());
 }
 
 // An arc centred on radius r (LVGL's radius is the outer edge). Angles: 0 = 3 o'clock, clockwise.
-void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv_opa_t opa, bool rounded = false) {
+void hud_arc(lv_layer_t* layer, int cx, int cy, float r, int w, int a0, int a1, lv_color_t c, lv_opa_t opa,
+             bool rounded = false) {
     if (opa < 3 || w < 1) return;
-    if (const float R = r + w / 2.0f + 1; off_strip(layer, HUD_CX - R, HUD_CY - R, HUD_CX + R, HUD_CY + R)) return;
+    if (const float R = r + w / 2.0f + 1; off_strip(layer, cx - R, cy - R, cx + R, cy + R)) return;
     lv_draw_arc_dsc_t d;
     lv_draw_arc_dsc_init(&d);
     d.color = c;
     d.opa = opa;
     d.width = w;
-    d.center.x = HUD_CX;
-    d.center.y = HUD_CY;
+    d.center.x = cx;
+    d.center.y = cy;
     d.radius = (uint16_t)lroundf(r + w / 2.0f);
     const bool full = a1 - a0 >= 360;
     a0 = ((a0 % 360) + 360) % 360;
@@ -793,7 +918,7 @@ void hud_arc(lv_layer_t* layer, float r, int w, int a0, int a1, lv_color_t c, lv
     // A part of a circle is drawn inside its own box only: LVGL works an arc out across the whole circle's width,
     // row by row, so the HUD's seven segments and its orange arc took 85 ms of a 190 ms frame on the puck.
     lv_area_t box, both;
-    lv_draw_arc_get_area(HUD_CX, HUD_CY, d.radius, d.start_angle, d.end_angle, d.width, d.rounded, &box);
+    lv_draw_arc_get_area(cx, cy, d.radius, d.start_angle, d.end_angle, d.width, d.rounded, &box);
     lv_area_increase(&box, 2, 2);
     const lv_area_t strip = layer->_clip_area;
     if (!lv_area_intersect(&both, &strip, &box)) return;
@@ -826,8 +951,9 @@ const HudDir* hud_dirs(int n) {
     return n == HUD_TICKS ? ticks : n == 48 ? ring : dots;
 }
 
-void hud_line(lv_layer_t* layer, float r0, float r1, const HudDir& dir, int w, lv_color_t c, lv_opa_t opa) {
-    const float x0 = HUD_CX + dir.k * r0, y0 = HUD_CY + dir.s * r0, x1 = HUD_CX + dir.k * r1, y1 = HUD_CY + dir.s * r1;
+void hud_line(lv_layer_t* layer, int cx, int cy, float r0, float r1, const HudDir& dir, int w, lv_color_t c,
+              lv_opa_t opa) {
+    const float x0 = cx + dir.k * r0, y0 = cy + dir.s * r0, x1 = cx + dir.k * r1, y1 = cy + dir.s * r1;
     if (off_strip(layer, std::min(x0, x1) - w, std::min(y0, y1) - w, std::max(x0, x1) + w, std::max(y0, y1) + w)) return;
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
@@ -1064,13 +1190,22 @@ void hud_draw_cb(lv_event_t* e) {
 #ifdef THEPUK_PROFILE
     profile::Scope prof_scope(0);
 #endif
+    lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
     lv_layer_t* layer = lv_event_get_layer(e);
-    const lv_color_t col = hud_color();
+    const int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
+    const bool is_cur = idx == s_page;
+    lv_area_t tc;
+    lv_obj_get_coords(obj, &tc);
+    const int ox = tc.x1, oy = tc.y1;
+    const int cx = ox + HUD_CX, cy = oy + HUD_CY;
+    const ui::Face face = is_cur ? s_face : ui::Face::Idle;
+    const bool send = is_cur && sending();
+    const lv_color_t col = hud_color(face);
     const lv_color_t orange = hex(paint::HUD_ORANGE);
-    const bool active = s_face != ui::Face::Idle;
+    const bool active = face != ui::Face::Idle;
     // Under the quick panel the HUD is its dial: the tick band stays, dimmer; the core shrinks to the dial's middle;
     // the rest of it goes ahead of the levels, which the panel draws where the segments were.
-    const float dial = shade::disc(), rest = 1 - paint::seg(dial, 0, 0.35f);
+    const float dial = is_cur ? shade::disc() : 0.0f, rest = 1 - paint::seg(dial, 0, 0.35f);
     auto faded = [rest](float opa) { return (lv_opa_t)(opa * rest); };
 
     // Tick ring: fine ticks, every fifth one longer, a few extra-long ones like the video.
@@ -1081,7 +1216,8 @@ void hud_draw_cb(lv_event_t* e) {
         const float len = tall ? 22.0f : major ? 16.0f : 11.0f;
         const float deg = i * 360.0f / HUD_TICKS;
         const float keep = std::fabs(deg - 90) < HUD_DIAL_GAP / 2 ? rest : paint::lerp(1.0f, HUD_DIAL_TICKS, dial);
-        hud_line(layer, HUD_TICK_R - len, HUD_TICK_R, tick_dir[i], 2, col, (lv_opa_t)((major || tall ? 230 : 150) * keep));
+        hud_line(layer, cx, cy, HUD_TICK_R - len, HUD_TICK_R, tick_dir[i], 2, col,
+                 (lv_opa_t)((major || tall ? 230 : 150) * keep));
     }
     // Segmented ring. Thinking: one segment lit at a time, the rest dimmed. Sending: the segments light up one by
     // one, clockwise from the top left, as what you said goes up.
@@ -1089,36 +1225,37 @@ void hud_draw_cb(lv_event_t* e) {
     const HudLevels lvl = hud_levels();
     for (int i = 0; i < HUD_NSEG && rest > 0; i++) {
         const auto& sg = HUD_SEGS[i];
-        const bool chase = s_face == ui::Face::Think || sending();
-        const bool lit = sending() ? i < s_h.drawn_send : chase && i == s_h.chase;
-        if (lit) hud_arc(layer, HUD_SEG_R, 14, sg[0], sg[1], col, faded(60));
+        const bool chase = face == ui::Face::Think || send;
+        const bool lit = send ? i < s_h.drawn_send : chase && i == s_h.chase;
+        if (lit) hud_arc(layer, cx, cy, HUD_SEG_R, 14, sg[0], sg[1], col, faded(60));
         lv_opa_t opa = chase && !lit ? (lv_opa_t)70 : (lv_opa_t)LV_OPA_COVER;
         lv_color_t c = col;
         if (!chase && i >= lvl.lit) opa = 95;
         else if (!chase && lvl.lit_col) c = hex(lvl.lit_col);
-        hud_arc(layer, HUD_SEG_R, 6, sg[0], sg[1], c, faded(opa));
+        hud_arc(layer, cx, cy, HUD_SEG_R, 6, sg[0], sg[1], c, faded(opa));
     }
-    hud_arc(layer, HUD_THIN_R, 2, 0, 360, col, faded(LV_OPA_20));
+    hud_arc(layer, cx, cy, HUD_THIN_R, 2, 0, 360, col, faded(LV_OPA_20));
     // Orange dots on the right: decoration. The orange arc: the Wi-Fi signal (hud_levels).
     const HudDir* dot_dir = hud_dirs(5);
     for (int i = 0; i < 5 && rest > 0; i++)
-        draw_oval(layer, HUD_CX + dot_dir[i].k * HUD_DOT_R, HUD_CY + dot_dir[i].s * HUD_DOT_R, 5, 5, orange, faded(230));
-    if (lvl.track) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + HUD_ARC_LEN, orange, faded(95), true);
-    if (lvl.arc > 0) hud_arc(layer, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + lvl.arc, orange, faded(255), true);
+        draw_oval(layer, cx + dot_dir[i].k * HUD_DOT_R, cy + dot_dir[i].s * HUD_DOT_R, 5, 5, orange, faded(230));
+    if (lvl.track) hud_arc(layer, cx, cy, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + HUD_ARC_LEN, orange, faded(95), true);
+    if (lvl.arc > 0) hud_arc(layer, cx, cy, HUD_ARC_R, 6, HUD_ARC_A0, HUD_ARC_A0 + lvl.arc, orange, faded(255), true);
     // Dotted ring.
     const HudDir* ring_dir = hud_dirs(48);
     for (int i = 0; i < 48 && rest > 0; i++)
-        draw_oval(layer, HUD_CX + ring_dir[i].k * HUD_RING_R, HUD_CY + ring_dir[i].s * HUD_RING_R, 3, 3, col,
+        draw_oval(layer, cx + ring_dir[i].k * HUD_RING_R, cy + ring_dir[i].s * HUD_RING_R, 3, 3, col,
                   faded(active ? 180 : 110));
     // Core: a soft halo, the disc, an inner glow that brightens with the voice, a bright rim.
-    const float cr = paint::lerp(core_radius(), W * ui::DISC_DIAL / 2, dial);
-    const float glow = (active ? 0.5f : 0.2f) + 0.5f * s_h.level;
-    hud_arc(layer, cr + 3, 4, 0, 360, col, (lv_opa_t)(70 * glow));
-    hud_arc(layer, cr + 7, 4, 0, 360, col, (lv_opa_t)(35 * glow));
-    draw_oval(layer, HUD_CX, HUD_CY, cr * 2, cr * 2, hex(HUD_PAL[(int)s_face].core), LV_OPA_COVER);
-    draw_oval(layer, HUD_CX, HUD_CY, cr * 1.6f, cr * 1.6f, col,
-              (lv_opa_t)std::clamp(14.0f + 30.0f * active + 90.0f * s_h.level, 0.0f, 255.0f));
-    hud_arc(layer, cr, 3, 0, 360, col, (lv_opa_t)(active ? 255 : 150));
+    const float h_level = is_cur ? s_h.level : 0.0f;
+    const float cr = paint::lerp(core_radius(is_cur), W * ui::DISC_DIAL / 2, dial);
+    const float glow = (active ? 0.5f : 0.2f) + 0.5f * h_level;
+    hud_arc(layer, cx, cy, cr + 3, 4, 0, 360, col, (lv_opa_t)(70 * glow));
+    hud_arc(layer, cx, cy, cr + 7, 4, 0, 360, col, (lv_opa_t)(35 * glow));
+    draw_oval(layer, cx, cy, cr * 2, cr * 2, hex(HUD_PAL[(int)face].core), LV_OPA_COVER);
+    draw_oval(layer, cx, cy, cr * 1.6f, cr * 1.6f, col,
+              (lv_opa_t)std::clamp(14.0f + 30.0f * active + 90.0f * h_level, 0.0f, 255.0f));
+    hud_arc(layer, cx, cy, cr, 3, 0, 360, col, (lv_opa_t)(active ? 255 : 150));
 
     if (rest <= 0) return;  // the dial's: only the band and the core are the HUD's
 
@@ -1131,9 +1268,9 @@ void hud_draw_cb(lv_event_t* e) {
     l.align = LV_TEXT_ALIGN_CENTER;
     l.color = lv_color_white();
     lv_area_t ta;
-    ta.x1 = HUD_CX - 150;
-    ta.x2 = HUD_CX + 150;
-    ta.y1 = HUD_CY - 15;
+    ta.x1 = cx - 150;
+    ta.x2 = cx + 150;
+    ta.y1 = cy - 15;
     ta.y2 = ta.y1 + 30;
     if (!off_strip(layer, ta.x1, ta.y1, ta.x2, ta.y2)) lv_draw_label(layer, &l, &ta);
 
@@ -1142,13 +1279,13 @@ void hud_draw_cb(lv_event_t* e) {
     {
         paint::Painter p{layer};
         p.alpha = rest;
-        p.rect(HUD_CX - 26, 0, 52, 44, 0, 0x000000);
-        p.rect(HUD_CX - 20, 10, 40, 5, 2, HUD_PAL[0].ring);
-        p.tri(HUD_CX - 20, 20, HUD_CX + 20, 20, HUD_CX, 38, HUD_PAL[0].ring);
+        p.rect(cx - 26, oy, 52, 44, 0, 0x000000);
+        p.rect(cx - 20, oy + 10, 40, 5, 2, HUD_PAL[0].ring);
+        p.tri(cx - 20, oy + 20, cx + 20, oy + 20, cx, oy + 38, HUD_PAL[0].ring);
     }
 
     // A hint or error in the state word's place and colour (the status label itself stays hidden).
-    if (s_want_status) {
+    if (is_cur && s_want_status) {
         const HudStatus& st = hud_status(lv_label_get_text(s_status));
         for (size_t i = 0; i < st.lines.size(); i++) {
             lv_draw_label_dsc_t hl;
@@ -1159,11 +1296,11 @@ void hud_draw_cb(lv_event_t* e) {
             hl.font = st.type->font;
             hl.letter_space = st.type->letter_space;
             hl.align = LV_TEXT_ALIGN_CENTER;
-            hl.color = hud_color();
+            hl.color = col;
             lv_area_t a;
-            a.x1 = HUD_CX - (int)HUD_TEXT_R;
-            a.x2 = HUD_CX + (int)HUD_TEXT_R;
-            a.y1 = st.top + (int)i * st.type->pitch;
+            a.x1 = cx - (int)HUD_TEXT_R;
+            a.x2 = cx + (int)HUD_TEXT_R;
+            a.y1 = oy + st.top + (int)i * st.type->pitch;
             a.y2 = a.y1 + lv_font_get_line_height(st.type->font);
             if (!off_strip(layer, a.x1, a.y1, a.x2, a.y2)) lv_draw_label(layer, &hl, &a);
         }
@@ -1171,10 +1308,18 @@ void hud_draw_cb(lv_event_t* e) {
     }
 
     // State word under the core, and the levels' line under it, placed as a hint's one or two lines.
-    uint32_t lc;
-    const char* label = hud_label(&lc);
+    uint32_t lc = HUD_PAL[(int)face].ring;
+    const char* label = is_cur ? hud_label(&lc) : "READY";
+    if (!is_cur) {
+        switch (hud_wifi()) {
+            case 3: lc = 0xFF453A; label = "NO WIFI"; break;
+            case 2: lc = 0xFFFFFF; label = "CONNECTING"; break;
+            case 1: lc = 0xFFB020; label = "WEAK WIFI"; break;
+            default: break;
+        }
+    }
     const HudType& t = HUD_TYPES[0];
-    const int top = hud_status_top(t, lvl.line ? 2 : 1);
+    const int top = oy + hud_status_top(t, lvl.line ? 2 : 1);
     auto word = [&](const char* text, uint32_t c, int y) {
         lv_draw_label_dsc_t sl;
         lv_draw_label_dsc_init(&sl);
@@ -1185,8 +1330,8 @@ void hud_draw_cb(lv_event_t* e) {
         sl.align = LV_TEXT_ALIGN_CENTER;
         sl.color = hex(c);
         lv_area_t la;
-        la.x1 = HUD_CX - (int)HUD_TEXT_R;
-        la.x2 = HUD_CX + (int)HUD_TEXT_R;
+        la.x1 = cx - (int)HUD_TEXT_R;
+        la.x2 = cx + (int)HUD_TEXT_R;
         la.y1 = y;
         la.y2 = y + lv_font_get_line_height(t.font);
         if (!off_strip(layer, la.x1, la.y1, la.x2, la.y2)) lv_draw_label(layer, &sl, &la);
@@ -1196,24 +1341,34 @@ void hud_draw_cb(lv_event_t* e) {
 }
 
 void hud_invalidate_box(float cx, float cy, float r) {
+    lv_obj_t* hud = active_hud_obj();
+    if (!hud) return;
+    lv_area_t c;
+    lv_obj_get_coords(hud, &c);
     lv_area_t a;
-    a.x1 = (int32_t)(cx - r);
-    a.y1 = (int32_t)(cy - r);
-    a.x2 = (int32_t)(cx + r) + 1;
-    a.y2 = (int32_t)(cy + r) + 1;
-    lv_obj_invalidate_area(s_hud, &a);
+    a.x1 = c.x1 + (int32_t)(cx - r);
+    a.y1 = c.y1 + (int32_t)(cy - r);
+    a.x2 = c.x1 + (int32_t)(cx + r) + 1;
+    a.y2 = c.y1 + (int32_t)(cy + r) + 1;
+    lv_obj_invalidate_area(hud, &a);
 }
 
 void hud_invalidate_seg(int i) {
     if (i < 0) return;
+    lv_obj_t* hud = active_hud_obj();
+    if (!hud) return;
+    lv_area_t c;
+    lv_obj_get_coords(hud, &c);
     lv_area_t a;
-    lv_draw_arc_get_area(HUD_CX, HUD_CY, (uint16_t)(HUD_SEG_R + 7), HUD_SEGS[i][0] % 360, HUD_SEGS[i][1] % 360, 14,
-                         false, &a);
+    lv_draw_arc_get_area(c.x1 + HUD_CX, c.y1 + HUD_CY, (uint16_t)(HUD_SEG_R + 7), HUD_SEGS[i][0] % 360,
+                         HUD_SEGS[i][1] % 360, 14, false, &a);
     lv_area_increase(&a, 3, 3);
-    lv_obj_invalidate_area(s_hud, &a);
+    lv_obj_invalidate_area(hud, &a);
 }
 
 void hud_tick() {
+    lv_obj_t* hud = active_hud_obj();
+    if (!hud) return;
     const uint32_t now = lv_tick_get();
     // A new state, hint, Wi-Fi state, levels or call state: one full repaint.
     const int send_segs = sending() ? (int)std::ceil(s_send * HUD_NSEG - 0.001f) : -1;
@@ -1230,7 +1385,7 @@ void hud_tick() {
         s_h.chase_at = now;
         if (s_face != ui::Face::Listen && s_face != ui::Face::Speak) s_h.level = 0;
         s_h.drawn_core = core_radius();
-        lv_obj_invalidate(s_hud);
+        lv_obj_invalidate(hud);
         return;
     }
     if (s_face == ui::Face::Think) {
@@ -1340,7 +1495,7 @@ void call_draw_cb(lv_event_t* e) {
     } else if (s_mic_off) {  // amber with the struck-through mic, as everywhere the microphone is off
         p.rect(px, py, CALL_W, CALL_H, r, down ? MUTED_DOWN : paint::AMBER);
         p.mic(cx, cy, 40, paint::BLACK, 255, true);
-    } else if (s_jarvis) {  // in the HUD's colours: its cyan outline
+    } else if (cur_jarvis()) {  // in the HUD's colours: its cyan outline
         p.rect(px, py, CALL_W, CALL_H, r, paint::HUD_SHEET, down ? 200 : 255);
         p.frame(px, py, CALL_W, CALL_H, r, 3, paint::HUD_CYAN);
         p.rect(x1 - 3, py, 3, CALL_H, 0, paint::HUD_CYAN);  // the outline, closed where the gap cuts it
@@ -1400,41 +1555,35 @@ void apply_visibility() {
         if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     };
+    const ui::CustomScene* custom = cur_custom();
     // The quick panel's dial has the place round the home screen's middle, and round a disc the settings have it
     // too: the words, the wave and the call's buttons give way while they show. During a tutorial lesson, a bot
     // speaking up on its own also keeps the call buttons and word pill hidden while the lesson's caption stays.
-    const bool over = shade::shown() || (s_custom && s_custom->disc_r && wizard::shown());
+    const bool over = shade::shown() || (custom && custom->disc_r && wizard::shown());
     const bool call_over = over || tutorial::shown();
+    vis(s_tv, true);
     vis(s_call_btn[0], (s_call_on || s_call_badge) && !s_scrolling && !call_over);
     vis(s_call_btn[1], (s_call_on || s_call_hang_badge) && !s_scrolling && !call_over);
-    if (s_custom) {
-        // Only the provider's screen (no swiping): it shows the state itself. Hints and errors and the word pill
-        // (captions) on top of it. Idle: no words. A hint or error goes where the scene says (the scene adjusts
-        // to make room for it), unless the call's buttons have that place.
-        vis(s_tv, false);
-        vis(s_hud, false);
-        vis(s_sky, true);
+    if (custom) {
+        // Provider's own screen: it shows the state itself. Hints and errors and the word pill (captions)
+        // on top of it. A hint or error goes where the scene says, unless the call's buttons have that place.
         const bool idle = s_face == ui::Face::Idle;
         // Hints on black, at most two lines wide enough for the round screen there.
         lv_obj_set_style_text_color(s_status, hex(idle ? 0xB0B0B0 : 0xD0D0D0), 0);
         lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
-        lv_obj_set_width(s_status, s_custom->hint_w);
-        lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, s_custom->hint_y);
-        vis(s_status, s_want_status && !over && (!s_call_on || tutorial::shown()));
-        vis(s_pill, s_want_pill && !call_over);
+        lv_obj_set_width(s_status, custom->hint_w);
+        lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, custom->hint_y);
+        vis(s_status, s_want_status && !s_scrolling && !over && (!s_call_on || tutorial::shown()));
+        vis(s_pill, s_want_pill && !s_scrolling && !call_over);
         vis(s_you, false);
         vis(s_you_text, false);
         vis(s_wave, false);
         lv_obj_set_pos(s_pill, (W - PILL_W) / 2, PILL_Y_BRIEF - PILL_H / 2);
         return;
     }
-    vis(s_sky, false);
     lv_obj_set_style_text_color(s_status, hex(0xD0D0D0), 0);
-    if (s_jarvis) {
-        // Only the HUD: no avatars (so no swiping), no words, no waveform. The HUD draws hints in the state
-        // word's place itself, so the status label stays hidden.
-        vis(s_tv, false);
-        vis(s_hud, true);
+    if (cur_jarvis()) {
+        // HUD: no words, no waveform. The HUD draws hints in the state word's place itself, so the status label stays hidden.
         vis(s_status, false);
         vis(s_pill, false);
         vis(s_you, false);
@@ -1442,8 +1591,6 @@ void apply_visibility() {
         vis(s_wave, false);
         return;
     }
-    vis(s_tv, true);
-    vis(s_hud, false);
     lv_obj_set_width(s_status, 380);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
@@ -1465,7 +1612,7 @@ void show_status() {
     const char* text = cap ? cap : s_status_text.c_str();
     s_want_status = *text != 0;
     if (s_want_status && std::strcmp(lv_label_get_text(s_status), text) != 0) lv_label_set_text(s_status, text);
-    if (s_jarvis && s_hud) lv_obj_invalidate(s_hud);  // a new hint replacing another one
+    if (lv_obj_t* hud = active_hud_obj()) lv_obj_invalidate(hud);  // a new hint replacing another one
     apply_visibility();
 }
 
@@ -1490,11 +1637,15 @@ bool rest_unchanged() {
         return false;
     }
     const Page& pg = s_pages[s_page];
+    if (pg.scene != ui::Scene::Bots || pg.members.empty()) {
+        s_rest_look = 0;
+        return false;
+    }
     const Pose p = pose_for(s_page);
     uint32_t h = 2166136261u;
     auto add = [&h](float v) { h = (h ^ (uint32_t)lroundf(v)) * 16777619u; };
     add((float)s_page), add(p.lay * 200), add(p.dial * 200);
-    if (const auto* renderer = custom_page()) {
+    if (const auto* renderer = page_renderer(s_page)) {
         if (!renderer->look) return false;
         const Member& m = pg.members.back();
         h = (h ^ renderer->look(m.shape, photos::get(m.agent), custom_pose(s_page, p))) * 16777619u;
@@ -1539,10 +1690,14 @@ void place_news_dots() {
     if (y == s_news_y && shown == s_news_shown) return;
     s_news_y = y;
     s_news_shown = shown;
+    auto place = [&](lv_obj_t* dot) {
+        if (!dot) return;
+        lv_obj_set_y(dot, y - NEWS_DOT / 2);
+        lv_obj_set_style_opa(dot, shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    };
     for (const Page& pg : s_pages) {
-        if (!pg.dot) continue;
-        lv_obj_set_y(pg.dot, y - NEWS_DOT / 2);
-        lv_obj_set_style_opa(pg.dot, shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        place(pg.dot);
+        place(pg.clone_dot);
     }
 }
 
@@ -1606,10 +1761,11 @@ int s_page_hint_page = -1;
 int s_page_hint_count = 0;
 
 bool page_hint_allowed() {
-    return !s_custom && !s_jarvis && s_pages.size() >= 2 && s_page >= 0 && s_page < (int)s_pages.size() &&
-           !s_scrolling && !s_call_live && s_layout == ui::Layout::Brief && s_face == ui::Face::Idle &&
-           s_a.lay < 0.01f && !s_want_pill && !s_call_on && !s_call_badge && !s_call_hang_badge && !s_dimmed &&
-           !s_notice && !shade::shown() && !wizard::shown() && !tutorial::shown() && !ui::lock_shown();
+    return s_pages.size() >= 2 && s_page >= 0 && s_page < (int)s_pages.size() &&
+           (!s_want_status || cur_scene() != ui::Scene::Custom) && !s_scrolling && !s_call_live &&
+           s_layout == ui::Layout::Brief && s_face == ui::Face::Idle && s_a.lay < 0.01f && !s_want_pill &&
+           !s_call_on && !s_call_badge && !s_call_hang_badge && !s_dimmed && !s_notice && !shade::shown() &&
+           !wizard::shown() && !tutorial::shown() && !ui::lock_shown();
 }
 
 void update_page_hint() {
@@ -1643,7 +1799,7 @@ void update_page_hint() {
 }
 
 void show_page_hint() {
-    if (s_pages.size() < 2 || s_custom || s_jarvis || s_call_live || s_dimmed) return;
+    if (s_pages.size() < 2 || s_call_live || s_dimmed) return;
     s_page_hint_on = true;
     s_page_hint_at = lv_tick_get();
     update_page_hint();
@@ -1655,10 +1811,12 @@ void page_hint_draw_cb(lv_event_t* e) {
     if (n < 2) return;
     paint::Painter p{lv_event_get_layer(e)};
     p.alpha = s_page_hint_opa / 255.0f;
-    // Bot name above the lower-rim dots (rooms already draw their name under the two avatars).
+    // Assistant name above the lower-rim dots (rooms already draw their name under the two avatars, and the HUD
+    // already draws its title inside the ring).
     const Page& pg = s_pages[s_page];
-    const bool room = !custom_page() && is_group(s_page);
-    if (!room && !pg.name.empty()) {
+    const bool room = pg.scene == ui::Scene::Bots && !page_renderer(s_page) && is_group(s_page);
+    const bool jarvis = pg.scene == ui::Scene::Jarvis;
+    if (!room && !jarvis && !pg.name.empty()) {
         const float max_w = paint::chord(PAGE_NAME_Y + 14, 22) * 2.0f;
         const std::string label = paint::fit(p, pg.name, max_w, paint::text_font());
         p.text(paint::CX, PAGE_NAME_Y, label.c_str(), paint::G1, paint::text_font());
@@ -1674,6 +1832,7 @@ void page_hint_draw_cb(lv_event_t* e) {
         const bool cur = idx == s_page;
         const bool edge = !cur && ((i == 0 && start > 0) || (i == count - 1 && start + count < n));
         const float r = cur ? 4.8f : edge ? 2.2f : 3.2f;
+        if (jarvis) p.disc(x, y, r + 2.0f, 0x000000, 170);
         p.disc(x, y, r, cur ? paint::WHITE : paint::G2, cur ? 255 : edge ? 150 : 190);
     }
 }
@@ -1898,15 +2057,21 @@ void tick_cb(lv_timer_t*) {
     status::tick();
     tutorial::tick();
     lockscreen::tick();
-    if (s_custom) return;  // the provider's scene has its own timer (set_scene)
+    update_page_hint();
+    if (s_scrolling) {
+        tick_primed_neighbors();
+        return;
+    }
     if (shade::covers() || wizard::covers() || tutorial::covers() || ui::lock_shown()) return;  // over all of it: nothing under it needs drawing
-    if (s_jarvis) {
+    if (s_face == ui::Face::Idle) ready_neighbours();
+    if (cur_scene() == ui::Scene::Custom) return;  // the provider's scene has its own timer (sync_custom_timer)
+    if (cur_scene() == ui::Scene::Jarvis) {
         hud_tick();
         return;
     }
     place_news_dots();
-    update_page_hint();
-    if (s_pages.empty() || s_scrolling) return;
+    if (s_pages.empty()) return;
+    const ext::PageRenderer* renderer = page_renderer(s_page);
     const uint32_t now = lv_tick_get();
 
     // Layout morph.
@@ -1958,7 +2123,7 @@ void tick_cb(lv_timer_t*) {
     if (s_face == ui::Face::Speak) lvl = audio::out_level();
     else if (s_face == ui::Face::Listen) lvl = audio::mic_level() * 0.5f;
     s_a.level = approach(s_a.level, lvl, 0.35f);
-    if (custom_page()) {
+    if (renderer) {
         // Yours while listening, and while thinking or speaking too when duplex echo cancellation is active;
         // without it the mic hears the speaker, so listening only. The reply's while it speaks.
         const bool yours = s_face == ui::Face::Listen ? !sending()
@@ -1973,7 +2138,7 @@ void tick_cb(lv_timer_t*) {
     }
 
     // Think morph (convo layout only).
-    const bool morph = (s_face == ui::Face::Think || sending()) && s_layout == ui::Layout::Convo && !custom_page();
+    const bool morph = (s_face == ui::Face::Think || sending()) && s_layout == ui::Layout::Convo && !renderer;
     // The fill moves smoothly toward the upload's progress (it arrives in ~1 s steps).
     if (!sending()) s_a.send = -1;
     else s_a.send = s_a.send < 0 ? s_send : approach(s_a.send, s_send, 0.25f);
@@ -2002,7 +2167,6 @@ void tick_cb(lv_timer_t*) {
     } else if (!rest_unchanged()) {
         invalidate_avatar();
     }
-    if (custom_page() && s_face == ui::Face::Idle) ready_neighbours();
 
     // Live waveform: every bar follows the current level (taller in the middle, a little random per bar), so it
     // stays in place and falls flat as soon as the voice stops. A scrolling history kept moving for 2 s after the
@@ -2091,7 +2255,7 @@ int s_band_x = 0;  // the tileview's scroll the band is for
 void page_rows(int i, Rows* r) {
     if (i < 0 || i >= (int)s_pages.size()) return;
     const Pose p = pose_for(i);
-    if (!custom_page() && is_group(i)) r->add(p.cy - p.size * 0.56f - 8, p.cy + p.size * 0.62f + 34);  // two, and the name
+    if (!page_renderer(i) && is_group(i)) r->add(p.cy - p.size * 0.56f - 8, p.cy + p.size * 0.62f + 34);  // two, and the name
     else r->add(p.cy - p.size * 0.62f - 8, p.cy + p.size * 0.62f + 8);
     const lv_obj_t* dot = s_pages[i].dot;
     if (dot && !lv_obj_has_flag(dot, LV_OBJ_FLAG_HIDDEN)) {
@@ -2102,9 +2266,17 @@ void page_rows(int i, Rows* r) {
 // The pages in sight with the tileview scrolled to x: one, or two with the one sliding in.
 Rows rows_at(int x) {
     Rows r;
-    const int i = x <= 0 ? 0 : std::min(x / W, (int)s_pages.size() - 1);
-    page_rows(i, &r);
-    if (x > i * W) page_rows(i + 1, &r);
+    const int tc = tile_count();
+    if (tc == 0) return r;
+    const int col = x <= 0 ? 0 : std::min(x / W, tc - 1);
+    const int a = col_to_page(col);
+    const int b = x > col * W && col + 1 < tc ? col_to_page(col + 1) : -1;
+    if (s_pages[a].scene != ui::Scene::Bots || (b >= 0 && s_pages[b].scene != ui::Scene::Bots)) {
+        r.add(0, H - 1);
+        return r;
+    }
+    page_rows(a, &r);
+    if (b >= 0) page_rows(b, &r);
     return r;
 }
 void scroll_band() {
@@ -2138,25 +2310,59 @@ void scroll_band_cb(lv_event_t* e) {
 // memory to start (2026-12-03). From the UI's task, and not while it draws.
 constexpr int AROUND = 2;  // as far as ready_neighbours() prepares
 void keep_near() {
-    std::vector<std::pair<Shape, uint32_t>> bodies;
-    for (int i = std::max(0, s_page - AROUND); i <= s_page + AROUND && i < (int)s_pages.size(); i++)
-        for (const Member& m : s_pages[i].members) bodies.push_back({m.shape, m.color});
-    shapes::keep(bodies);
-    if (const ext::PageRenderer* r = ext::custom_page_renderer(); r && r->keep)
-        r->keep(bodies.data(), s_style == ui::PageStyle::Custom ? bodies.size() : 0);
+    const int n = (int)s_pages.size();
+    std::vector<int> nearby;
+    if (n > 0) {
+        for (int d = -AROUND; d <= AROUND; d++) {
+            const int i = has_wrap() ? ((s_page + d) % n + n) % n : s_page + d;
+            if (i < 0 || i >= n) continue;
+            if (std::find(nearby.begin(), nearby.end(), i) == nearby.end()) nearby.push_back(i);
+        }
+    }
+    std::vector<std::pair<Shape, uint32_t>> grok_bodies;
+    std::vector<std::pair<const ext::PageRenderer*, std::vector<std::pair<Shape, uint32_t>>>> custom_bodies;
+    for (int i : nearby) {
+        const Page& pg = s_pages[i];
+        if (pg.scene != ui::Scene::Bots) continue;
+        if (const ext::PageRenderer* r = page_renderer(i)) {
+            if (!r->keep) continue;
+            auto it = std::find_if(custom_bodies.begin(), custom_bodies.end(),
+                                   [r](const auto& p) { return p.first == r; });
+            if (it == custom_bodies.end()) {
+                custom_bodies.push_back({r, {}});
+                it = std::prev(custom_bodies.end());
+            }
+            for (const Member& m : pg.members) it->second.push_back({m.shape, m.color});
+        } else {
+            for (const Member& m : pg.members) grok_bodies.push_back({m.shape, m.color});
+        }
+    }
+    shapes::keep(grok_bodies);
+    std::vector<const ext::PageRenderer*> next_kept;
+    for (const auto& [r, bodies] : custom_bodies) {
+        r->keep(bodies.data(), bodies.size());
+        next_kept.push_back(r);
+    }
+    for (const ext::PageRenderer* r : s_kept_renderers) {
+        if (std::find(next_kept.begin(), next_kept.end(), r) == next_kept.end() && r && r->keep)
+            r->keep(nullptr, 0);
+    }
+    s_kept_renderers = std::move(next_kept);
 }
 
 // A custom avatar's body is drawn from its outline the first time its page shows: that was a hitch at the start of
 // every first swipe to an agent. The two pages each side of this one get theirs while this one rests, one a tick
 // (the next first: the way most swipes go).
 void ready_neighbours() {
-    const auto* renderer = custom_page();
-    if (!renderer || !renderer->prepare) return;
+    const int n = (int)s_pages.size();
+    if (n < 2) return;
     for (int d : {1, -1, 2, -2}) {
-        const int i = s_page + d;
-        if (i < 0 || i >= (int)s_pages.size()) continue;
+        const int i = has_wrap() ? ((s_page + d) % n + n) % n : s_page + d;
+        if (i < 0 || i >= n || i == s_page) continue;
+        const ext::PageRenderer* r = page_renderer(i);
+        if (!r || !r->prepare || s_pages[i].members.empty()) continue;
         const Member& m = s_pages[i].members.back();
-        if (!photos::get(m.agent) && renderer->prepare(m.shape, m.color)) return;
+        if (!photos::get(m.agent) && r->prepare(m.shape, m.color)) return;
     }
 }
 
@@ -2166,15 +2372,34 @@ void pages_settled() {
     s_scrolling = false;
     lv_obj_invalidate(lv_screen_active());  // once, whole (scroll_band_cb)
     lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
-    int idx = t ? (int)(intptr_t)lv_obj_get_user_data(t) : s_page;
+    const int col = t ? (int)(intptr_t)lv_obj_get_user_data(t) : tile_col(s_page);
+    const int idx = col_to_page(col);
+    if (has_wrap() && col != tile_col(idx)) {
+        // Landed on a wrap-around clone tile at either end: jump silently to the matching primary column.
+        s_building = true;
+        lv_tileview_set_tile_by_index(s_tv, tile_col(idx), 0, LV_ANIM_OFF);
+        s_building = false;
+    }
     if (idx != s_page) {
+        const ui::Scene prev_scene = cur_scene();
+        const ui::CustomScene* prev_custom = cur_custom();
         s_page = idx;
+        if (cur_scene() != prev_scene || cur_custom() != prev_custom) {
+            drop_pull();
+            shade::close(false);
+        }
+        leave_unused_customs(cur_custom());
+        prime_custom(s_page);
+        sync_custom_timer();
         keep_near();
         reset_anim();
+        s_h = HudState{};
         s_want_pill = s_want_you = false;
         s_status_text.clear();
         show_status();
         if (s_cb.on_page) s_cb.on_page(idx);
+    } else {
+        leave_unused_customs(cur_custom());
     }
     apply_visibility();
     show_page_hint();
@@ -2189,9 +2414,10 @@ void tv_event_cb(lv_event_t* e) {
         // before it lifts: a short, normal swipe snapped back and took several tries. Decide here from the
         // distance alone: past ui::SWIPE_PX the next page, short of it this one again. A conversation that began
         // under the finger stays on its page.
-        const int drag = lv_obj_get_scroll_x(s_tv) - s_page * W;
-        int to = drag >= ui::SWIPE_PX ? s_page + 1 : drag <= -ui::SWIPE_PX ? s_page - 1 : s_page;
-        if (s_call_live || to < 0 || to >= (int)s_pages.size()) to = s_page;
+        const int cur_col = tile_col(s_page);
+        const int drag = lv_obj_get_scroll_x(s_tv) - cur_col * W;
+        int to = drag >= ui::SWIPE_PX ? cur_col + 1 : drag <= -ui::SWIPE_PX ? cur_col - 1 : cur_col;
+        if (s_call_live || to < 0 || to >= tile_count()) to = cur_col;
         lv_indev_reset(lv_indev_active(), s_tv);  // no throw or snap back from LVGL
         lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
         if (!drag) pages_settled();  // where it stood already: nothing scrolls, so nothing says the scroll ended
@@ -2200,6 +2426,11 @@ void tv_event_cb(lv_event_t* e) {
         if (s_page_hint_on) {
             s_page_hint_on = false;
             update_page_hint();  // hide and invalidate its bottom band before scroll_band_cb clips repaints
+        }
+        if (tile_count() >= 2) {
+            const int cur_col = tile_col(s_page);
+            if (cur_col > 0) prime_custom(col_to_page(cur_col - 1), col_av(cur_col - 1));
+            if (cur_col + 1 < tile_count()) prime_custom(col_to_page(cur_col + 1), col_av(cur_col + 1));
         }
         scroll_band();
         s_scrolling = true;
@@ -2362,9 +2593,12 @@ void steps_deleted(lv_event_t*) {
 namespace ui {
 
 Face face() { return s_face; }
-const CustomScene* custom_scene() { return s_custom; }
-const CustomScene* disc_scene() { return s_custom && s_custom->disc_r ? s_custom : nullptr; }
-bool tab_home() { return !s_jarvis; }
+const CustomScene* custom_scene() { return cur_custom(); }
+const CustomScene* disc_scene() {
+    const CustomScene* c = cur_custom();
+    return c && c->disc_r ? c : nullptr;
+}
+bool tab_home() { return !cur_jarvis(); }
 bool hint_shown() { return s_want_status; }
 bool mic_off() { return s_mic_off; }
 bool in_conversation() { return s_call_live; }
@@ -2423,8 +2657,9 @@ bool screen_free() {
 
 void draw_face(lv_layer_t* layer, int idx, float cx, float cy, float size, lv_opa_t opa) {
     if (idx < 0 || idx >= (int)s_pages.size()) return;
+    if (s_pages[idx].scene != ui::Scene::Bots || s_pages[idx].members.empty()) return;
     const Member& m = s_pages[idx].members.back();
-    if (const ext::PageRenderer* cr = custom_page(); cr && cr->draw) {
+    if (const ext::PageRenderer* cr = page_renderer(idx); cr && cr->draw) {
         ext::PagePose q{};
         q.cx = cx;
         q.cy = cy;
@@ -2445,7 +2680,7 @@ uint32_t page_color() { return s_page < (int)s_pages.size() ? s_pages[s_page].co
 float face_y() { return is_group(s_page) ? GROUP_CY : BRIEF_CY; }
 
 void nudge_pages(float px) {
-    if (!s_scrolling) lv_obj_scroll_to_x(s_tv, s_page * W + (int32_t)lroundf(px), LV_ANIM_OFF);
+    if (!s_scrolling) lv_obj_scroll_to_x(s_tv, tile_col(s_page) * W + (int32_t)lroundf(px), LV_ANIM_OFF);
 }
 
 void init(const Callbacks& cb) {
@@ -2465,24 +2700,6 @@ void init(const Callbacks& cb) {
     lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_BEGIN, nullptr);
     lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_END, nullptr);
     lv_obj_add_event_cb(s_tv, tv_event_cb, LV_EVENT_SCROLL_THROW_BEGIN, nullptr);
-
-    s_hud = lv_obj_create(scr);
-    style_plain(s_hud);
-    lv_obj_set_size(s_hud, W, H);
-    lv_obj_add_flag(s_hud, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_hud, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(s_hud, hud_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
-    home_events(s_hud);
-
-    s_sky = lv_obj_create(scr);
-    style_plain(s_sky);
-    lv_obj_set_size(s_sky, W, H);
-    lv_obj_add_flag(s_sky, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_sky, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(s_sky, custom_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
-    lv_obj_add_event_cb(s_sky, custom_cover_cb, LV_EVENT_COVER_CHECK, nullptr);
-    home_events(s_sky);
-    // Labels aren't clickable: a tap on them still reaches the sky object under them.
 
     s_page_hint = lv_obj_create(scr);
     style_plain(s_page_hint);
@@ -2574,69 +2791,162 @@ void init(const Callbacks& cb) {
     lv_display_add_event_cb(lv_display_get_default(), scroll_band_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
 }
 
-void build() {
+void build(const std::vector<PageSpec>& specs, int start_page) {
     // The pages first: cleaning the tileview scrolls it back to its start, and what listens to that scroll looks at
     // the pages (rows_at), whose objects the cleaning has just deleted. Switching assistants from another bot's page
     // than the first restarted the puck there (2026-12-02).
+    for (auto& pc : s_primed_customs) pc.obj = nullptr;
     s_pages.clear();
     s_pull.down = false;  // a finger on a page that goes: LVGL drops its press without a word
     s_building = true;
     lv_obj_clean(s_tv);
     s_building = false;
     posed::clear();  // the pages' ready-made poses: other bots now
-    // With no Grok Bot roster yet, show one grey placeholder so taps (sign in) still land.
-    static const Bot placeholder = [] {
-        Bot b;
-        b.color = 0x777777;
-        return b;
-    }();
-    std::vector<const Bot*> roster = bots::visible();
-    if (roster.empty()) roster.push_back(&placeholder);
-    int col = 0;
-    for (const Bot* bp : roster) {
-        const Bot& b = *bp;
-        Page pg;
-        pg.name = b.name;
-        pg.color = shapes::body_color(b.shape, b.color);
-        if (!b.members.empty()) {
-            for (const auto& id : b.members) {
-                const Bot* m = bots::find(id);
-                if (m && pg.members.size() < 2)
-                    pg.members.push_back({m->shape, shapes::body_color(m->shape, m->color), m->tilt, m->remote_id});
-            }
-            if (pg.members.size() < 2) pg.members = {{b.shape, pg.color, b.tilt, b.remote_id}};
-        } else {
-            pg.members.push_back({b.shape, pg.color, b.tilt, b.remote_id});
-        }
-        pg.tile = lv_tileview_add_tile(s_tv, col, 0, (lv_dir_t)(LV_DIR_LEFT | LV_DIR_RIGHT));
-        lv_obj_set_user_data(pg.tile, (void*)(intptr_t)col);
-        lv_obj_set_style_bg_opa(pg.tile, LV_OPA_TRANSP, 0);
-        home_events(pg.tile);
-        pg.av = lv_obj_create(pg.tile);
-        style_plain(pg.av);
-        lv_obj_set_size(pg.av, W, H);
-        lv_obj_set_user_data(pg.av, (void*)(intptr_t)col);
-        lv_obj_add_event_cb(pg.av, avatar_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
-        // Above the face (raised by the status hint that comes with it), in the bot's colour; moves with the page.
-        pg.id = b.remote_id;
-        pg.dot = lv_obj_create(pg.tile);
-        style_plain(pg.dot);
-        lv_obj_set_size(pg.dot, NEWS_DOT, NEWS_DOT);
-        lv_obj_set_pos(pg.dot, (W - NEWS_DOT) / 2, s_news_y - NEWS_DOT / 2);
-        lv_obj_set_style_opa(pg.dot, s_news_shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_radius(pg.dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(pg.dot, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(pg.dot, hex(pg.color), 0);
-        if (pg.id.empty() || std::find(s_news.begin(), s_news.end(), pg.id) == s_news.end())
-            lv_obj_add_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
-        s_pages.push_back(pg);
-        col++;
+
+    std::vector<PageSpec> list = specs;
+    if (list.empty()) {
+        PageSpec ph;
+        ph.scene = Scene::Bots;
+        ph.color = 0x777777;
+        ph.members.push_back({Shape::Circle, 0x777777, 0.0f, ""});
+        list.push_back(std::move(ph));
     }
-    if (s_page >= (int)s_pages.size()) s_page = 0;
+
+    s_pages.reserve(list.size());
+    for (const PageSpec& sp : list) {
+        Page pg;
+        pg.scene = sp.scene;
+        pg.style = sp.style;
+        pg.renderer = sp.renderer;
+        pg.custom = sp.scene == Scene::Custom ? sp.custom : nullptr;
+        pg.name = sp.name;
+        pg.color = sp.scene == Scene::Bots && !sp.members.empty()
+                       ? shapes::body_color(sp.members.back().shape, sp.color ? sp.color : sp.members.back().color)
+                       : (sp.color ? sp.color : ORP_COLOR);
+        pg.id = sp.id;
+        for (const PageMember& pm : sp.members) {
+            pg.members.push_back({pm.shape, shapes::body_color(pm.shape, pm.color), pm.tilt, pm.photo_id});
+        }
+        if (pg.scene == Scene::Bots && pg.members.empty()) {
+            pg.members.push_back({Shape::Circle, pg.color, 0.0f, pg.id});
+        }
+        s_pages.push_back(std::move(pg));
+    }
+
+    const lv_dir_t dirs = has_wrap() ? (lv_dir_t)(LV_DIR_LEFT | LV_DIR_RIGHT) : LV_DIR_NONE;
+    auto make_tile = [&](int col, int idx, bool clone) {
+        Page& pg = s_pages[idx];
+        lv_obj_t* tile = lv_tileview_add_tile(s_tv, col, 0, dirs);
+        lv_obj_set_user_data(tile, (void*)(intptr_t)col);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, 0);
+        home_events(tile);
+        lv_obj_t* av = lv_obj_create(tile);
+        style_plain(av);
+        lv_obj_set_size(av, W, H);
+        lv_obj_set_user_data(av, (void*)(intptr_t)idx);
+        if (pg.scene == Scene::Jarvis) {
+            lv_obj_add_event_cb(av, hud_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+        } else if (pg.scene == Scene::Custom) {
+            lv_obj_add_event_cb(av, custom_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+            lv_obj_add_event_cb(av, custom_cover_cb, LV_EVENT_COVER_CHECK, nullptr);
+        } else {
+            lv_obj_add_event_cb(av, avatar_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+        }
+        lv_obj_t* dot = nullptr;
+        if (pg.scene == Scene::Bots) {
+            // Above the face (raised by the status hint that comes with it), in the bot's colour; moves with the page.
+            dot = lv_obj_create(tile);
+            style_plain(dot);
+            lv_obj_set_size(dot, NEWS_DOT, NEWS_DOT);
+            lv_obj_set_pos(dot, (W - NEWS_DOT) / 2, s_news_y - NEWS_DOT / 2);
+            lv_obj_set_style_opa(dot, s_news_shown ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(dot, hex(pg.color), 0);
+            if (pg.id.empty() || std::find(s_news.begin(), s_news.end(), pg.id) == s_news.end())
+                lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (clone) {
+            pg.clone_av = av;
+            pg.clone_dot = dot;
+        } else {
+            pg.tile = tile;
+            pg.av = av;
+            pg.dot = dot;
+        }
+    };
+
+    const int n = (int)s_pages.size();
+    if (has_wrap()) {
+        make_tile(0, n - 1, true);
+        for (int i = 0; i < n; i++) make_tile(i + 1, i, false);
+        make_tile(n + 1, 0, true);
+    } else {
+        make_tile(0, 0, false);
+    }
+
+    s_page = std::clamp(start_page, 0, n - 1);
+    s_building = true;
+    lv_tileview_set_tile_by_index(s_tv, tile_col(s_page), 0, LV_ANIM_OFF);
+    s_building = false;
+    leave_unused_customs(cur_custom());
+    prime_custom(s_page);
+    sync_custom_timer();
     keep_near();  // other bots now: the bodies of the pages before go
-    if (!s_pages.empty()) lv_tileview_set_tile_by_index(s_tv, s_page, 0, LV_ANIM_OFF);
     reset_anim();
+    s_h = HudState{};
     apply_visibility();
+}
+
+void build() {
+    std::vector<PageSpec> specs;
+    if (s_default_scene == Scene::Jarvis) {
+        PageSpec sp;
+        sp.scene = Scene::Jarvis;
+        sp.name = "J.A.R.V.I.S.";
+        specs.push_back(std::move(sp));
+    } else if (s_default_scene == Scene::Custom) {
+        PageSpec sp;
+        sp.scene = Scene::Custom;
+        sp.custom = s_default_custom;
+        specs.push_back(std::move(sp));
+    } else {
+        // With no roster yet, show one grey placeholder so taps (sign in) still land.
+        static const Bot placeholder = [] {
+            Bot b;
+            b.color = 0x777777;
+            return b;
+        }();
+        std::vector<const Bot*> roster = bots::visible();
+        if (roster.empty()) roster.push_back(&placeholder);
+        const ext::PageRenderer* renderer = nullptr;
+        if (s_default_style == PageStyle::Custom) {
+            renderer = provider::active().page_renderer();
+            if (!renderer) renderer = ext::custom_page_renderer();
+        }
+        for (const Bot* bp : roster) {
+            const Bot& b = *bp;
+            PageSpec sp;
+            sp.scene = Scene::Bots;
+            sp.style = s_default_style;
+            sp.renderer = renderer;
+            sp.name = b.name;
+            sp.color = b.color;
+            sp.id = b.remote_id;
+            if (!b.members.empty()) {
+                for (const auto& id : b.members) {
+                    const Bot* m = bots::find(id);
+                    if (m && sp.members.size() < 2)
+                        sp.members.push_back({m->shape, m->color, m->tilt, m->remote_id});
+                }
+                if (sp.members.size() < 2) sp.members = {{b.shape, b.color, b.tilt, b.remote_id}};
+            } else {
+                sp.members.push_back({b.shape, b.color, b.tilt, b.remote_id});
+            }
+            specs.push_back(std::move(sp));
+        }
+    }
+    build(specs, s_page);
 }
 
 int page() { return s_page; }
@@ -2645,64 +2955,67 @@ int page_count() { return (int)s_pages.size(); }
 void set_news(const std::vector<std::string>& agent_ids) {
     s_news = agent_ids;
     for (auto& pg : s_pages) {
-        if (!pg.dot) continue;
-        const bool on = !pg.id.empty() && std::find(s_news.begin(), s_news.end(), pg.id) != s_news.end();
-        if (on) lv_obj_remove_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(pg.dot, LV_OBJ_FLAG_HIDDEN);
+        const bool on = pg.scene == Scene::Bots && !pg.id.empty() &&
+                        std::find(s_news.begin(), s_news.end(), pg.id) != s_news.end();
+        for (lv_obj_t* dot : {pg.dot, pg.clone_dot}) {
+            if (!dot) continue;
+            if (on) lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
 void go_to(int index, bool animate) {
-    if (index < 0 || index >= (int)s_pages.size()) return;
-    lv_tileview_set_tile_by_index(s_tv, index, 0, animate ? LV_ANIM_ON : LV_ANIM_OFF);
-    if (!animate && index != s_page) {
+    const int n = (int)s_pages.size();
+    if (index < 0 || index >= n) return;
+    if (animate) {
+        if (index == s_page) return;
+        int col = tile_col(index);
+        if (has_wrap() && n > 2) {
+            if (s_page == 0 && index == n - 1) col = 0;
+            else if (s_page == n - 1 && index == 0) col = n + 1;
+        }
+        prime_custom(index, col_av(col));
+        lv_tileview_set_tile_by_index(s_tv, col, 0, LV_ANIM_ON);
+        return;
+    }
+    s_building = true;
+    lv_tileview_set_tile_by_index(s_tv, tile_col(index), 0, LV_ANIM_OFF);
+    s_building = false;
+    if (index != s_page) {
         s_page = index;
+        leave_unused_customs(cur_custom());
+        prime_custom(s_page);
+        sync_custom_timer();
         keep_near();
         reset_anim();
+        s_h = HudState{};
         apply_visibility();
     }
 }
 
 void set_jarvis(bool on) {
-    if (on == s_jarvis) return;
-    s_jarvis = on;
-    s_h = HudState{};
-    if (!s_hud) return;  // before init()
-    if (on) lv_obj_invalidate(s_hud);
-    else reset_anim();
-    apply_visibility();
+    set_scene(on ? Scene::Jarvis : Scene::Bots, nullptr);
 }
-bool jarvis() { return s_jarvis; }
+bool jarvis() { return cur_jarvis(); }
 
 void set_scene(Scene s, const CustomScene* custom) {
-    if (s != scene() || (s == Scene::Custom && custom != s_custom)) {  // another assistant's screen: its panel is another
+    const CustomScene* next_custom = s == Scene::Custom ? custom : nullptr;
+    if (s != cur_scene() || (s == Scene::Custom && next_custom != cur_custom())) {  // another assistant's screen: its panel is another
         drop_pull();
         shade::close(false);
     }
-    const CustomScene* was = s_custom;
-    s_custom = s == Scene::Custom ? custom : nullptr;
-    if (was && was != s_custom && was->leave) was->leave();
-    if (s_custom) {
-        s_custom_last = s_custom;
-        // Its own timer, made the first time a provider's scene shows (a build or puck that never shows one has
-        // none), driving frame updates at the scene's requested cadence.
-        if (!s_custom_timer)
-            s_custom_timer = lv_timer_create([](lv_timer_t*) {
-                if (!s_custom || !s_sky) return;
-                s_custom->tick(s_sky, scene_view());
-            }, s_custom->frame_ms, nullptr);
-        else lv_timer_set_period(s_custom_timer, s_custom->frame_ms);
-    }
-    set_jarvis(s == Scene::Jarvis);
-    if (!s_hud) return;  // before init()
-    apply_visibility();
+    s_default_scene = s;
+    s_default_custom = next_custom;
+    if (!s_tv) return;  // before init()
+    build();
 }
-Scene scene() { return s_custom ? Scene::Custom : (s_jarvis ? Scene::Jarvis : Scene::Bots); }
+Scene scene() { return cur_scene(); }
 
 void set_call_open(bool open) {
     if (open == s_call_open) return;
     s_call_open = open;
-    if (s_hud && s_jarvis) lv_obj_invalidate(s_hud);
+    if (lv_obj_t* hud = active_hud_obj()) lv_obj_invalidate(hud);
 }
 
 // What shows of the call's controls, from what the app said (set_call_buttons, set_call_hold). The scene and the hints
@@ -2766,11 +3079,9 @@ void set_sending(float progress) {
 void set_face(Face f) {
     if (f == s_face) return;
     s_face = f;
-    if (s_custom) apply_visibility();  // the custom scene's hint placement
-    else {
-        status::refresh();
-        update_page_hint();
-    }
+    if (cur_custom()) apply_visibility();  // the custom scene's hint placement
+    else status::refresh();
+    update_page_hint();
     s_a.next_look = 0;
     std::fill(std::begin(s_bars), std::end(s_bars), 0.0f);  // the old voice's wave doesn't trail into the new state
     lv_obj_invalidate(s_wave);
@@ -3059,14 +3370,12 @@ void set_text_size(int size) {
 
 namespace ui {
 void set_page_style(PageStyle st) {
-    if (st == s_style) return;
-    s_style = st;
+    if (st == s_default_style) return;
+    s_default_style = st;
     if (!s_tv) return;  // before init()
-    reset_anim();
-    apply_visibility();
-    lv_obj_invalidate(s_tv);
+    build();
 }
-PageStyle page_style() { return s_style; }
+PageStyle page_style() { return cur_style(); }
 void set_level_override(float mic, float out) {
     s_override_mic = mic;
     s_override_out = out;

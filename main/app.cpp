@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include "audio.h"
@@ -67,8 +68,15 @@ struct Seg {
     float units = 0;
 };
 
+// One page in the home carousel: its provider, the bot/assistant it talks to, and its visual specification.
+struct HomeEntry {
+    provider::Provider* prov = nullptr;
+    Bot bot;
+    ui::PageSpec spec;
+};
+
 constexpr uint32_t LISTEN_FIRST_MS = 9000;
-// The active provider talks to one chief, with no pages to swipe (Grok Bot in Jarvis mode).
+// The active provider talks to one chief (Jarvis HUD).
 bool jarvis() { return provider::active().one_chief(); }
 constexpr uint32_t LISTEN_FOLLOWUP_MS = 7000;
 // A provider whose conversation stays open until you end it. Only nobody talking for this long ends it.
@@ -81,6 +89,9 @@ QueueHandle_t s_q;
 TaskHandle_t s_task;
 
 Bot s_bot;  // empty remote_id = no bots yet (placeholder page)
+std::vector<HomeEntry> s_home;  // current home carousel pages, parallel to ui's pages
+std::set<std::string> s_synced_providers;  // provider ids already synced this boot
+std::string s_shown_view, s_shown_provider;  // what the UI was built for (all_views_key())
 
 Phase s_phase = Phase::Idle;
 float s_send_shown = -1;  // the sending progress last given to the screen (-1: not sending)
@@ -321,8 +332,148 @@ std::string idle_hint() {
 
 // Signed in to provider p, for switching assistants.
 bool linked(provider::Provider& p) {
-    if (ext::force_all_linked()) return true;
+    if (ext::force_all_linked() || ext::force_linked(p.id())) return true;
     return p.linked();
+}
+
+// Signed in to provider p for inclusion in the home carousel (ignores force_all_linked so single-provider UI
+// flows that only spoof the assistant chooser keep their active provider's pages).
+bool home_linked(provider::Provider& p) {
+    return p.linked() || ext::force_linked(p.id());
+}
+
+std::string all_views_key() {
+    std::string k;
+    for (provider::Provider* p : provider::by_name()) {
+        k += p->id();
+        k += allowed(*p) ? ":1:" : ":0:";
+        k += home_linked(*p) ? "1:" : "0:";
+        k += p->view_key();
+        k += ';';
+    }
+    return k;
+}
+
+// Brings saved custom pictures near center_idx into memory from flash (up to photos::MAX_SHOWN) so neighboring
+// providers show their pictures immediately on swipe without waiting for a network sync.
+void load_home_photos(int center_idx) {
+    const int n = (int)s_home.size();
+    if (n == 0) return;
+    center_idx = std::clamp(center_idx, 0, n - 1);
+    std::set<std::string> seen;
+    int loaded = 0;
+    auto try_idx = [&](int i) {
+        for (const ui::PageMember& m : s_home[i].spec.members) {
+            if (loaded >= photos::MAX_SHOWN) return;
+            if (m.photo_id.empty() || !seen.insert(m.photo_id).second) continue;
+            if (photos::show_saved(m.photo_id)) loaded++;
+        }
+    };
+    try_idx(center_idx);
+    for (int d = 1; d <= n / 2 && loaded < photos::MAX_SHOWN; d++) {
+        try_idx((center_idx + d) % n);
+        if (d < n - d && loaded < photos::MAX_SHOWN) try_idx((center_idx - d + n) % n);
+    }
+}
+
+void append_provider_pages(provider::Provider& p, bool fallback, std::vector<HomeEntry>* out) {
+    std::vector<Bot> loaded;
+    const std::vector<Bot>& roster = (&p == &provider::active()) ? bots::all() : (loaded = bots::load_for(p.roster_key()));
+    auto find_in = [&](const std::string& id) -> const Bot* {
+        for (const Bot& b : roster)
+            if (b.id == id) return &b;
+        return nullptr;
+    };
+
+    const ui::Scene sc = p.scene();
+    if (sc == ui::Scene::Jarvis) {
+        const Bot* chief = find_in(p.chief());
+        if (!chief && !roster.empty()) chief = &roster[0];
+        if (!chief && !fallback) return;
+        HomeEntry e;
+        e.prov = &p;
+        if (chief) e.bot = *chief;
+        e.spec.scene = ui::Scene::Jarvis;
+        e.spec.name = p.name();
+        e.spec.id = e.bot.remote_id;
+        out->push_back(std::move(e));
+        return;
+    }
+    if (sc == ui::Scene::Custom) {
+        HomeEntry e;
+        e.prov = &p;
+        if (!roster.empty()) {
+            e.bot = roster[0];
+        } else {
+            e.bot.id = p.id();
+            e.bot.remote_id = p.id();
+            e.bot.name = p.name();
+        }
+        e.spec.scene = ui::Scene::Custom;
+        e.spec.custom = p.custom_scene();
+        e.spec.name = p.name();
+        e.spec.id = e.bot.remote_id;
+        out->push_back(std::move(e));
+        return;
+    }
+
+    const ui::PageStyle style = p.page_style();
+    const ext::PageRenderer* renderer = nullptr;
+    if (style == ui::PageStyle::Custom) {
+        renderer = p.page_renderer();
+        if (!renderer) renderer = ext::custom_page_renderer();
+    }
+    size_t added = 0;
+    for (const Bot& b : roster) {
+        if (b.hidden) continue;
+        HomeEntry e;
+        e.prov = &p;
+        e.bot = b;
+        e.spec.scene = ui::Scene::Bots;
+        e.spec.style = style;
+        e.spec.renderer = renderer;
+        e.spec.name = b.name;
+        e.spec.color = b.color;
+        e.spec.id = b.remote_id;
+        if (!b.members.empty()) {
+            for (const auto& id : b.members) {
+                const Bot* m = find_in(id);
+                if (m && e.spec.members.size() < 2)
+                    e.spec.members.push_back({m->shape, m->color, m->tilt, m->remote_id});
+            }
+            if (e.spec.members.size() < 2) e.spec.members = {{b.shape, b.color, b.tilt, b.remote_id}};
+        } else {
+            e.spec.members.push_back({b.shape, b.color, b.tilt, b.remote_id});
+        }
+        out->push_back(std::move(e));
+        added++;
+    }
+    if (added == 0 && !p.caps().many_assistants) {
+        HomeEntry e;
+        e.prov = &p;
+        e.bot.id = p.id();
+        e.bot.remote_id = p.id();
+        e.bot.name = p.name();
+        e.spec.scene = ui::Scene::Bots;
+        e.spec.style = style;
+        e.spec.renderer = renderer;
+        e.spec.name = p.name();
+        e.spec.color = 0x777777;
+        e.spec.id = e.bot.remote_id;
+        e.spec.members.push_back({Shape::Circle, 0x777777, 0.0f, e.bot.remote_id});
+        out->push_back(std::move(e));
+        return;
+    }
+    if (added == 0 && fallback) {
+        HomeEntry e;
+        e.prov = &p;
+        e.spec.scene = ui::Scene::Bots;
+        e.spec.style = style;
+        e.spec.renderer = renderer;
+        e.spec.color = 0x777777;
+        e.spec.members.push_back({Shape::Circle, 0x777777, 0.0f, ""});
+        out->push_back(std::move(e));
+    }
 }
 
 // How assistant p shows where one is chosen, and so what picking it does (pick_assistant).
@@ -674,25 +825,14 @@ void end_turn() {
 }
 
 void pick_bot(int idx) {
-    if (jarvis()) {
-        // Jarvis mode always talks to the chief, hidden or not. Without one picked (or if it is gone), the
-        // provider's own (Grok Bot: the chief of the Grok Bot app) stands in, then the first bot.
-        const Bot* chief = bots::find(provider::active().chief());
-        if (chief) {
-            s_bot = *chief;
-            s_bot.voice = provider::active().voice(s_bot);
-            return;
-        }
-        idx = 0;
-    }
-    auto shown = bots::visible();
-    if (shown.empty()) {
+    if (s_home.empty()) {
         s_bot = Bot{};
         return;
     }
-    idx = std::clamp(idx, 0, (int)shown.size() - 1);
-    s_bot = *shown[idx];
-    s_bot.voice = provider::active().voice(s_bot);
+    idx = std::clamp(idx, 0, (int)s_home.size() - 1);
+    const HomeEntry& e = s_home[idx];
+    s_bot = e.bot;
+    if (e.prov && !s_bot.remote_id.empty()) s_bot.voice = e.prov->voice(s_bot);
 }
 
 void select_bot(int idx) {
@@ -1514,15 +1654,34 @@ void on_setting(ui::Setting which, int v) {
 
 void on_page(int idx) {
     wake_screen();
-    if (jarvis()) return;  // no pages to swipe in Jarvis mode
+    if (idx < 0 || idx >= (int)s_home.size()) return;
     stop_turn();
     s_phase = Phase::Idle;
     audio::set_capture(false);
     audio::flush();
+    provider::Provider* to = s_home[idx].prov;
+    if (to && to != &provider::active()) {
+        ESP_LOGI(TAG, "assistant: %s", to->name());
+        botlink::hang_up();
+        Settings& st = settings::get();
+        st.provider = to->id();
+        settings::save();
+        s_shown_provider = st.provider;
+        s_shown_view = all_views_key();
+        bots::use(to->roster_key());
+        load_home_photos(idx);
+        if (s_synced_providers.find(to->id()) == s_synced_providers.end()) s_sync_started = false;
+        select_bot(idx);
+        reset_view();
+        update_quick();
+        update_settings_view();
+        return;
+    }
     select_bot(idx);
     reset_view();
 }
 
+void rebuild_home(bool jump_to_active = false);
 void on_bots_changed();
 void start_sync(provider::Provider* p = nullptr);
 
@@ -1720,6 +1879,7 @@ void hide_new(const std::vector<Bot>& before, std::vector<Bot>& merged) {
 }
 
 void apply_roster(provider::Provider* p, std::vector<Bot>* remote_bots) {
+    s_synced_providers.insert(p->id());
     if (p != &provider::active()) {
         bool custom = false;
         const std::vector<Bot> before = bots::load_for(p->roster_key(), &custom);
@@ -1727,7 +1887,10 @@ void apply_roster(provider::Provider* p, std::vector<Bot>* remote_bots) {
         hide_new(before, merged);
         delete remote_bots;
         if (!custom) bots::sort_by_name(merged);
+        if (bots::to_json(merged) == bots::to_json(before)) return;
+        ESP_LOGI(TAG, "roster synced from %s: %u bots", p->name(), (unsigned)merged.size());
         bots::replace_for(p->roster_key(), std::move(merged));
+        rebuild_home(false);
         return;
     }
     std::vector<Bot> merged = p->merge_roster(bots::all(), *remote_bots);
@@ -1992,10 +2155,14 @@ void tick() {
         s_pending_roster = nullptr;
         apply_roster(s_pending_prov, r);
     }
-    if (s_sync_wanted.exchange(false)) s_sync_started = false;
+    if (s_sync_wanted.exchange(false)) {
+        s_synced_providers.erase(provider::active().id());
+        s_sync_started = false;
+    }
     // (Not while another sync runs: switching assistants during one would lose the new assistant's.)
     if (!s_sync_started && !s_syncing.load() && net::connected() && provider::active().linked()) {
         s_sync_started = true;
+        s_synced_providers.insert(provider::active().id());
         start_sync();
     }
     ext::gate_tick(s_phase == Phase::Idle, s_call_open.load(), net::connected());
@@ -2179,24 +2346,93 @@ void run_on_app(const std::function<void()>& fn) {
     vSemaphoreDelete(done);
 }
 
-void on_bots_changed() {
+void rebuild_home(bool jump_to_active) {
     stop_turn();
     audio::set_capture(false);
     s_phase = Phase::Idle;
-    with_ui([] {
-        ui::set_page_style(provider::active().page_style());
-        ui::set_scene(provider::active().scene(), provider::active().custom_scene());
-        ui::build();
-    });
-    select_bot(ui::page());
+
+    int prev_page = 0;
+    with_ui([&] { prev_page = ui::page(); });
+    const std::string prev_prov =
+        (!s_home.empty() && prev_page >= 0 && prev_page < (int)s_home.size() && s_home[prev_page].prov)
+            ? std::string(s_home[prev_page].prov->id())
+            : std::string(provider::active().id());
+    const std::string prev_bot = s_bot.remote_id;
+
+    std::vector<HomeEntry> next;
+    for (provider::Provider* p : provider::by_name()) {
+        if (allowed(*p) && home_linked(*p)) append_provider_pages(*p, false, &next);
+    }
+    provider::Provider& act = provider::active();
+    const bool act_present =
+        std::any_of(next.begin(), next.end(), [&](const HomeEntry& e) { return e.prov == &act; });
+    if (next.empty() || (jump_to_active && !act_present)) {
+        append_provider_pages(act, true, &next);
+    }
+
+    int target = -1;
+    if (jump_to_active) {
+        if (!prev_bot.empty()) {
+            for (int i = 0; i < (int)next.size(); i++) {
+                if (next[i].prov == &act && next[i].bot.remote_id == prev_bot) {
+                    target = i;
+                    break;
+                }
+            }
+        }
+        if (target < 0) {
+            for (int i = 0; i < (int)next.size(); i++) {
+                if (next[i].prov == &act) {
+                    target = i;
+                    break;
+                }
+            }
+        }
+    } else {
+        if (!prev_bot.empty()) {
+            for (int i = 0; i < (int)next.size(); i++) {
+                if (next[i].prov && next[i].prov->id() == prev_prov && next[i].bot.remote_id == prev_bot) {
+                    target = i;
+                    break;
+                }
+            }
+        }
+        if (target < 0) {
+            for (int i = 0; i < (int)next.size(); i++) {
+                if (next[i].prov == &act) {
+                    target = i;
+                    break;
+                }
+            }
+        }
+    }
+    if (target < 0) target = std::clamp(prev_page, 0, (int)next.size() - 1);
+
+    s_home = std::move(next);
+    if (!s_home.empty() && s_home[target].prov && s_home[target].prov != &provider::active()) {
+        Settings& st = settings::get();
+        st.provider = s_home[target].prov->id();
+        settings::save();
+        bots::use(s_home[target].prov->roster_key());
+    }
+    s_shown_provider = settings::get().provider;
+    s_shown_view = all_views_key();
+
+    load_home_photos(target);
+    std::vector<ui::PageSpec> specs;
+    specs.reserve(s_home.size());
+    for (const HomeEntry& e : s_home) specs.push_back(e.spec);
+    with_ui([&] { ui::build(specs, target); });
+    select_bot(target);
     reset_view();
+    update_quick();
     update_settings_view();  // Show words, the voices
 }
 
-std::string s_shown_view, s_shown_provider;  // what the UI was built for (provider::view_key())
+void on_bots_changed() { rebuild_home(false); }
 
 // Another provider was picked (setup page, the chooser, the quick panel): hang up the old one's call, swap to the new
-// one's roster (each keeps its own) and screen, and sync its bots if it is signed in.
+// one's roster (each keeps its own) and jump to its page, syncing its bots if it is signed in.
 void switch_provider() {
     provider::Provider& p = provider::active();
     ESP_LOGI(TAG, "assistant: %s", p.name());
@@ -2207,18 +2443,8 @@ void switch_provider() {
     s_pending_roster = nullptr;
     s_pending_prov = nullptr;
     bots::use(p.roster_key());
-    // Their saved pictures at once, from flash: they left memory while another assistant was on the screen, and the
-    // sync that brings them back waits for the network (a puck showed Muse's coloured disc instead of its picture
-    // for seconds after every switch, and for good while Muse couldn't be reached, 2026-12-02).
-    {
-        int n = 0;
-        for (const Bot& b : bots::all()) {
-            if (n++ >= photos::MAX_SHOWN) break;
-            photos::show_saved(b.remote_id);
-        }
-    }
     s_sync_started = false;  // the next tick syncs the new provider once it's signed in and online
-    on_bots_changed();
+    rebuild_home(true);
 }
 
 // Assistant p is the one in use from now on (the setting `provider`), with its own roster and screen.
@@ -2228,7 +2454,7 @@ void use_assistant(provider::Provider& p) {
     st.provider = p.id();
     settings::save();
     s_shown_provider = st.provider;
-    s_shown_view = p.view_key();
+    s_shown_view = all_views_key();
     switch_provider();
 }
 
@@ -2253,11 +2479,11 @@ void on_settings_changed(bool, bool) {
     const Settings& st = settings::get();
     if (st.provider != s_shown_provider) {
         s_shown_provider = st.provider;
-        s_shown_view = provider::active().view_key();
+        s_shown_view = all_views_key();
         switch_provider();
-    } else if (provider::active().view_key() != s_shown_view) {
-        s_shown_view = provider::active().view_key();
-        on_bots_changed();  // switch between the bot pages and the Jarvis HUD, or to the new chief
+    } else if (all_views_key() != s_shown_view) {
+        s_shown_view = all_views_key();
+        rebuild_home(false);  // switch between bot pages and Jarvis HUD, or reflect newly configured assistants
     } else if (jarvis() && have_bot()) {
         s_bot.voice = provider::active().voice(s_bot);  // next turn speaks with the new voice
     }
@@ -2290,7 +2516,9 @@ SignIn sign_in_of(provider::Provider& p) {
             [&p](provider::Link& l) {
                 p.link_store(l);
                 settle_setup_qr();
+                rebuild_home(false);
                 if (&p == &provider::active()) s_sync_started = true;
+                s_synced_providers.insert(p.id());
                 start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
             }};
 }
@@ -2381,7 +2609,9 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
         run_on_app([&] {
             set_login(p, "idle");
             settle_setup_qr();
+            rebuild_home(false);
             if (&p == &provider::active()) s_sync_started = true;
+            s_synced_providers.insert(p.id());
             start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
             set_status(std::string(p.name()) + " linked", 4000);
         });
@@ -2406,15 +2636,21 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
         ++s_login_gen;
         run_on_app([&] {
             const bool on = &p == &provider::active();
-            if (on) stop_turn();
+            if (on) {
+                stop_turn();
+                botlink::hang_up();
+                audio::flush();
+            }
             p.unlink();
-            if (on) {  // its bots leave the puck
-                bots::replace({});
+            s_synced_providers.erase(p.id());
+            if (on) bots::replace({});
+            else bots::replace_for(p.roster_key(), {});
+            if (s_pending_prov == &p) {
                 delete s_pending_roster;
                 s_pending_roster = nullptr;
                 s_pending_prov = nullptr;
-                on_bots_changed();
             }
+            rebuild_home(false);
         });
         set_login(p, "idle");
         set_sync(p, "idle");
@@ -2426,6 +2662,7 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
 
 void on_gate_changed() {
     if (provider::Provider* to = in_place_of(provider::active())) use_assistant(*to);
+    else if (all_views_key() != s_shown_view) rebuild_home(false);
     settle_setup_qr();
     update_quick();
     update_settings_view();
@@ -2505,10 +2742,9 @@ void start(bool setup_mode) {
     audio::set_mic_gain(settings::get().mic_gain);
     audio::set_talk_over(settings::get().talk_over);
     s_q = xQueueCreate(96, sizeof(Ev*));
-    s_shown_view = provider::active().view_key();
+    s_shown_view = all_views_key();
     s_shown_provider = settings::get().provider;
     bots::use(provider::active().roster_key());  // the active provider's roster (bots::load read the default's)
-    select_bot(0);
     s_last_touch = now_ms();
     if (ext::has_sleep() && *board::woke_by()) ESP_LOGI(TAG, "woke from deep sleep (%s)", board::woke_by());
 
@@ -2561,16 +2797,14 @@ void start(bool setup_mode) {
         e->i = yes;
         post(e);
     };
-    with_ui([&] {
-        ui::set_text_size(settings::get().text_size);
-        ui::set_page_style(provider::active().page_style());
-        ui::set_scene(provider::active().scene(), provider::active().custom_scene());
-        ui::init(cb);
-    });
-    reset_view();
-    update_levels();  // and what the quick panel shows
     screenlock::init();
     settingslock::init();
+    with_ui([&] {
+        ui::set_text_size(settings::get().text_size);
+        ui::init(cb);
+    });
+    rebuild_home(true);
+    update_levels();  // and what the quick panel shows
     if (lock_enabled()) lock_now("at start");
 
     botlink::init(bl_handler);
@@ -2860,30 +3094,54 @@ bool apply_settings_json(const std::string& json) {
 bool select_bot_by_name(const std::string& name) {
     bool found = false;
     ::run_on_app([&] {
+        int match = -1;
+        for (int i = 0; i < (int)s_home.size(); i++) {
+            if (s_home[i].prov == &provider::active() && s_home[i].bot.name == name) {
+                match = i;
+                break;
+            }
+        }
+        if (match < 0) {
+            for (int i = 0; i < (int)s_home.size(); i++) {
+                if (s_home[i].bot.name == name || s_home[i].spec.name == name) {
+                    match = i;
+                    break;
+                }
+            }
+        }
+        if (match >= 0) {
+            stop_turn();
+            s_phase = Phase::Idle;
+            audio::set_capture(false);
+            audio::flush();
+            provider::Provider* to = s_home[match].prov;
+            if (to && to != &provider::active()) {
+                botlink::hang_up();
+                Settings& st = settings::get();
+                st.provider = to->id();
+                settings::save();
+                s_shown_provider = st.provider;
+                s_shown_view = all_views_key();
+                bots::use(to->roster_key());
+                load_home_photos(match);
+            }
+            with_ui([&] { ui::go_to(match, false); });
+            select_bot(match);
+            reset_view();
+            update_quick();
+            update_settings_view();
+            found = true;
+            return;
+        }
         for (const Bot& b : bots::all()) {
             if (b.name != name) continue;
             stop_turn();
             s_phase = Phase::Idle;
             audio::set_capture(false);
             audio::flush();
-            // Its page comes up too, as after a swipe: the screen stayed on another bot's page while this one
-            // was called, and whoever watched a test saw one bot answer for all of them (2026-12-02).
-            int idx = 0;
-            bool shown = false;
-            for (const Bot* v : bots::visible()) {
-                if (v->remote_id == b.remote_id) {
-                    shown = true;
-                    break;
-                }
-                idx++;
-            }
-            if (shown && !jarvis()) {
-                with_ui([&] { ui::go_to(idx, false); });
-                select_bot(idx);
-            } else {
-                s_bot = b;
-                botlink::set_viewing(b.remote_id);
-            }
+            s_bot = b;
+            s_bot.voice = provider::active().voice(s_bot);
+            botlink::set_viewing(b.remote_id);
             reset_view();
             found = true;
             return;

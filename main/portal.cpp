@@ -495,7 +495,7 @@ esp_err_t h_roster_post(httpd_req_t* req) {
     bool ok = false;
     s_cb.run_on_app([&] {
         ok = bots::save_json_for(p->roster_key(), body.c_str());
-        if (ok && p == &provider::active() && s_cb.bots_changed) s_cb.bots_changed();
+        if (ok && s_cb.bots_changed) s_cb.bots_changed();
     });
     if (!ok) return portal::send_error(req, "400 Bad Request", "invalid roster (need a JSON array of bots)");
     return portal::send_json(req, "{\"ok\":true}");

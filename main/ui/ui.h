@@ -5,9 +5,14 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "bots.h"
 
 typedef struct _lv_event_t lv_event_t;
 typedef struct _lv_obj_t lv_obj_t;
+
+namespace ext {
+struct PageRenderer;
+}
 
 // All functions must be called with the LVGL lock held (board::LvLock),
 // except from inside LVGL callbacks where it is already held.
@@ -133,6 +138,25 @@ void set_covered(lv_event_t* e);
 // custom: the scene to show for Scene::Custom (kept: it must outlive its use).
 void set_scene(Scene s, const CustomScene* custom = nullptr);
 Scene scene();
+
+// One page of the home carousel: a bot page (Grok or custom renderer), the Jarvis HUD, or a provider's own scene.
+struct PageMember {
+    Shape shape = Shape::Circle;
+    uint32_t color = 0x777777;
+    float tilt = 0;
+    std::string photo_id;  // photos::get(photo_id)
+};
+struct PageSpec {
+    Scene scene = Scene::Bots;
+    PageStyle style = PageStyle::Grok;
+    const ext::PageRenderer* renderer = nullptr;  // Scene::Bots with PageStyle::Custom
+    const CustomScene* custom = nullptr;          // Scene::Custom
+    std::vector<PageMember> members;              // Scene::Bots (1 = single, 2 = group)
+    std::string id;                               // news-dot match key
+    std::string name;                             // group label / lower-rim page indicator
+    uint32_t color = 0x777777;
+};
+void build(const std::vector<PageSpec>& pages, int start_page = 0);
 
 // Jarvis mode: a single HUD ring stands in for the bot pages (no swiping, no pill or transcript).
 void set_jarvis(bool on);
