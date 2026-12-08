@@ -2270,7 +2270,7 @@ void tick() {
     // BOOT button, held 5 s: the way to the setup page (from 600 ms, "Keep holding for setup" and the hold ring;
     // letting go cancels without sleeping). On Wi-Fi, its QR (as the quick panel's Setup); offline, setup mode with
     // the hotspot QR. A short press sleeps or wakes the puck. In a conversation, a short press mutes and a 1 s hold
-    // hangs up (from 300 ms, the bezel ring and the pill's red half / red circle fill as it's held).
+    // hangs up (from 300 ms, the pill's red half / red circle fills as it's held).
     if (board::boot_button_down()) {
         if (!s_boot_down_at) {
             s_boot_down_at = now;

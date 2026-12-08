@@ -164,12 +164,14 @@ void Painter::tri(float x0, float y0, float x1, float y1, float x2, float y2, ui
     lv_draw_triangle(L, &d);
 }
 
-int Painter::text_w(const char* s, const lv_font_t* f, int space) {
+int text_w_of(const char* s, const lv_font_t* f, int space) {
     if (!f) f = text_font();
     lv_point_t sz;
     lv_text_get_size(&sz, s, f, space, 4, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return sz.x;
 }
+
+int Painter::text_w(const char* s, const lv_font_t* f, int space) { return text_w_of(s, f, space); }
 
 void Painter::text(float cx, float cy, const char* s, uint32_t c, const lv_font_t* f, int opa, int align, int space) {
     if (mute) return;
@@ -598,6 +600,45 @@ std::string fit(Painter& p, std::string s, float w, const lv_font_t* f, int spac
         if (p.text_w((s + dots).c_str(), f, space) <= w) break;
     }
     return s + dots;
+}
+
+float marquee_shift(float text_w, float room, uint32_t t, uint32_t wait, int rounds) {
+    const float over = text_w - room;
+    if (over <= 0 || t < wait) return 0;
+    const uint32_t slide = (uint32_t)(over * 1000 / MARQUEE_PX_S);
+    const uint32_t round = slide + 2 * MARQUEE_REST_MS;  // slide, rest at the end, rest back at the start
+    t -= wait;
+    if (t >= round * (uint32_t)rounds) return 0;
+    t %= round;
+    if (t < slide) return over * t / slide;
+    return t < slide + MARQUEE_REST_MS ? over : 0;
+}
+
+bool marquee_moving(float text_w, float room, uint32_t t, uint32_t wait, int rounds) {
+    if (text_w <= room) return false;
+    const uint32_t slide = (uint32_t)((text_w - room) * 1000 / MARQUEE_PX_S);
+    return t < wait + (slide + 2 * MARQUEE_REST_MS) * (uint32_t)rounds;
+}
+
+void marquee_text(Painter& p, float x0, float cy, float room, const std::string& s, float shift, uint32_t c,
+                  const lv_font_t* f, int space, const char* dots, int32_t fade) {
+    if (shift <= 0) {
+        p.text(x0, cy, fit(p, s, room, f, space, dots).c_str(), c, f, 255, -1, space);
+        return;
+    }
+    const float h = (float)text_line_h(f);
+    const lv_area_t old = p.clip(p.ox + x0, p.oy + cy - h, p.ox + x0 + room, p.oy + cy + h);
+    p.text(x0 - shift, cy, s.c_str(), c, f, 255, -1, space);
+    if (fade >= 0) {  // the colour behind, thicker toward each edge that cuts letters
+        const bool right = p.text_w(s.c_str(), f, space) - shift > room + 0.5f;
+        const int n = (int)MARQUEE_FADE;
+        for (int i = 0; i < n; i++) {
+            const int opa = 255 * (n - i) / (n + 1);
+            p.rect(x0 + i, cy - h / 2, 1, h, 0, (uint32_t)fade, opa);
+            if (right) p.rect(x0 + room - 1 - i, cy - h / 2, 1, h, 0, (uint32_t)fade, opa);
+        }
+    }
+    p.unclip(old);
 }
 
 namespace {

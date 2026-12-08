@@ -175,7 +175,7 @@ void set_call_open(bool open);  // Jarvis HUD idle label: ONLINE while a voice c
 // handset meanwhile, a ring filling round it (set_call_hold), beside the mic-off one if muted.
 constexpr int CALL_TOP = 348;
 void set_call_buttons(bool on, bool muted, bool pill = true);
-void set_call_hold(float p);  // the top button held to hang up: the red half and bezel ring fill, p 0..1; < 0: not held
+void set_call_hold(float p);  // the top button held to hang up: the red half fills, p 0..1; < 0: not held
 void set_boot_hold(float p);  // the top button held for setup (0..1 from 600 ms to 5 s; < 0: not held): ring and label
 
 void set_layout(Layout l);

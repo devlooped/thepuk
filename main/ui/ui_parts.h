@@ -17,6 +17,9 @@ const CustomScene* custom_scene();  // the provider's scene showing (nullptr: th
 // rings. nullptr otherwise: the bot pages, the HUD, or a custom scene the overlays treat as the bot pages.
 const CustomScene* disc_scene();
 bool tab_home();  // the home screen has the pull tab: every one but the Jarvis HUD
+// A hold's ring fills round the edge (the top button held for setup, a finger held for the settings): the tab steps
+// aside for it, as the ring passes over the tab's corners on a 466 px screen.
+bool hold_ring_shown();
 bool hint_shown(); // a hint or error is up (ui.h set_status)
 bool mic_off();    // the microphone is off (set_call_buttons): the call's Mute, the tab's glyph, the HUD's MIC OFF
 bool in_conversation();  // a conversation is on (set_call_buttons): the settings' questions say what it costs

@@ -127,7 +127,7 @@ void draw_glance(Painter& p, uint32_t ms) {
 }
 
 bool tab_shown() {
-    return s_set && (has_wifi() || has_battery()) && ui::tab_home() && !wizard::shown();
+    return s_set && (has_wifi() || has_battery()) && ui::tab_home() && !wizard::shown() && !ui::hold_ring_shown();
 }
 
 // How far the tab has faded in after a wake: it comes as the glance goes.

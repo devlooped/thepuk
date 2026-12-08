@@ -45,6 +45,11 @@ bool s_demo = false, s_demo_stopped = false;
 uint32_t s_touched_at = 0;
 uint32_t s_ticked_at = 0;
 std::string s_net;         // the network's name as the status shows it (fitted, in the look's letters)
+// A name cut to fit scrolls once the panel is open (paint::marquee_shift): the whole of it, its room, and since when.
+std::string s_net_whole;
+float s_net_room = 0;
+uint32_t s_net_at = 0;     // the panel came fully open with this name (0: not open)
+int s_net_shift = 0;       // as drawn
 enum class Look { Dial, Hud };  // Hud: the dial as the Jarvis HUD draws it
 Look s_net_look = Look::Dial;
 ui::Levels s_drawn_levels;  // a change of the levels repaints the status
@@ -116,6 +121,9 @@ void fit_network() {
     };
     const float rest = 28 + 8;  // as draw_status lays it out
     const int room = (int)(2 * chord(NET_Y_DIAL - text_line_h(f) / 2.0f, ROW_INSET_DIAL) - rest);
+    if (name != s_net_whole) s_net_at = s_open >= 1 ? lv_tick_get() : 0;  // a new name scrolls from its start
+    s_net_whole = name;
+    s_net_room = (float)room;
     if (width(name) > room) {
         const std::string whole = name;
         while (!name.empty() && width(name + dots) > room) {
@@ -154,7 +162,9 @@ void draw_status(Painter& p, float net_y, float batt_y) {
     const bool chg = batt && lv.charging, low = status::battery_low();
     char num[8];
     std::snprintf(num, sizeof(num), "%d%%", pct);
-    const float sw = wifi && !s_net.empty() ? (float)p.text_w(s_net.c_str(), f, space) : 0;
+    // A name cut to fit keeps its room, so the line stays where it is while the whole name slides through it.
+    const bool cut = !s_net.empty() && s_net != s_net_whole;
+    const float sw = !wifi || s_net.empty() ? 0 : cut ? s_net_room : (float)p.text_w(s_net.c_str(), f, space);
     const float nw = batt ? (float)p.text_w(num, f, space) : 0;
     const float wpart = wifi ? 28 + (sw > 0 ? 8 + sw : 0) : 0, bpart = batt ? 40 + 8 + nw : 0;
     if (const char* btn = button_name(s_pressed_btn)) {
@@ -163,7 +173,15 @@ void draw_status(Painter& p, float net_y, float batt_y) {
     } else if (wifi) {
         const float x = CX - wpart / 2;
         p.wifi(x + 14, net_y - 1, 28, status::fan(lv.wifi), icon_c, 255, status::fan_t());
-        if (sw > 0) p.text(x + 36, net_y, s_net.c_str(), text_c, f, 255, -1, space);
+        const float shift = cut && s_net_at ? marquee_shift((float)p.text_w(s_net_whole.c_str(), f, space), s_net_room,
+                                                            lv_tick_elaps(s_net_at))
+                                            : 0;
+        s_net_shift = (int)shift;
+        if (shift > 0) {  // the dial's status is on black; the HUD's has its rings behind it, and no fade
+            marquee_text(p, x + 36, net_y, s_net_room, s_net_whole, shift, text_c, f, space, "...", hud ? -1 : BLACK);
+        } else if (sw > 0) {
+            p.text(x + 36, net_y, s_net.c_str(), text_c, f, 255, -1, space);
+        }
     }
     if (batt) {
         const float x = CX - bpart / 2;
@@ -456,6 +474,8 @@ void set_open(float v) {
     v = std::clamp(v, 0.0f, 1.0f);
     if (v == s_open) return;
     s_open = v;
+    if (s_open < 1) s_net_at = 0;  // the name scrolls again, from its start, each time the panel is fully open
+    else if (!s_net_at) s_net_at = lv_tick_get();
     if (s_open >= 1 && !s_demo && s_q.arc_labels && !s_labels_shown && (s_volume >= 0 || s_brightness >= 0)) {
         s_labels_shown = true;
         s_labels_at = lv_tick_get();
@@ -634,6 +654,17 @@ void tick() {
             redraw();
         } else if (el >= LABELS_MS - 500) {
             redraw();
+        }
+    }
+    // A cut name sliding through its room: its line alone.
+    if (s_net_at && s_open >= 1 && !s_net.empty() && s_net != s_net_whole) {
+        const lv_font_t* f = hud_look() ? &font_hud_24 : text_font();
+        const int space = hud_look() ? 2 : 0;
+        if ((int)marquee_shift((float)text_w_of(s_net_whole.c_str(), f, space), s_net_room, lv_tick_elaps(s_net_at)) !=
+            s_net_shift) {
+            const int h = text_line_h(f);
+            const lv_area_t line = {0, (int)NET_Y_DIAL - h, W - 1, (int)NET_Y_DIAL + h};
+            lv_obj_invalidate_area(s_obj, &line);
         }
     }
     // The status alone: the levels changed, or the fan lights one more arc (connecting).

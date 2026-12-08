@@ -125,6 +125,22 @@ std::string fit(Painter& p, std::string s, float w, const lv_font_t* f = nullptr
                 const char* dots = "\xE2\x80\xA6");
 // The same, cut in the middle: both ends kept, where names often differ ("Office-Fl\xE2\x80\xA6or3-5G").
 std::string fit_ends(Painter& p, const std::string& s, float w, const lv_font_t* f = nullptr);
+// A line too long for its room scrolls, as a watch shows a long title: cut with an ellipsis, it waits `wait` ms, slides
+// left at MARQUEE_PX_S until its end shows, rests there MARQUEE_REST_MS, comes back to its start and rests again; after
+// `rounds` slides it stays at its start, cut. marquee_shift: how far it has slid t ms after it showed (0: at its start,
+// or it fits). marquee_moving: whether it still slides or will, so its line is drawn again.
+// A line's width without a layer to draw on (Painter::text_w's), for what decides whether to draw again.
+int text_w_of(const char* s, const lv_font_t* f = nullptr, int space = 0);
+constexpr float MARQUEE_PX_S = 40;          // as the settings' drum scrolls a long network's name (wizard.cpp)
+constexpr uint32_t MARQUEE_REST_MS = 1200;
+float marquee_shift(float text_w, float room, uint32_t t, uint32_t wait = 1200, int rounds = 2);
+bool marquee_moving(float text_w, float room, uint32_t t, uint32_t wait = 1200, int rounds = 2);
+// The line s in `room` px from its left edge x0, centred on cy, slid `shift` px left: at 0, cut to the room with an
+// ellipsis (dots); else whole, clipped to the room, and with fade >= 0 (the colour behind it) its letters fade out
+// over the last MARQUEE_FADE px of whichever edge cuts them.
+constexpr float MARQUEE_FADE = 12;
+void marquee_text(Painter& p, float x0, float cy, float room, const std::string& s, float shift, uint32_t c,
+                  const lv_font_t* f = nullptr, int space = 0, const char* dots = "\xE2\x80\xA6", int32_t fade = -1);
 // Text in up to two lines of w px each, whole: broken after a space in the second half of the first line, else
 // between letters; too long even for two, the second line keeps the end (fit_ends' way). One line when it fits.
 std::string two_lines(Painter& p, const std::string& s, float w, const lv_font_t* f = nullptr);

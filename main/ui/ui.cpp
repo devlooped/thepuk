@@ -1901,31 +1901,51 @@ void refresh_reply_stop() {
 }
 
 // The top button's hold ring, on lv_layer_top() (under lockscreen): outside a call (600 ms..5 s) with "Keep holding
-// for setup", and during a call (0.3..1 s) with the ring alone.
+// for setup". Not during a call: there the hold fills Hang up (set_call_hold), which shows it well enough.
 lv_obj_t* s_boot_hold = nullptr;
 float s_boot_hold_p = -1;
 float s_boot_hold_drawn = -1;
 bool s_boot_hold_setup_drawn = false;
+uint32_t s_boot_hold_at = 0;  // when the label showed: a label too long for its pill scrolls (paint::marquee_shift)
+int s_boot_hold_shift = 0;    // as drawn
+
+// "Keep holding for setup", in a pill under the tab's place; at a large text size it doesn't fit, and it slides
+// through the pill once, starting half a second after it shows, so all of it is read well before the 5 s are up.
+constexpr const char* BOOT_HOLD_LABEL = "Keep holding for setup";
+constexpr float BOOT_HOLD_LABEL_Y = 114;
+constexpr uint32_t BOOT_HOLD_WAIT_MS = 500;
+
+float boot_hold_label_h() { return (float)std::max(40, paint::text_line_h() + 12); }
+
+float boot_hold_shift(paint::Painter& p, float room) {
+    return paint::marquee_shift((float)p.text_w(BOOT_HOLD_LABEL), room, lv_tick_elaps(s_boot_hold_at), BOOT_HOLD_WAIT_MS,
+                                1);
+}
 
 void boot_hold_draw_cb(lv_event_t* e) {
-    const float fill = s_boot_hold_p >= 0 ? s_boot_hold_p : s_call_hold;
+    const float fill = s_boot_hold_p;
     if (fill < 0) return;
     paint::Painter p{lv_event_get_layer(e)};
-    if (s_boot_hold_p >= 0) {
-        const char* s = "Keep holding for setup";
-        const float y = 114, h = (float)std::max(40, paint::text_line_h() + 12);
-        const float w = std::min((float)p.text_w(s) + 32.0f, 2.0f * paint::chord(y - h / 2, 14));
-        const float x0 = paint::CX - w / 2;
-        p.rect(x0, y - h / 2, w, h, h / 2, 0x16161C, 240);
-        p.frame(x0, y - h / 2, w, h, h / 2, 2, paint::G4, 240);
-        p.text(paint::CX, y, paint::fit(p, s, w - 24).c_str(), paint::WHITE, paint::text_font());
+    const float y = BOOT_HOLD_LABEL_Y, h = boot_hold_label_h();
+    const float w = std::min((float)p.text_w(BOOT_HOLD_LABEL) + 32.0f, 2.0f * paint::chord(y - h / 2, 14));
+    const float x0 = paint::CX - w / 2, room = w - 24;
+    p.rect(x0, y - h / 2, w, h, h / 2, 0x16161C, 240);
+    p.frame(x0, y - h / 2, w, h, h / 2, 2, paint::G4, 240);
+    if (p.text_w(BOOT_HOLD_LABEL) <= room) {
+        p.text(paint::CX, y, BOOT_HOLD_LABEL, paint::WHITE, paint::text_font());
+        s_boot_hold_shift = 0;
+    } else {
+        const float shift = boot_hold_shift(p, room);
+        s_boot_hold_shift = (int)shift;
+        paint::marquee_text(p, x0 + 12, y, room, BOOT_HOLD_LABEL, shift, paint::WHITE, paint::text_font(), 0,
+                            "\xE2\x80\xA6", 0x16161C);
     }
     p.hold_ring(fill);
 }
 
 void refresh_boot_hold() {
     if (!s_boot_hold) return;
-    const float fill = s_boot_hold_p >= 0 ? s_boot_hold_p : s_call_hold;
+    const float fill = s_boot_hold_p;
     const bool setup = s_boot_hold_p >= 0;
     const float was = s_boot_hold_drawn;
     const bool was_setup = s_boot_hold_setup_drawn;
@@ -1944,6 +1964,17 @@ void refresh_boot_hold() {
         lockscreen::raise();
         lv_obj_invalidate(s_boot_hold);
         return;
+    }
+    if (setup) {  // the label sliding through its pill: its line alone
+        const float h = boot_hold_label_h();
+        const float w = std::min((float)paint::text_w_of(BOOT_HOLD_LABEL) + 32.0f,
+                                 2.0f * paint::chord(BOOT_HOLD_LABEL_Y - h / 2, 14));
+        const float tw = (float)paint::text_w_of(BOOT_HOLD_LABEL);
+        if ((int)paint::marquee_shift(tw, w - 24, lv_tick_elaps(s_boot_hold_at), BOOT_HOLD_WAIT_MS, 1) !=
+            s_boot_hold_shift) {
+            const lv_area_t line = {0, (int)(BOOT_HOLD_LABEL_Y - h / 2), W - 1, (int)(BOOT_HOLD_LABEL_Y + h / 2)};
+            lv_obj_invalidate_area(s_boot_hold, &line);
+        }
     }
     if (fill == was) return;
     const int r = (int)(paint::HOLD_RING_R + paint::HOLD_RING_W / 2) + 1, w = (int)paint::HOLD_RING_W + 2;
@@ -2643,6 +2674,7 @@ void clear_overlays() {
 }
 
 bool overlay_shown() { return shade::shown() || wizard::shown() || tutorial::shown(); }
+bool hold_ring_shown() { return s_boot_hold_drawn >= 0 || s_hold_drawn >= 0; }
 
 void set_reply_stop(bool on) {
     if (on == s_reply_stop_on) return;
@@ -3056,11 +3088,11 @@ void set_call_hold(float p) {
     s_call_hold = p;
     if ((p >= 0) != held) refresh_call();  // without the pill, it shows while held
     else lv_obj_invalidate(s_call_btn[1]);
-    refresh_boot_hold();
 }
 
 void set_boot_hold(float p) {
     if (p == s_boot_hold_p) return;
+    if (p >= 0 && s_boot_hold_p < 0) s_boot_hold_at = lv_tick_get();
     s_boot_hold_p = p;
     refresh_boot_hold();
 }
