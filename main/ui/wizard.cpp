@@ -445,10 +445,9 @@ void drum_content(Painter& p, const Def& d) {
         const float w = std::max(200.0f, p.text_w(label, f) + 64.0f);
         p.rect(CX - w / 2, CY - 44, w, 88, 44, d.color);
         p.text(CX, CY, label, d.color == RED ? WHITE : BLACK, f);
-        std::string under = "Tap";
-        if (d.id == ui::Setting::Extra)
-            under = s_v.extra_subtitle.empty() ? std::string() : fit(p, s_v.extra_subtitle, 300);
-        p.text(CX, CY + 84, under.c_str(), G1);
+        // Under the button only an extension's own line: the button says what it does.
+        if (d.id == ui::Setting::Extra && !s_v.extra_subtitle.empty())
+            p.text(CX, CY + 84, fit(p, s_v.extra_subtitle, 300).c_str(), G1);
         return;
     }
     // Levels in the 96 px digits (higher above, lower below, with + / - marks), lists and on/off as a drum of words.
