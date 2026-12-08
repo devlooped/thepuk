@@ -79,6 +79,45 @@ float since(uint32_t t) { return (float)lv_tick_elaps(t); }
 int fade(float t, float in0, float in1, float out0, float out1) {
     return (int)(255 * seg(t, in0, in1) * (1 - seg(t, out0, out1)));
 }
+// The tutorial's own colour (its arrows, the hold's ring), light for marks on black and deep for the ring over a face:
+// violet, unless what it is drawn over is near violet itself (a violet or blue bot, a disc of that ink), then yellow;
+// white for one that is near both. A grey or white bot keeps the violet.
+struct Accent {
+    uint32_t light, deep;
+};
+constexpr Accent ACC_VIOLET{LILAC, VIOLET}, ACC_YELLOW{0xFFD84A, AMBER}, ACC_WHITE{WHITE, G1};
+constexpr float NEAR_HUE = 55;  // degrees: closer than this and the two read as one colour
+
+// A colour's hue in degrees (0..360), and how saturated it is (0 grey .. 1).
+float hue_of(uint32_t c, float* sat) {
+    const float r = ((c >> 16) & 0xFF) / 255.0f, g = ((c >> 8) & 0xFF) / 255.0f, b = (c & 0xFF) / 255.0f;
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    *sat = mx > 0 ? d / mx : 0;
+    if (d <= 0) return 0;
+    float h = mx == r ? std::fmod((g - b) / d, 6.0f) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+    return h < 0 ? h + 360 : h;
+}
+float hue_gap(float a, float b) {
+    const float d = std::fabs(a - b);
+    return std::min(d, 360 - d);
+}
+// Whether the tutorial's colour c would melt into the colour under it.
+bool melts_into(uint32_t c, uint32_t under) {
+    float s1, s2;
+    const float h1 = hue_of(c, &s1), h2 = hue_of(under, &s2);
+    return s2 >= 0.25f && hue_gap(h1, h2) < NEAR_HUE;
+}
+Accent accent() {
+    uint32_t under;
+    if (bot_pages()) under = ui::page_color();
+    else if (disc()) under = ink();
+    else return ACC_VIOLET;  // the HUD's cyan and a plain screen's white leave the violet clear
+    if (!melts_into(ACC_VIOLET.deep, under)) return ACC_VIOLET;
+    if (!melts_into(ACC_YELLOW.deep, under)) return ACC_YELLOW;
+    return ACC_WHITE;
+}
+
 // What the button does in a conversation: the last lesson and the card say it in the same words.
 constexpr const char* IN_A_CALL = "In a call: press to mute,\nhold to end";
 
@@ -200,18 +239,18 @@ void you_try(Painter& p, Lesson l) {
         case Lesson::Swipe:
             for (int k = 0; k < 2; k++) {
                 const int o = (int)lerp(130, 255, k == 0 ? b : 1 - b * 0.5f);
-                p.chevron(40 + k * 22 - 10 * b, fy, 52, Dir::Left, 6, LILAC, o);
-                p.chevron(W - 40 - k * 22 + 10 * b, fy, 52, Dir::Right, 6, LILAC, o);
+                p.chevron(40 + k * 22 - 10 * b, fy, 52, Dir::Left, 6, accent().light, o);
+                p.chevron(W - 40 - k * 22 + 10 * b, fy, 52, Dir::Right, 6, accent().light, o);
             }
             break;
         case Lesson::Down:
-            if (!own_handle()) p.rect(CX - 24, 14, 48, 6, 3, LILAC);
-            p.chevron(CX, arrow_y() + 10 * b, 52, Dir::Down, 6, LILAC, (int)lerp(150, 255, b));
+            if (!own_handle()) p.rect(CX - 24, 14, 48, 6, 3, accent().light);
+            p.chevron(CX, arrow_y() + 10 * b, 52, Dir::Down, 6, accent().light, (int)lerp(150, 255, b));
             break;
         case Lesson::Hold:  // where the finger goes and stays: a pad, and a ring sweeping round it as a hold takes
             p.disc(CX, fy, 34, WHITE, 70);
             p.ring(CX, fy, 48, 6, SKIP_FILL);
-            p.arc(CX, fy, 48, 6, 270, 270 + 360 * seg(loop(), 0.1f, 0.8f), LILAC);
+            p.arc(CX, fy, 48, 6, 270, 270 + 360 * seg(loop(), 0.1f, 0.8f), accent().light);
             break;
         case Lesson::Back: break;  // over the settings, which the hold opened (over_settings)
     }
@@ -273,7 +312,7 @@ void ghost(Painter& p, Lesson l, float t) {
             if (hud()) p.rect(80, 300, W - 160, 70, 0, BLACK, (int)(255 * open));
             else if (bot_pages()) p.rect(40, 310 - lh / 2.0f - 6, W - 80, (float)ch, 0, BLACK, (int)(255 * open));
             else p.rect(60, ui::custom_scene()->hint_y - lh / 2.0f - 6, W - 120, (float)ch, 0, BLACK, (int)(255 * open));
-            if (held > 0 && open < 1) p.arc(f.x, f.y, 44, 5, 270, 270 + 360 * held, VIOLET, (int)(255 * (1 - open)));
+            if (held > 0 && open < 1) p.arc(f.x, f.y, 44, 5, 270, 270 + 360 * held, accent().deep, (int)(255 * (1 - open)));
             if (open > 0) {  // the settings, as the quick panel's Settings button names them
                 p.alpha = open;
                 p.gear(CX, CY - 24, 40, WHITE);
@@ -298,7 +337,7 @@ void lessons(Painter& p) {
         for (int k = 0; k < 2; k++) ripple(p, (since(s_done_at) - k * RIPPLE_GAP_MS) / RIPPLE_MS);
     // A finger holding: a ring fills round it for as long as a hold takes, full as the hold opens the settings.
     if (l == Lesson::Hold && s_down && !s_done_at && !s_in_skip && s_moved < SLOP)
-        p.arc(s_pt.x, s_pt.y, 44, 5, 270, 270 + 360 * seg(since(s_down_at), 0, ui::HOLD_MS), VIOLET);
+        p.arc(s_pt.x, s_pt.y, 44, 5, 270, 270 + 360 * seg(since(s_down_at), 0, ui::HOLD_MS), accent().deep);
 }
 
 // The end: marked as seen, and where to find it again.
@@ -337,8 +376,8 @@ void card(Painter& p) {
     const bool bots = bot_pages();
     const bool rd = !bots && disc();  // round a disc: tighter at the top
     p.fill(BLACK, bots ? 150 : rd ? 175 : 190);
-    p.rect(CX - 24, rd ? 10 : 12, 48, 6, 3, LILAC);
-    p.chevron(CX, rd ? 28 : 30, 26, Dir::Down, 5, LILAC);
+    p.rect(CX - 24, rd ? 10 : 12, 48, 6, 3, accent().light);
+    p.chevron(CX, rd ? 28 : 30, 26, Dir::Down, 5, accent().light);
     // "Swipe down: quick panel" stays on one line when it fits inside the circle at the top, else wraps onto two.
     const char* down_one = "Swipe down: quick panel";
     const float one_y = rd ? 60.0f : 68.0f;
@@ -359,8 +398,8 @@ void card(Painter& p) {
         scrim_top = close_top - 6 - scrim_h;
         const float bots_y = (top_end + scrim_top) / 2.0f;
         const float edge_x = chord(bots_y, 26);
-        p.chevron(CX - edge_x, bots_y, 30, Dir::Left, 5, LILAC);
-        p.chevron(CX + edge_x, bots_y, 30, Dir::Right, 5, LILAC);
+        p.chevron(CX - edge_x, bots_y, 30, Dir::Left, 5, accent().light);
+        p.chevron(CX + edge_x, bots_y, 30, Dir::Right, 5, accent().light);
         p.text(CX + edge_x - 22, bots_y, "Bots", WHITE, text_font(), 255, 1);
     } else {
         scrim_top = (top_end + close_top - scrim_h) / 2.0f;
