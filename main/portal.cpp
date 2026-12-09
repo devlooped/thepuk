@@ -187,12 +187,22 @@ esp_err_t h_settings(httpd_req_t* req) {
         if (ok && s_cb.settings_changed) s_cb.settings_changed(wifi, key);
     });
     if (!ok) return portal::send_error(req, "400 Bad Request", err.c_str());
-    // In setup mode a new network means setup is done: restart to drop the setup hotspot.
-    // Otherwise the Wi-Fi manager picks up the change live.
-    const bool reboot = added && net::setup_mode();
+    // In setup mode a new network means setup is done. Offline, restart to drop the setup hotspot. On Wi-Fi (the
+    // hotspot opened there, its setup page out of reach from that network), move to the new network now, as the
+    // cable does: the pick after a restart could go back to the network the puck is on. Otherwise the Wi-Fi manager
+    // picks up the change live.
+    const bool done = added && net::setup_mode();
+    const bool reboot = done && !net::connected();
+    bool joins = false;
     if (reboot) net::reboot_soon();
     else if (wifi) net::wifi_changed();
-    return portal::send_json(req, reboot ? "{\"ok\":true,\"reboot\":true}" : "{\"ok\":true}");
+    if (done && !reboot) {
+        cJSON* o = cJSON_Parse(body.c_str());
+        const char* ssid = cJSON_GetStringValue(cJSON_GetObjectItem(o, "wifi_ssid"));
+        joins = ssid && net::join_from_setup(ssid);
+        cJSON_Delete(o);
+    }
+    return portal::send_json(req, reboot ? "{\"ok\":true,\"reboot\":true}" : joins ? "{\"ok\":true,\"joins\":true}" : "{\"ok\":true}");
 }
 
 // The lock's state as /api/state's net.lock has it, never the PIN.

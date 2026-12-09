@@ -37,12 +37,14 @@ esp_netif_t* s_sta = nullptr;
 esp_netif_t* s_ap = nullptr;
 esp_timer_handle_t s_setup_timer = nullptr;
 esp_timer_handle_t s_reboot_timer = nullptr;
+esp_timer_handle_t s_setup_join_timer = nullptr;  // join_from_setup, once the page's reply has gone out
 std::atomic<bool> s_connected{false};
 std::atomic<int> s_ap_clients{0};  // phones joined to the setup hotspot
 std::atomic<int> s_rssi{0};        // last signal reading while joined, dBm (0: unknown)
 std::atomic<int> s_rssi_avg{0};    // the joined access point's signal, averaged over the last ~20 s (0: unknown)
 std::atomic<bool> s_setup{false};
 std::atomic<bool> s_setup_auto{false};      // setup mode came from the no-Wi-Fi fallback, not from the user
+std::atomic<bool> s_setup_close{false};     // join_from_setup: the hotspot closes on Wi-Fi, a phone on it or not
 std::atomic<bool> s_ever_connected{false};  // a network joined since boot
 std::atomic<int64_t> s_radio_awake_until{0};  // ms; keep_radio_awake()
 std::atomic<bool> s_dozing{false};
@@ -196,6 +198,7 @@ bool s_dirty = false;
 std::string s_cur_ssid;      // network being joined or joined
 std::set<std::string> s_seen;  // the networks the last scan saw (networks())
 std::string s_join_req;      // join_network: the saved network to move to ("": none)
+std::string s_setup_join;    // join_from_setup: the same, when its timer fires
 std::atomic<bool> s_look_req{false};  // look_for_networks
 std::atomic<bool> s_sta_started{false};
 std::atomic<bool> s_link_lost{false};  // a disconnect event arrived since the last attempt started
@@ -515,13 +518,15 @@ void wifi_task(void*) {
             }
         }
 
-        if (!attempting && connected && s_setup && s_setup_auto && s_ap_clients == 0) {
-            // Setup mode only opened because no network joined after boot. Wi-Fi is back and no phone is on the
-            // hotspot: close it, or the setup QR would stay and come back at every later drop (seen on the puck).
+        if (!attempting && connected && s_setup && s_setup_auto && (s_ap_clients == 0 || s_setup_close)) {
+            // Setup mode only opened because no network joined after boot, or setup is done. Wi-Fi is back and no
+            // phone is on the hotspot (after join_from_setup, a phone or not: its page is done): close it, or the
+            // setup QR would stay and come back at every later drop (seen on the puck).
             ESP_LOGI(TAG, "Wi-Fi is back: leaving setup mode");
             esp_wifi_set_mode(WIFI_MODE_STA);
             s_setup = false;
             s_setup_auto = false;
+            s_setup_close = false;
             net::update_radio_ps();
             notify();
         }
@@ -912,6 +917,7 @@ void enter_setup() {
         return;
     }
     ESP_LOGI(TAG, "entering setup mode (%s)", s_ap_ssid.c_str());
+    s_setup_close = false;
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     configure_ap();
     start_dns();
@@ -967,6 +973,37 @@ bool join_network(const std::string& ssid) {
         s_join_req = ssid;
     }
     wake();
+    return true;
+}
+
+bool join_from_setup(const std::string& ssid) {
+    {
+        std::lock_guard<std::mutex> lk(s_mu);
+        bool saved = false;
+        for (const auto& w : s_nets) saved |= w.ssid == ssid;
+        if (!saved) return false;
+        s_setup_join = ssid;
+    }
+    if (!s_setup_join_timer) {
+        esp_timer_create_args_t a{};
+        a.callback = [](void*) {
+            std::string to;
+            {
+                std::lock_guard<std::mutex> lk(s_mu);
+                to.swap(s_setup_join);
+            }
+            if (to.empty()) return;
+            if (s_setup) {
+                s_setup_auto = true;
+                s_setup_close = true;
+            }
+            join_network(to);
+        };
+        a.name = "setup_join";
+        if (esp_timer_create(&a, &s_setup_join_timer) != ESP_OK) return false;
+    }
+    esp_timer_stop(s_setup_join_timer);
+    esp_timer_start_once(s_setup_join_timer, 1500 * 1000);  // the page's reply goes out on the hotspot first
     return true;
 }
 

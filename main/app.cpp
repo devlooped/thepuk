@@ -944,19 +944,14 @@ void update_steps();
 void refresh_notice() {
     if (s_notice == Notice::Steps) return;  // they stand in for the setup QRs (update_steps)
     Notice want = Notice::None;
-    if (net::setup_mode() && !net::connected()) want = Notice::Setup;
+    // The hotspot's QR: offline in setup mode; on Wi-Fi, while it is up (joined meanwhile, or asked for there:
+    // app::show_hotspot_qr), until a tap puts it away or the hotspot closes.
+    if (net::setup_mode() && (!net::connected() || s_notice == Notice::Setup)) want = Notice::Setup;
     if (want == Notice::None && s_notice == Notice::Busy) return;  // cleared explicitly by the extension
     if (want == Notice::None && s_notice == Notice::Page) return;  // closed by a tap, or settled
     if (want == Notice::None && s_notice == Notice::Question) return;  // until it is answered
-    if (want == Notice::None && s_notice != Notice::Setup) {
-        if (s_notice != Notice::None) with_ui([] { hide_notice(); });
-        s_notice = Notice::None;
-        apply_brightness();
-        return;
-    }
     if (want == Notice::None) {
-        if (net::setup_mode()) return;  // joined while the setup hotspot is still up: user dismisses with a tap
-        with_ui([] { hide_notice(); });  // the puck left setup mode by itself: Wi-Fi came back
+        if (s_notice != Notice::None) with_ui([] { hide_notice(); });  // the hotspot's too, once it closed
         s_notice = Notice::None;
         apply_brightness();
         return;
@@ -1574,6 +1569,7 @@ bool close_notice() {
         return true;
     }
     with_ui([] { hide_notice(); });
+    if (s_notice == Notice::Setup) net::setup_done();  // on Wi-Fi: the hotspot closes too, once no phone is on it
     s_notice = Notice::None;
     apply_brightness();
     return true;
@@ -1658,6 +1654,7 @@ std::string s_setup_provider;  // Configure, Buy: the assistant's id
 bool open_setup_qr(app::SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body) {
     const std::string ip = net::ip();
     if (ip.empty() || s_notice == Notice::Busy || (guest() && what != app::SetupFor::Page)) return false;
+    if (s_notice == Notice::Setup) net::setup_done();  // in place of the hotspot's QR: the hotspot closes too
     s_notice = Notice::Page;
     s_setup_for = what;
     s_setup_provider = provider_id;
@@ -3173,6 +3170,20 @@ bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::str
         }
         wake_screen();
         shown = open_setup_qr(what, provider_id, title, body);
+    });
+    return shown;
+}
+
+bool show_hotspot_qr() {
+    bool shown = false;
+    ::run_on_app([&] {
+        if (s_notice != Notice::Page || s_setup_for != SetupFor::Page) return;
+        ESP_LOGI(TAG, "setup page out of reach: the setup hotspot's QR instead");
+        net::enter_setup();
+        if (!net::setup_mode()) return;  // no hotspot here (the simulator on the PC's own network)
+        s_notice = Notice::Setup;
+        refresh_notice();
+        shown = true;
     });
     return shown;
 }

@@ -639,6 +639,7 @@ async function saveWifi({ssid,pass,hotspot,known}){
  const body={wifi_ssid:ssid,hotspot};if(pass)body.wifi_pass=pass;else if(pick&&!pick.secure)body.wifi_pass_clear=true;
  const r=await api("/api/settings",body);$("wifi_pass").value="";joinPending=null;joinMsg("");
  if(r.reboot){banner(`Restarting to join ${ssid}. Reconnect your phone to that Wi-Fi, then open http://thepuk.local or scan the setup QR from the puk.`);toast("Saved. The puk is restarting…",4000)}
+ else if(r.joins){banner(`Joining ${ssid}. The puk's own Wi-Fi closes: reconnect your phone to your Wi-Fi, then open http://thepuk.local or scan the setup QR from the puk.`);toast("Saved. The puk is joining it…",4000)}
  else{toast(known?`Updated ${ssid}`:`Saved ${ssid}. The puk uses it whenever it's the best network in range.`,3500);
   pick=null;hsTouched=false;renderNets();formState();load()}}
 $("joinBtn").onclick=async()=>{

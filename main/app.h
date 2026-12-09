@@ -53,6 +53,12 @@ enum class SetupFor : uint8_t { Page, SignIn, Configure, Buy };
 // only_if_awake: not over a dark screen or a conversation (for a QR nobody asked for). False: not shown.
 bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::string& title, const std::string& body,
                    bool only_if_awake = false);
+// The setup hotspot's QR in place of the setup page's (SetupFor::Page), while that one is up: for an extension whose
+// setup page can't be reached from the network the puck is on. The puck opens its hotspot, on Wi-Fi too, whose page
+// adds a network without the internet; its QR stays until a tap puts it away, which closes the hotspot too (once no
+// phone is on it), or until a network added there, which the puck moves to at once (net::join_from_setup), closes it.
+// False: no such QR up, or no hotspot here.
+bool show_hotspot_qr();
 void show_busy_notice(bool on, const std::string& title = "", const std::string& body = "");
 // The busy notice as a ring of steps (ui::show_steps), for work that is one step of a path the person walks elsewhere.
 // show_busy_notice(false) takes it away.
