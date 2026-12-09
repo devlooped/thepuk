@@ -624,7 +624,7 @@ void about_lines(std::string* out) {
     if (dirty && !sha.empty()) sha += "-dirty";
     // "Dec  9 2026", as __DATE__ has it: 2026-12-09.
     static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    char mon[4] = {}, day_s[16];
+    char mon[4] = {}, day_s[40];  // room for any year and day the compiler can't rule out
     int day = 0, year = 0;
     const char* m = std::sscanf(date, "%3s %d %d", mon, &day, &year) == 3 ? std::strstr(MONTHS, mon) : nullptr;
     if (m && (m - MONTHS) % 3 == 0) std::snprintf(day_s, sizeof day_s, "%04d-%02d-%02d", year, (int)(m - MONTHS) / 3 + 1, day);
