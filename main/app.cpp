@@ -880,6 +880,8 @@ void fail(const char* msg, bool retry = true) {
 
 // --------------------------------------------------------------- notices ---
 
+void update_steps();
+
 void refresh_notice() {
     if (s_notice == Notice::Steps) return;  // they stand in for the setup QRs (update_steps)
     Notice want = Notice::None;
@@ -900,6 +902,9 @@ void refresh_notice() {
         apply_brightness();
         return;
     }
+    // The extension's steps stand in for the setup QRs: a setup someone drives already has them, without the QR first.
+    update_steps();
+    if (s_notice == Notice::Steps) return;
     s_notice = want;
     {
         // Setup needs a phone camera: step 1 joins the hotspot (the password is in the QR, and a hold shows it for a
@@ -1377,9 +1382,9 @@ void hide_steps() {
     refresh_notice();  // the setup hotspot's QR, if they stood in for it
 }
 
-// The extension's steps (ext::steps_wanted), each second. They come on an idle, awake screen with nothing up but the
-// setup QRs, which they take the place of; then they follow what it wants, waking the screen when they change, until it
-// wants none.
+// The extension's steps (ext::steps_wanted), each second. They come on an idle screen with nothing up but the setup
+// QRs, which they take the place of, waking it if it dimmed meanwhile (whoever drives the setup from elsewhere doesn't
+// touch the puk); then they follow what it wants, waking the screen when they change, until it wants none.
 void update_steps() {
     ui::Steps want;
     const bool wanted = ext::has_device_controls() && !guest() && ext::steps_wanted(&want);
@@ -1395,10 +1400,11 @@ void update_steps() {
         return;
     }
     if (!wanted || want == s_steps_put_away) return;
-    if (s_phase != Phase::Idle || s_standby || s_dim || keypad_up()) return;
+    if (s_phase != Phase::Idle || s_standby || s_dozing || keypad_up()) return;
     bool room = s_notice == Notice::Page || s_notice == Notice::Setup;
     if (s_notice == Notice::None) with_ui([&] { room = ui::screen_free(); });
     if (!room) return;
+    if (s_dim && (wake_screen(), keypad_up())) return;  // a screen lock came up first: they wait for the PIN
     s_notice = Notice::Steps;
     s_steps_shown = want;
     with_ui([&] {

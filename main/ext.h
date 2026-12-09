@@ -99,9 +99,9 @@ bool handle_extra_account_action(const char* id, const std::string& action, cons
 
 // ---- Optional steps on the screen ----
 // A path of steps the person walks elsewhere (a page, the cable), which the puck follows (ui::show_steps). Asked on the
-// app task every second; false: none now. The app shows it only on an idle, awake screen with nothing else up but
-// the setup QRs, which it takes the place of, and never to a guest of the settings lock. A tap puts it away until what
-// it shows changes.
+// app task every second; false: none now. The app shows it only on an idle screen with nothing else up but the setup
+// QRs, which it takes the place of (and comes before, when both are due), waking a screen that dimmed, and never to a
+// guest of the settings lock. A tap puts it away until what it shows changes.
 bool steps_wanted(ui::Steps* out);
 // The first minutes' tutorial (ui::start_tutorial) waits while this is true: the extension's own setup is under way.
 bool hold_tutorial();
