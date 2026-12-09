@@ -1596,7 +1596,8 @@ void apply_visibility() {
     lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - paint::text_line_h() / 2);
     const bool convo = s_layout == ui::Layout::Convo;
-    vis(s_status, s_want_status && !s_scrolling && !convo && !over);
+    // The tutorial's lessons on the bot pages draw their own words: the line stays, the label doesn't show.
+    vis(s_status, s_want_status && !s_scrolling && !convo && !over && !tutorial::own_caption());
     vis(s_pill, s_want_pill && !s_scrolling && !call_over);
     vis(s_you, s_want_you && !s_scrolling && convo && !over);
     vis(s_you_text, s_want_you && !s_scrolling && convo && !over);

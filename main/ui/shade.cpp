@@ -42,6 +42,14 @@ float s_to = 0;            // where it is going by itself (when no finger holds 
 bool s_held = false;       // a finger moves it (the pull from the home screen, or a swipe up on it)
 // The tutorial's ghost hand holds it (demo): no controls, and a finger of its own sends it back and stops the ghost.
 bool s_demo = false, s_demo_stopped = false;
+// While the ghost holds it, a finger isn't the panel's: its touches go through to the lesson under it, which stops the
+// ghost (demo(0)) and takes the press as its own (a swipe down, Skip).
+void set_demo(bool on) {
+    s_demo = on;
+    if (!s_obj) return;
+    if (on) lv_obj_remove_flag(s_obj, LV_OBJ_FLAG_CLICKABLE);
+    else lv_obj_add_flag(s_obj, LV_OBJ_FLAG_CLICKABLE);
+}
 uint32_t s_touched_at = 0;
 uint32_t s_ticked_at = 0;
 std::string s_net;         // the network's name as the status shows it (fitted, in the look's letters)
@@ -551,7 +559,7 @@ void touch_cb(lv_event_t* e) {
     }
     if (s_demo || s_demo_stopped) {  // the rest of this press is nothing either
         if (s_demo) {
-            s_demo = false;
+            set_demo(false);
             s_demo_stopped = true;
             s_held = false;
             s_to = 0;
@@ -701,7 +709,7 @@ void open() {
 }
 
 void close(bool animate) {
-    s_demo = false;
+    set_demo(false);
     if (!shown()) return;
     s_held = false;
     s_swiping = false;
@@ -746,7 +754,7 @@ bool demo(float open) {
         if (s_demo) close(true);
         return true;
     }
-    s_demo = true;
+    if (!s_demo) set_demo(true);
     follow(open);
     return true;
 }

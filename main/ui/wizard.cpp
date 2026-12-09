@@ -1085,6 +1085,11 @@ bool asking() { return shown() && s_ask_at; }
 std::string failed() { return shown() && s_failed_at ? s_failed : std::string(); }
 int pressed() { return shown() ? s_answer_lit : -1; }
 void refresh() { redraw(); }
+void refresh_area(int x0, int y0, int x1, int y1) {
+    if (!s_obj) return;
+    const lv_area_t a = {x0, y0, x1, y1};
+    lv_obj_invalidate_area(s_obj, &a);
+}
 bool covers() { return shown(); }
 
 }  // namespace wizard

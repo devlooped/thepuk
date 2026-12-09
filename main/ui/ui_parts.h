@@ -91,6 +91,7 @@ void dimmed();                // the screen dimmed or went off: what shows goes 
 bool shown();                 // its object takes every touch
 bool covers();                // a moment or the end: black over all of the home screen
 const char* caption();        // the lesson's words for the status line (nullptr: none)
+bool own_caption();           // it draws the words itself (the bot pages): the status label stays hidden
 void over_settings(paint::Painter& p);  // drawn last by the settings: the Back/Sleep lesson's words, while it waits
 void end();                   // ui::clear_overlays(): what shows goes, the lessons not as seen
 bool skip();                  // ui::back(): the lessons skipped to their end, a moment or the end closed;
@@ -144,6 +145,7 @@ bool close();   // false if it wasn't open
 bool shown();   // its object takes every touch
 bool covers();  // it shows: its black is over all of it, so nothing under it needs drawing
 void refresh();  // drawn again whole (what tutorial::over_settings puts over it changed)
+void refresh_area(int x0, int y0, int x1, int y1);  // that part of it drawn again (what moves over it)
 void open_one(const std::string& title);  // the Assistant page alone: the assistant chooser (ui.h show_assistants)
 bool close_one();  // the chooser, if it is what shows and isn't activating; false otherwise
 bool back();       // ui::back(): as a sideways swipe; false if they weren't open
