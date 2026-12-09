@@ -1,4 +1,4 @@
-// The first bot and its lessons (ui.h start_tutorial), and the tutorial's card again from the settings.
+// The first bot and its lessons (ui.h start_tutorial), and the lessons again from the settings (replay_tutorial).
 // The first bot after the sign-in: it lands, the others at the edges (Jarvis and a provider's own screen: their hint
 // line says hello), then the lessons. Each waits for its gesture on the real screen, which does the tutorial's thing,
 // not the app's: a tap starts no conversation (rings spread from the face), a swipe sideways turns the bot page (which
@@ -6,8 +6,8 @@
 // The last lesson is over them (over_settings): the side button, Back/Sleep, leaves them (and in a conversation,
 // mutes; held, hangs up); it is done when they are left. A done lesson's dot turns mint and the next one starts;
 // 8 s without the gesture, a ghost hand shows it (none for the button) and the lesson goes on waiting. Skip, whose touch area
-// reaches the lower edge and where no gesture counts, or the button's short press ends them; the end says where the
-// card is.
+// reaches the lower edge and where no gesture counts, or the button's short press ends them; the end says where to
+// play them again.
 // A lesson's caption is the mode's own status line (ui.cpp show_status). The object is over the home screens and the
 // status, under the quick panel, and takes every touch while it shows.
 #include <algorithm>
@@ -21,7 +21,7 @@ using namespace paint;
 
 namespace {
 
-enum class Stage { Off, Arrival, Lesson, Done, Card };
+enum class Stage { Off, Arrival, Lesson, Done };
 enum class Lesson { Tap, Swipe, Down, Hold, Back };
 
 constexpr uint32_t MOMENT_MS = 3000;       // each moment: the lab's 38 frames at 15 fps, and a breath
@@ -50,7 +50,6 @@ uint32_t s_wait_from = 0;  // the lesson has waited since then (its start, the l
 uint32_t s_done_at = 0;    // its gesture came (0: not yet)
 uint32_t s_ghost_at = 0;   // the ghost hand shows it (0: not)
 bool s_opened = false;     // the hold lesson opened the settings
-bool s_replay = false;     // played again from the settings: the end gives way to the card
 uint32_t s_paused_at = 0;  // a notice came over it then: its clocks wait (0: none)
 
 // The finger.
@@ -80,7 +79,8 @@ float since(uint32_t t) { return (float)lv_tick_elaps(t); }
 int fade(float t, float in0, float in1, float out0, float out1) {
     return (int)(255 * seg(t, in0, in1) * (1 - seg(t, out0, out1)));
 }
-// The tutorial's own colour (its arrows, the hold's ring), light for marks on black and deep for the ring over a face:
+// The tutorial's own colour (its arrows, the tap's and the hold's rings), light for marks on black and deep for a ring
+// over a face:
 // violet, unless what it is drawn over is near violet itself (a violet or blue bot, a disc of that ink), then yellow;
 // white for one that is near both. A grey or white bot keeps the violet.
 struct Accent {
@@ -119,7 +119,7 @@ Accent accent() {
     return ACC_WHITE;
 }
 
-// What the button does in a conversation: the last lesson and the card say it in the same words.
+// What the button does in a conversation, in the last lesson's words.
 constexpr const char* IN_A_CALL = "In a call: press to mute,\nhold to end";
 
 float beat() { return 0.5f - 0.5f * std::cos((float)(lv_tick_get() % BEAT_MS) / BEAT_MS * 2 * PI); }
@@ -216,8 +216,8 @@ void ripple(Painter& p, float k) {
     if (k <= 0 || k >= 1) return;
     const int o = (int)(220 * (1 - k));
     if (hud()) p.ring(CX, CY, lerp(70, 140, k), 4, HUD_CYAN, o);
-    else if (bot_pages()) p.ring(CX, face_y(), lerp(108, 168, k), 4, ui::page_color(), o);
-    else p.ring(CX, CY, lerp(ring_r() + 4, ring_r() + 60, k), 4, ink(), o);
+    else if (bot_pages()) p.ring(CX, face_y(), lerp(108, 168, k), 4, accent().light, o);
+    else p.ring(CX, CY, lerp(ring_r() + 4, ring_r() + 60, k), 4, accent().light, o);
 }
 
 // Where the ghost finger taps and holds: a little right of and below the face's middle.
@@ -233,8 +233,8 @@ void you_try(Painter& p, Lesson l) {
         case Lesson::Tap: {  // a ring breathing round the face
             const int o = (int)lerp(90, 255, b);
             if (hud()) p.ring(CX, CY, CORE_R + 12 + 8 * b, 4, HUD_CYAN, o);
-            else if (bot_pages()) p.ring(CX, fy, 114 + 10 * b, 4, ui::page_color(), o);
-            else p.ring(CX, CY, ring_r() + 8 + 8 * b, 4, ink(), o);
+            else if (bot_pages()) p.ring(CX, fy, 114 + 10 * b, 4, accent().light, o);
+            else p.ring(CX, CY, ring_r() + 8 + 8 * b, 4, accent().light, o);
             break;
         }
         case Lesson::Swipe:
@@ -354,61 +354,6 @@ void finished(Painter& p, float t) {
     p.text(CX, head_y + big_h / 2.0f + 12 + lh, "Again any time:\nSettings \xE2\x86\x92 Tutorial", G1, text_font(), o);
 }
 
-// Height of the five lines inside card_lines() plus its scrim margins.
-float card_scrim_h() { return 5 * text_line_h() + 26.0f; }
-
-// The card's lines on a dark scrim of their own, so the screen under them (a face, the HUD's lettering) doesn't run
-// through the words: what a tap and a hold do, then the button by its name and what it does in a call.
-void card_lines(Painter& p, float scrim_top) {
-    const int lh = text_line_h();
-    const float h = card_scrim_h();
-    const float w = std::min(396.0f, std::max(356.0f, (float)p.text_w("In a call: press to mute,") + 32.0f));
-    p.rect(CX - w / 2, scrim_top, w, h, 28, BLACK, 225);
-    const float y0 = scrim_top + 10 + lh / 2.0f;
-    p.text(CX, y0, "Tap: talk", WHITE);
-    p.text(CX, y0 + lh, "Hold: settings", WHITE);
-    p.text(CX, y0 + 2 * lh + 4, "Back/Sleep", WHITE);
-    p.text(CX, y0 + 3.5f * lh + 6, IN_A_CALL, G1);
-}
-
-// All the gestures on one card over the dimmed home screen.
-void card(Painter& p) {
-    const int lh = text_line_h();
-    const bool bots = bot_pages();
-    const bool rd = !bots && disc();  // round a disc: tighter at the top
-    p.fill(BLACK, bots ? 150 : rd ? 175 : 190);
-    p.rect(CX - 24, rd ? 10 : 12, 48, 6, 3, accent().light);
-    p.chevron(CX, rd ? 28 : 30, 26, Dir::Down, 5, accent().light);
-    // "Swipe down: quick panel" stays on one line when it fits inside the circle at the top, else wraps onto two.
-    const char* down_one = "Swipe down: quick panel";
-    const float one_y = rd ? 60.0f : 68.0f;
-    float top_end;
-    if (p.text_w(down_one) <= 2.0f * chord(one_y - lh / 2.0f, 16)) {
-        p.text(CX, one_y, down_one, WHITE);
-        top_end = one_y + lh / 2.0f;
-    } else {
-        const float top_y = 46.0f;
-        p.text(CX, top_y + lh, "Swipe down:\nquick panel", WHITE);
-        top_end = top_y + 2 * lh;
-    }
-    const float close_y = lh <= 30 ? 430.0f : 424.0f;
-    const float close_top = close_y - lh / 2.0f;
-    const float scrim_h = card_scrim_h();
-    float scrim_top;
-    if (ui::page_count() >= 2) {
-        scrim_top = close_top - 6 - scrim_h;
-        const float bots_y = (top_end + scrim_top) / 2.0f;
-        const float edge_x = chord(bots_y, 26);
-        p.chevron(CX - edge_x, bots_y, 30, Dir::Left, 5, accent().light);
-        p.chevron(CX + edge_x, bots_y, 30, Dir::Right, 5, accent().light);
-        p.text(CX + edge_x - 22, bots_y, "Bots", WHITE, text_font(), 255, 1);
-    } else {
-        scrim_top = (top_end + close_top - scrim_h) / 2.0f;
-    }
-    card_lines(p, scrim_top);
-    p.text(CX, close_y, "Tap to close", G1);
-}
-
 void draw_cb(lv_event_t* e) {
     Painter p{lv_event_get_layer(e)};
     const float t = since(s_at);
@@ -418,7 +363,6 @@ void draw_cb(lv_event_t* e) {
             break;
         case Stage::Lesson: lessons(p); break;
         case Stage::Done: finished(p, std::min(1.0f, t / DONE_ANIM_MS)); break;
-        case Stage::Card: card(p); break;
         case Stage::Off: break;
     }
 }
@@ -482,12 +426,8 @@ void finish() {
     show(Stage::Done);
 }
 
-// The end over: the home screen, or after a replay the card of all the gestures.
-void after_done() {
-    const bool replay = s_replay;
-    s_replay = false;
-    show(replay ? Stage::Card : Stage::Off);
-}
+// The end over: the home screen.
+void after_done() { show(Stage::Off); }
 
 void learnt() {
     s_done_at = lv_tick_get();
@@ -557,9 +497,6 @@ void touch_cb(lv_event_t* e) {
     switch (s_stage) {
         case Stage::Done:
             if (code == LV_EVENT_RELEASED) after_done();
-            return;
-        case Stage::Card:
-            if (code == LV_EVENT_RELEASED) show(Stage::Off);
             return;
         case Stage::Lesson: break;
         default: return;  // a moment: to watch
@@ -709,8 +646,6 @@ void refresh() {
     if (shown()) redraw();
 }
 
-void card() { show(Stage::Card); }
-
 bool skip() {
     switch (s_stage) {
         case Stage::Off: return false;
@@ -753,18 +688,13 @@ bool start_tutorial(const std::string& assistant) {
     s_list[s_n++] = Lesson::Back;  // over the settings the hold opened
     s_i = 0;
     s_say = "Say hi to " + assistant;
-    s_replay = false;
     show(Stage::Arrival);
     return true;
 }
 
 void replay_tutorial(const std::string& assistant) {
     wizard::close();
-    if (!assistant.empty() && start_tutorial(assistant)) {
-        s_replay = true;
-        return;
-    }
-    if (!tutorial::shown()) tutorial::card();
+    if (!assistant.empty()) start_tutorial(assistant);
 }
 
 }  // namespace ui

@@ -36,7 +36,7 @@ enum class Action {
 };
 
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
-// Tutorial plays the tutorial's lessons again (Action::Tutorial; without an app to ask, its card alone).
+// Tutorial plays the tutorial's lessons again (Action::Tutorial).
 // Extra is an optional extension action page (Action::Extra).
 enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, Restart };
 
@@ -259,7 +259,7 @@ bool settings_shown();
 
 // The top button's short press, for what is over the home screen: one step back, or closed when there is nowhere to
 // go back to. In the settings, as a sideways swipe: a page to their list (a question on it answered No), the list or
-// a page alone out. Else the tutorial: its lessons skipped to their end, a moment, the end or the card closed. Else
+// a page alone out. Else the tutorial: its lessons skipped to their end, a moment or the end closed. Else
 // the quick panel closed. False when none of them showed: the button is the app's (mute, standby).
 bool back();
 
@@ -273,9 +273,8 @@ bool back();
 // them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
 // them.
 bool start_tutorial(const std::string& assistant);
-// The same lessons again, from the settings' Tutorial page: the settings close, the lessons play as the first time,
-// and their end gives way to the card of all the gestures. assistant "" (in a conversation, or the screen has
-// something else up): the card alone.
+// The same lessons again, from the settings' Tutorial page: the settings close and the lessons play as the first time.
+// assistant "" (in a conversation, or the screen has something else up): the settings close, and nothing more.
 void replay_tutorial(const std::string& assistant);
 
 // The puck's own state, which every home screen shows in its way (ui/status.cpp): the app tells it whenever it

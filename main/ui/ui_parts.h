@@ -91,10 +91,9 @@ void dimmed();                // the screen dimmed or went off: what shows goes 
 bool shown();                 // its object takes every touch
 bool covers();                // a moment or the end: black over all of the home screen
 const char* caption();        // the lesson's words for the status line (nullptr: none)
-void card();                  // the settings' Tutorial page
 void over_settings(paint::Painter& p);  // drawn last by the settings: the Back/Sleep lesson's words, while it waits
 void end();                   // ui::clear_overlays(): what shows goes, the lessons not as seen
-bool skip();                  // ui::back(): the lessons skipped to their end, a moment, the end or the card closed;
+bool skip();                  // ui::back(): the lessons skipped to their end, a moment or the end closed;
                               // false when none showed
 
 }  // namespace tutorial
