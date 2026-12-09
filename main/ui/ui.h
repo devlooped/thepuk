@@ -185,7 +185,9 @@ void set_face(Face f);
 // While listening: you stopped talking and what you said is still going up (a weak link), progress 0..1; the face
 // shows three dots filling up (Jarvis: SENDING, the outer segments lighting up). Negative: not sending.
 void set_sending(float progress);
-void set_status(const std::string& text);              // empty hides
+// The home screen's hint or error line; empty hides it. A size smaller where the round screen hasn't the room for its
+// words at the text size, and past the screen's edge even then, cut with an ellipsis.
+void set_status(const std::string& text);
 // A tap that does nothing (listening, with nothing to send): the face, the HUD's core or a scene's middle pulses once.
 void pulse();
 const std::string& status();  // the app's hint or error, as set_status was last told ("": none)
@@ -313,7 +315,8 @@ void set_reply_stop(bool on);
 // the screen is held down.
 // While the screen lock shows, a notice waits under it, unless over_lock (a firmware update's, which asks nothing).
 // A QR fills the screen and says nothing of how to leave it: a line under it does, hint, or "Tap to close" without
-// one (a tap closes those).
+// one (a tap closes those). Its words are as big as the text size asks, or a size smaller where the round screen
+// hasn't the room for them (a QR leaves little above and under it).
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal = "",
                  bool over_lock = false, const std::string& hint = "");
 void hide_notice();

@@ -39,7 +39,9 @@ constexpr float GROUP_CY = 140.0f;
 constexpr float CONVO_BODY = 112.0f;
 constexpr float CONVO_CX = 92.0f;
 constexpr float CONVO_CY = 233.0f;
-constexpr int STATUS_Y = 310;
+constexpr int STATUS_Y = 310, STATUS_W = 380;  // the status line's first line, centred there, and how wide it wraps
+// How far inside the round screen's edge words stay (paint::fits_round), where a layout sees to it.
+constexpr float FIT_INSET = 4;
 constexpr int PILL_W = 310;
 constexpr int PILL_H = 74;
 constexpr int PILL_Y_BRIEF = 322;
@@ -180,10 +182,18 @@ lv_obj_t* s_standby = nullptr;  // show_standby's card
 lv_obj_t* s_notice_title = nullptr;
 lv_obj_t* s_notice_body = nullptr;
 lv_obj_t* s_notice_hint = nullptr;  // the line under a QR, which goes while the hold shows reveal
+lv_obj_t* s_notice_mark = nullptr;  // setup mode's mark beside its title
+int s_notice_pad = 12;              // the gap between its rows (notice_fit closes it up)
 std::string s_notice_text, s_notice_reveal;  // body, and what holding the notice shows instead
 
 bool s_want_status = false, s_want_pill = false, s_want_you = false;
 std::string s_status_text;  // the app's (set_status); the tutorial's caption shows in its place while there is one
+// The status line's words: the tutorial's caption while there is one (a lesson's words outlast the app's hints and a
+// page change), else the app's. Not the label's text, which LVGL cuts with an ellipsis where it ends.
+const char* status_words() {
+    const char* cap = tutorial::caption();
+    return cap ? cap : s_status_text.c_str();
+}
 int s_news_y = 0;          // where the answer dots are (status::news_y)
 bool s_news_shown = true;  // status::news_shown
 // Resting height of a single bot's face: the middle of the screen, raised to BRIEF_CY while a status line
@@ -1286,7 +1296,7 @@ void hud_draw_cb(lv_event_t* e) {
 
     // A hint or error in the state word's place and colour (the status label itself stays hidden).
     if (is_cur && s_want_status) {
-        const HudStatus& st = hud_status(lv_label_get_text(s_status));
+        const HudStatus& st = hud_status(status_words());
         for (size_t i = 0; i < st.lines.size(); i++) {
             lv_draw_label_dsc_t hl;
             lv_draw_label_dsc_init(&hl);
@@ -1546,6 +1556,23 @@ void call_event_cb(lv_event_t* e) {
 void refresh_reply_stop();
 void update_page_hint();
 
+// The status line's words, its first line's top at y and wrapped w wide, as big as the text size asks, or a size
+// smaller, down to Smaller's, while the round screen hasn't the room for them there (under a bot's face two lines, under
+// an assistant's own picture one); too long even at Smaller's, the lines past the screen's edge go, and the last one
+// left ends with an ellipsis.
+void status_fit(int y, int w) {
+    const char* text = status_words();
+    int size = paint::text_size(), lines = 0, fit = 0;
+    for (;; size--) {
+        fit = paint::round_lines(text, paint::text_font(size), (float)w, paint::CX, (float)y, FIT_INSET, 0, &lines);
+        if (fit == lines || size == 0) break;
+    }
+    const lv_font_t* f = paint::text_font(size);
+    if (fit < lines) fit = paint::round_lines(text, f, (float)w, paint::CX, (float)y, 0, 0, &lines);  // on the glass at all
+    if (lv_obj_get_style_text_font(s_status, LV_PART_MAIN) != f) lv_obj_set_style_text_font(s_status, f, 0);
+    lv_obj_set_height(s_status, fit < lines ? std::max(1, fit) * paint::text_line_h(f) : LV_SIZE_CONTENT);
+}
+
 void apply_visibility() {
     status::refresh();  // the levels' parts follow the scene, the layout and hints
     refresh_reply_stop();
@@ -1568,11 +1595,11 @@ void apply_visibility() {
         // Provider's own screen: it shows the state itself. Hints and errors and the word pill (captions)
         // on top of it. A hint or error goes where the scene says, unless the call's buttons have that place.
         const bool idle = s_face == ui::Face::Idle;
-        // Hints on black, at most two lines wide enough for the round screen there.
+        // Hints on black, as many lines as the round screen has room for there.
         lv_obj_set_style_text_color(s_status, hex(idle ? 0xB0B0B0 : 0xD0D0D0), 0);
-        lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
         lv_obj_set_width(s_status, custom->hint_w);
         lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, custom->hint_y);
+        status_fit(custom->hint_y, custom->hint_w);
         vis(s_status, s_want_status && !s_scrolling && !over && (!s_call_on || tutorial::shown()));
         vis(s_pill, s_want_pill && !s_scrolling && !call_over);
         vis(s_you, false);
@@ -1591,10 +1618,10 @@ void apply_visibility() {
         vis(s_wave, false);
         return;
     }
-    lv_obj_set_width(s_status, 380);
+    lv_obj_set_width(s_status, STATUS_W);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(s_status, paint::text_font(), 0);
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - paint::text_line_h() / 2);
+    status_fit(STATUS_Y - paint::text_line_h() / 2, STATUS_W);
     const bool convo = s_layout == ui::Layout::Convo;
     // The tutorial's lessons on the bot pages draw their own words: the line stays, the label doesn't show.
     vis(s_status, s_want_status && !s_scrolling && !convo && !over && !tutorial::own_caption());
@@ -1606,11 +1633,8 @@ void apply_visibility() {
     lv_obj_set_pos(s_pill, (W - PILL_W) / 2, pill_y - PILL_H / 2);
 }
 
-// The status line: the tutorial's caption while there is one (a lesson's words outlast the app's hints and a page
-// change), else the app's.
 void show_status() {
-    const char* cap = tutorial::caption();
-    const char* text = cap ? cap : s_status_text.c_str();
+    const char* text = status_words();
     s_want_status = *text != 0;
     if (s_want_status && std::strcmp(lv_label_get_text(s_status), text) != 0) lv_label_set_text(s_status, text);
     if (lv_obj_t* hud = active_hud_obj()) lv_obj_invalidate(hud);  // a new hint replacing another one
@@ -2490,6 +2514,43 @@ lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, uint32_t color) {
     return l;
 }
 
+// Whether a label's words, where it is now, stay inside the round screen in font f (hidden: nothing to see).
+bool label_fits(lv_obj_t* l, const lv_font_t* f) {
+    if (!l || lv_obj_has_flag(l, LV_OBJ_FLAG_HIDDEN)) return true;
+    lv_area_t c;
+    lv_obj_get_coords(l, &c);
+    // As wide as its words: they break only where they say so.
+    const bool own = lv_obj_get_style_width(l, LV_PART_MAIN) == LV_SIZE_CONTENT;
+    return paint::fits_round(lv_label_get_text(l), f, own ? (float)(2 * W) : (float)lv_obj_get_content_width(l),
+                             (c.x1 + c.x2 + 1) / 2.0f, (float)c.y1, FIT_INSET,
+                             lv_obj_get_style_text_line_space(l, LV_PART_MAIN));
+}
+
+// A notice's words (its title, the line under it or its QR, and the hint under that) as big as the text size asks, or
+// a size smaller, down to Smaller's, while the round screen hasn't the room for them where the notice puts them: a QR
+// leaves little above and under it. The setup mode's mark beside the title has to fit too. Too big even at Smaller's,
+// its rows close up to half their gap.
+void notice_fit() {
+    if (!s_notice || !(s_notice_title || s_notice_body || s_notice_hint)) return;  // the steps draw their own
+    for (int step = paint::text_size(); step >= -1; step--) {
+        const lv_font_t* f = paint::text_font(std::max(step, 0));
+        for (lv_obj_t* l : {s_notice_title, s_notice_body, s_notice_hint})
+            if (l) lv_obj_set_style_text_font(l, f, 0);
+        lv_obj_set_style_pad_row(s_notice, step < 0 ? s_notice_pad / 2 : s_notice_pad, 0);
+        if (step < 0) return;
+        lv_obj_update_layout(s_notice);
+        bool mark = true;
+        if (s_notice_mark) {
+            lv_area_t c;
+            lv_obj_get_coords(s_notice_mark, &c);
+            const float r = (c.x2 - c.x1 + 1) / 2.0f;
+            mark = std::hypot((c.x1 + c.x2 + 1) / 2.0f - paint::CX, (c.y1 + c.y2 + 1) / 2.0f - paint::CY) + r <=
+                   W / 2.0f - FIT_INSET;
+        }
+        if (mark && label_fits(s_notice_title, f) && label_fits(s_notice_body, f) && label_fits(s_notice_hint, f)) return;
+    }
+}
+
 void notice_event_cb(lv_event_t* e) {
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_SHORT_CLICKED && s_cb.on_tap) s_cb.on_tap();
@@ -2499,6 +2560,7 @@ void notice_event_cb(lv_event_t* e) {
     if (!held && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
     lv_label_set_text(s_notice_body, held ? s_notice_reveal.c_str() : s_notice_text.c_str());
     if (s_notice_hint) lv_obj_set_flag(s_notice_hint, LV_OBJ_FLAG_HIDDEN, held);
+    notice_fit();
 }
 
 constexpr int NOTICE_QR = 240;
@@ -2747,7 +2809,7 @@ void init(const Callbacks& cb) {
     const lv_font_t* ui_font = paint::text_font();
     const int ui_lh = paint::text_line_h(ui_font);
     s_status = make_label(scr, ui_font, 0xD0D0D0);
-    lv_obj_set_width(s_status, 380);
+    lv_obj_set_width(s_status, STATUS_W);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, STATUS_Y - ui_lh / 2);
@@ -3230,9 +3292,11 @@ void show_notice(const std::string& title, const std::string& body, const std::s
         lv_obj_add_event_cb(s_notice, notice_event_cb, c, nullptr);
     lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_notice, 12, 0);
+    s_notice_pad = 12;
+    lv_obj_set_style_pad_row(s_notice, s_notice_pad, 0);
 
     lv_obj_t* row = s_notice;
+    s_notice_mark = nullptr;
     if (title.find("the puk") != std::string::npos) {
         // Brand mark from the setup page: dark disc with a violet ring and five voice-wave bars, left of the title.
         row = lv_obj_create(s_notice);
@@ -3252,6 +3316,7 @@ void show_notice(const std::string& title, const std::string& body, const std::s
         lv_obj_set_style_border_width(logo, 2, 0);
         lv_obj_set_style_border_opa(logo, LV_OPA_COVER, 0);
         lv_obj_remove_flag(logo, LV_OBJ_FLAG_CLICKABLE);
+        s_notice_mark = logo;
         struct Bar { int x, h; uint32_t color; };
         for (const Bar& bar : {Bar{5, 6, 0xF2F0F8}, Bar{9, 10, 0xF2F0F8}, Bar{13, 16, 0x5CF2C6},
                                Bar{17, 10, 0xF2F0F8}, Bar{21, 6, 0xF2F0F8}}) {
@@ -3278,7 +3343,8 @@ void show_notice(const std::string& title, const std::string& body, const std::s
         lv_qrcode_update(q, qr.data(), qr.size());
     }
 #endif
-    // Same size as the title: the line under a QR is the instruction, and 16 px grey was too small to read.
+    // Same size as the title: the line under a QR is the instruction, and 16 px grey was too small to read. All three
+    // a size smaller where the round screen hasn't the room (notice_fit).
     lv_obj_t* b = make_label(s_notice, paint::text_font(), 0xFFFFFF);
     lv_obj_set_width(b, 330);
     lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
@@ -3290,6 +3356,7 @@ void show_notice(const std::string& title, const std::string& body, const std::s
         s_notice_hint = make_label(s_notice, paint::text_font(), paint::G2);
         lv_label_set_text(s_notice_hint, hint.empty() ? "Tap to close" : hint.c_str());
     }
+    notice_fit();
     refresh_reply_stop();
 }
 
@@ -3297,7 +3364,7 @@ void hide_notice() {
     if (s_notice) {
         lv_obj_delete(s_notice);
         s_notice = nullptr;
-        s_notice_title = s_notice_body = s_notice_hint = nullptr;
+        s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
         s_notice_reveal.clear();
         refresh_reply_stop();
     }
@@ -3309,7 +3376,7 @@ void show_question(const std::string& title, const std::string& body) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text.clear();
     s_notice_reveal.clear();
-    s_notice_title = s_notice_body = s_notice_hint = nullptr;
+    s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
     s_notice = lv_obj_create(lv_layer_top());
     lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
@@ -3319,7 +3386,8 @@ void show_question(const std::string& title, const std::string& body) {
     lv_obj_add_flag(s_notice, LV_OBJ_FLAG_CLICKABLE);  // takes every touch: answers_touch
     lv_obj_set_flex_flow(s_notice, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_notice, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_notice, 14, 0);
+    s_notice_pad = 14;
+    lv_obj_set_style_pad_row(s_notice, s_notice_pad, 0);
 
     lv_obj_t* t = make_label(s_notice, paint::text_font(), paint::G1);
     lv_obj_set_width(t, 330);
@@ -3341,6 +3409,7 @@ void show_question(const std::string& title, const std::string& body) {
     for (lv_event_code_t c : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
                               LV_EVENT_SHORT_CLICKED})
         lv_obj_add_event_cb(s_notice, answers_touch, c, row);
+    notice_fit();
     refresh_reply_stop();
 }
 
@@ -3359,7 +3428,7 @@ void show_steps(const Steps& s) {
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text.clear();
     s_notice_reveal.clear();
-    s_notice_title = s_notice_body = s_notice_hint = nullptr;
+    s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
     s_steps = s;
     s_steps_opa = steps_breath();
     s_notice = lv_obj_create(lv_layer_top());
@@ -3388,9 +3457,7 @@ void set_text_size(int size) {
         lv_obj_align(s_you_text, LV_ALIGN_TOP_MID, 0, 58 + lh + 4);
     }
     if (s_status) apply_visibility();
-    if (s_notice_title) lv_obj_set_style_text_font(s_notice_title, f, 0);
-    if (s_notice_body) lv_obj_set_style_text_font(s_notice_body, f, 0);
-    if (s_notice_hint) lv_obj_set_style_text_font(s_notice_hint, f, 0);
+    notice_fit();
     status::refresh();
     shade::refresh();
     wizard::refresh();

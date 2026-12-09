@@ -37,11 +37,20 @@ constexpr uint32_t HUD_CYAN = 0x48C8F2, HUD_ORANGE = 0xF5A425, HUD_SHEET = 0x061
 enum class Dir { Up, Right, Down, Left };
 enum class Wifi { Off, Weak, Fair, Good, Connecting, Lost };  // Off: nothing lit
 
-// UI text size: 0 Smaller (24 px), 1 Normal (30 px, default), 2 Larger (32 px).
+// UI text size: 0 Smaller (24 px), 1 Normal (30 px, default), 2 Larger (32 px). text_font(size): that size's.
 const lv_font_t* text_font();
+const lv_font_t* text_font(int size);
 int text_size();
 void set_text_size(int size);
 inline int text_line_h(const lv_font_t* f = nullptr) { return lv_font_get_line_height(f ? f : text_font()); }
+
+// Text on the round screen: its lines broken as a label max_w wide breaks them, line_space between them, each centred
+// on cx, the first one's top at y. How many lines it has (*lines), and how many of them, from the first, keep `inset`
+// px inside the screen's circle, from the top of their capitals to the foot of their descenders. fits_round: all of
+// them. For a layout whose words must not be cut by the screen's edge, at whatever text size.
+int round_lines(const char* text, const lv_font_t* f, float max_w, float cx, float y, float inset, int line_space = 0,
+                int* lines = nullptr);
+bool fits_round(const char* text, const lv_font_t* f, float max_w, float cx, float y, float inset, int line_space = 0);
 
 // One icon by name (icon()); bg: what is behind it (for icons that leave a gap around a slash).
 enum class Icon {

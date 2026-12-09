@@ -25,9 +25,47 @@ bool off(const lv_layer_t* L, float x0, float y0, float x1, float y1) {
 int s_text_size = 1;  // 0 Smaller (24), 1 Normal (30, default), 2 Larger (32)
 }  // namespace
 
-const lv_font_t* text_font() {
+const lv_font_t* text_font(int size) {
     static const lv_font_t* const FONTS[3] = {&font_ui_24, &font_ui_30, &font_ui_32};
-    return FONTS[std::clamp(s_text_size, 0, 2)];
+    return FONTS[std::clamp(size, 0, 2)];
+}
+const lv_font_t* text_font() { return text_font(s_text_size); }
+
+int round_lines(const char* text, const lv_font_t* f, float max_w, float cx, float y, float inset, int line_space,
+                int* lines) {
+    if (!f) f = text_font();
+    const int lh = lv_font_get_line_height(f);
+    // A line's ink, from its top: a capital's top down to a descender's foot (LVGL places a glyph so: lv_draw_label.c).
+    const int base = lh - f->base_line;
+    lv_font_glyph_dsc_t g;
+    const int top = lv_font_get_glyph_dsc(f, &g, 'H', 0) ? base - g.box_h - g.ofs_y : 0;
+    const int foot = lv_font_get_glyph_dsc(f, &g, 'p', 0) ? base - g.ofs_y : lh;
+    lv_text_attributes_t a = {};
+    a.line_space = line_space;
+    a.max_width = (int32_t)max_w;
+    a.text_flags = LV_TEXT_FLAG_NONE;
+    int n = 0, fit = 0;
+    bool cut = false;
+    for (uint32_t at = 0; text && text[at];) {
+        int32_t w = 0;
+        const uint32_t len = lv_text_get_next_line(&text[at], LV_TEXT_LEN_MAX, f, &w, &a);
+        if (!len) break;
+        // Its farthest corners from the middle: the end of a line further from it, up or down.
+        const float d = std::max(std::fabs(y + top - CY), std::fabs(y + foot - CY));
+        const float half = std::max(std::fabs(cx - w / 2.0f - CX), std::fabs(cx + w / 2.0f - CX));
+        if (!cut && half <= chord(CY + d, inset)) fit++;
+        else cut = true;
+        n++;
+        y += lh + line_space;
+        at += len;
+    }
+    if (lines) *lines = n;
+    return fit;
+}
+
+bool fits_round(const char* text, const lv_font_t* f, float max_w, float cx, float y, float inset, int line_space) {
+    int n = 0;
+    return round_lines(text, f, max_w, cx, y, inset, line_space, &n) == n;
 }
 int text_size() { return s_text_size; }
 void set_text_size(int size) { s_text_size = std::clamp(size, 0, 2); }
