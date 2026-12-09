@@ -1047,8 +1047,11 @@ void cable_moment(ui::Charge c, audio::Earcon e, const char* what) {
 }
 
 // Every 200 ms: the cable going in (at once), coming out (once it has stayed out 0.7 s, so a wiggle, out and back
-// in, is neither) and the battery full on it (the level at 100 with the charger stopped). Not what it was at boot,
-// nor a second time within 3 s.
+// in, is neither) and the battery full on it (the level at 100 with the charger stopped), never within 2 s of the
+// cable going in, so plugged in full it is the lightning, then the battery full. Not what it was at boot.
+// The charger starting again after FRESH_MS without charging is the cable going in too, even where the cable coming
+// out went unseen (pulled while it charged, the voltage still high enough to pass for a full battery on the cable):
+// on the cable with the charge done the battery is off the load, so nothing else brings it back down to recharge.
 // The charger's status pin says the cable is in only while it charges (plugged in, even full, it charges a while
 // first). Once it stops, the battery is full and the board runs from the cable alone, the battery off the load, so
 // its voltage holds still (±2 mV on a puk, 2026-12-09): the cable coming out puts the load on it and it drops at once
@@ -1057,14 +1060,22 @@ void cable_moment(ui::Charge c, audio::Earcon e, const char* what) {
 // charger stops, the voltage held at FULL_MV (4140) or more is it full, less the cable gone while it charged.
 void check_cable() {
     static int was = -1;  // on the cable at the last look; -1: not looked yet
-    static uint32_t out_at = 0, moment_at = 0;
+    static uint32_t out_at = 0, plug_at = 0, idle_since = 0;  // idle_since: not charging since then (0: charging)
     static bool full_seen = false;
     constexpr int WIN = 16, RECENT = 3, DROP_MV = 12, FULL_MV = 4140;
+    constexpr uint32_t FULL_AFTER_PLUG_MS = 2000, FRESH_MS = 10000;
     static int win[WIN], wn = 0;   // readings since the charger stopped (on the cable): the last WIN of them
     static bool from_charge = false;  // and it had been charging
     const uint32_t now = now_ms();
     if (board::battery_percent() < 0) return;  // no battery to charge
     const bool chg = board::charging();
+    if (was == 1 && chg && idle_since && now - idle_since >= FRESH_MS) {
+        ESP_LOGI(TAG, "cable: charging again after %u s, so it went in again", (unsigned)((now - idle_since) / 1000));
+        was = 0;
+        out_at = 0;
+    }
+    if (chg) idle_since = 0;
+    else if (!idle_since) idle_since = now ? now : 1;
     bool on;
     if (was < 0) {
         on = board::on_cable();
@@ -1096,13 +1107,12 @@ void check_cable() {
         full_seen = full;
         return;
     }
-    const bool quiet = now - moment_at < 3000;
     if (on && !was) {
         if (out_at) {
             out_at = 0;  // back in before it counted as out
-        } else if (!quiet) {
-            moment_at = now;
-            full_seen = full;
+        } else {
+            plug_at = now ? now : 1;
+            full_seen = false;
             cable_moment(ui::Charge::Plug, audio::Earcon::Plug, "in");
         }
     } else if (!on && was) {
@@ -1110,15 +1120,12 @@ void check_cable() {
     }
     if (out_at && !on && now - out_at >= 700) {
         out_at = 0;
+        plug_at = 0;
         full_seen = false;
-        if (!quiet) {
-            moment_at = now;
-            cable_moment(ui::Charge::Unplug, audio::Earcon::Unplug, "out");
-        }
+        cable_moment(ui::Charge::Unplug, audio::Earcon::Unplug, "out");
     }
-    if (full && !full_seen && !quiet) {
+    if (full && !full_seen && (!plug_at || now - plug_at >= FULL_AFTER_PLUG_MS)) {
         full_seen = true;
-        moment_at = now;
         cable_moment(ui::Charge::Full, audio::Earcon::Full, "the battery is full");
     }
     was = on;
