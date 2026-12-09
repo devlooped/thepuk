@@ -35,7 +35,7 @@ using namespace paint;
 
 namespace {
 
-enum class Kind { Level, List, Toggle, Action };
+enum class Kind { Level, List, Toggle, Action, Info };  // Info: lines to read, nothing to choose
 
 struct Def {
     ui::Setting id;
@@ -67,6 +67,7 @@ const Def DEFS[] = {
     // Optional extension action page (labels supplied in SettingsView::extra_*).
     {ui::Setting::Extra, "", Icon::Lock, Kind::Action, VIOLET, 0, 0, 0, ""},
     {ui::Setting::Tutorial, "Tutorial", Icon::Replay, Kind::Action, VIOLET, 0, 0, 0, "Show me"},
+    {ui::Setting::About, "About", Icon::Info, Kind::Info, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Restart, "Restart", Icon::Power, Kind::Action, RED, 0, 0, 0, "Restart"},
 };
 // The list itself, drawn as a page is: a drum whose choices are the settings' names (s_names).
@@ -80,7 +81,7 @@ constexpr uint32_t DEMO_MS = 4000;      // the ghost finger
 constexpr int SLOP = 12;                // a press that moves less than this is a tap
 constexpr int SWIPE_PX = 40;            // sideways this far, the finger lifting goes back
 constexpr float ROLL_PX = 62;           // the drum: one value per this much of a vertical drag
-constexpr int MAX_PAGES = 16;
+constexpr int MAX_PAGES = sizeof(DEFS) / sizeof(DEFS[0]);
 // The Assistant and Wi-Fi pages. Switching is costly (the call hung up; another screen and maybe a sign-in, or the
 // link dropped for a while), so rolling their drum only shows a choice, with what a tap does under it (HINT_Y): a tap
 // on it asks, and going back leaves it. A question left this long goes away (Restart's too): a No.
@@ -179,6 +180,8 @@ float hold() {
 
 // ---- values -------------------------------------------------------------------------------------------------------
 
+// A page with a drum to roll: not an action's button, nor lines to read.
+bool rolls(const Def& d) { return d.kind != Kind::Action && d.kind != Kind::Info; }
 // A page that asks before its choice applies, and the one in use on it.
 bool asks(const Def& d) { return d.id == ui::Setting::Assistant || d.id == ui::Setting::Wifi; }
 // An action that asks before it is done: it can't be undone.
@@ -247,7 +250,7 @@ int count(const Def& d) {
 // steps are its ends and the multiples of its step between them (brightness: 5, 10, 20 ... 100); one the setup page
 // set between two goes to the step beside it.
 bool shifted(const Def& d, int v, int k, int* out) {
-    if (d.kind == Kind::Action) return false;
+    if (!rolls(d)) return false;
     if (d.kind != Kind::Level) {
         *out = v + k;
         return *out >= 0 && *out < count(d);
@@ -448,6 +451,14 @@ void drum_content(Painter& p, const Def& d) {
         // Under the button only an extension's own line: the button says what it does.
         if (d.id == ui::Setting::Extra && !s_v.extra_subtitle.empty())
             p.text(CX, CY + 84, fit(p, s_v.extra_subtitle, 300).c_str(), G1);
+        return;
+    }
+    if (d.kind == Kind::Info) {  // About: the build's name, its version, and its commit and day, centred
+        const float lh = (float)text_line_h(), big_h = (float)text_line_h(&font_rsvp_38);
+        const float top = CY - (big_h + 12 + 2 * lh) / 2;
+        p.text(CX, top + big_h / 2, fit(p, s_v.about[0], 330, &font_rsvp_38).c_str(), WHITE, &font_rsvp_38);
+        p.text(CX, top + big_h + 12 + lh / 2, fit(p, s_v.about[1], 340).c_str(), WHITE);
+        p.text(CX, top + big_h + 12 + lh * 1.5f, fit(p, s_v.about[2], 340).c_str(), G1);
         return;
     }
     // Levels in the 96 px digits (higher above, lower below, with + / - marks), lists and on/off as a drum of words.
@@ -728,6 +739,7 @@ void tap(lv_point_t pt) {
         if (middle) act(d);
         return;
     }
+    if (d.kind == Kind::Info) return;  // nothing to choose
     const int up = d.kind == Kind::Level ? 1 : -1;
     if (pt.y < H / 3) step(up);
     else if (pt.y > 2 * H / 3) step(-up);
@@ -804,7 +816,7 @@ void touch_cb(lv_event_t* e) {
                 redraw_value();
             }
             s_axis = Axis::Side;
-        } else if (s_axis == Axis::None && s_pos == (s_in ? 1 : 0) && std::abs(dy) >= SLOP && d.kind != Kind::Action &&
+        } else if (s_axis == Axis::None && s_pos == (s_in ? 1 : 0) && std::abs(dy) >= SLOP && rolls(d) &&
                    !s_ask_at) {
             s_axis = Axis::Roll;
             s_roll_base = value(d);

@@ -46,7 +46,7 @@ inline int text_line_h(const lv_font_t* f = nullptr) { return lv_font_get_line_h
 // One icon by name (icon()); bg: what is behind it (for icons that leave a gap around a slash).
 enum class Icon {
     Mic, MicOff, Moon, SleepTimer, Spark, Qr, Gear, Wrench, Speaker, Sun, TextSize, Wifi, Words, Power, Speed, Replay,
-    Check, Voice, Bot, Lock, CartAdd, Note
+    Check, Voice, Bot, Lock, CartAdd, Note, Info
 };
 
 // Drawing on a layer, in screen pixels. Angles as LVGL's: 0 = 3 o'clock, clockwise, so 270 is the top. opa 0..255.

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -17,6 +19,9 @@
 #include "bots.h"
 #include "cJSON.h"
 #include "crash.h"
+#ifdef ESP_PLATFORM
+#include "esp_app_desc.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -582,6 +587,53 @@ std::string sleep_name(int min) {
     return min == 60 ? std::string("1 hour") : std::to_string(min / 60) + " hours";
 }
 
+// The About page's lines (ui::SettingsView::about): the build's name, then from the firmware's version its release
+// ("Version 1.4.2"; "Dev build" without one), its commit and the day it was built ("bb11393 · 2026-12-09"). A
+// release's version is its tag and commit ("1.4.2-bb11393"), a dev build's its commit alone, and a developer's git
+// describe ("v1.4.2-3-gbb11393-dirty", "bb11393-dirty").
+void about_lines(std::string* out) {
+#ifdef ESP_PLATFORM
+    const esp_app_desc_t* app = esp_app_get_description();
+    std::string v = app->version;
+    const char* date = app->date;
+#else
+    std::string v = "sim";
+    const char* date = __DATE__;
+#endif
+    if (!v.empty() && v[0] == 'v') v.erase(0, 1);
+    int major, minor, patch, n = 0;
+    std::string release;
+    if (std::sscanf(v.c_str(), "%d.%d.%d%n", &major, &minor, &patch, &n) == 3) {
+        release = v.substr(0, n);
+        v.erase(0, n);
+    }
+    const auto hex = [](const std::string& s) {
+        return s.size() >= 7 && std::all_of(s.begin(), s.end(), [](char c) { return std::isxdigit((unsigned char)c); });
+    };
+    std::string sha;
+    bool dirty = false;
+    for (size_t at = 0; at <= v.size();) {
+        size_t end = v.find('-', at);
+        if (end == std::string::npos) end = v.size();
+        const std::string part = v.substr(at, end - at);
+        if (part == "dirty") dirty = true;
+        else if (sha.empty() && part.size() > 1 && part[0] == 'g' && hex(part.substr(1))) sha = part.substr(1, 7);
+        else if (sha.empty() && hex(part)) sha = part.substr(0, 7);
+        at = end + 1;
+    }
+    if (dirty && !sha.empty()) sha += "-dirty";
+    // "Dec  9 2026", as __DATE__ has it: 2026-12-09.
+    static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4] = {}, day_s[16];
+    int day = 0, year = 0;
+    const char* m = std::sscanf(date, "%3s %d %d", mon, &day, &year) == 3 ? std::strstr(MONTHS, mon) : nullptr;
+    if (m && (m - MONTHS) % 3 == 0) std::snprintf(day_s, sizeof day_s, "%04d-%02d-%02d", year, (int)(m - MONTHS) / 3 + 1, day);
+    else std::snprintf(day_s, sizeof day_s, "%s", date);
+    out[0] = ext::product_name();
+    out[1] = release.empty() ? "Dev build" : "Version " + release;
+    out[2] = sha.empty() ? day_s : sha + " \xC2\xB7 " + day_s;
+}
+
 // The pages there are and what they hold, as the setup page offers them: the same settings, the same choices.
 // Built when they open and when what they show changes (a setting, the bots and their voices, the network joined),
 // not with each second's levels.
@@ -639,6 +691,8 @@ void update_settings_view() {
             v.extra_subtitle = ext::gate_account_name();
         }
         v.pages.push_back(S::Tutorial);  // its card, again
+        v.pages.push_back(S::About);
+        about_lines(v.about);
         v.pages.push_back(S::Restart);
     }
     if (s_wifi_only) v.pages = {S::Wifi};  // a guest's Wi-Fi page (settings lock, guests can change the Wi-Fi)

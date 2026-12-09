@@ -28,6 +28,8 @@ int wifi_signal_override();  // -1 = use hardware RSSI; 0..5 = ui::Wifi index
 bool force_all_linked();
 bool force_linked(const char* provider_id);
 bool full_swipe_repaint();
+// The build's name, as the settings' About page shows it over the firmware's version.
+const char* product_name();
 
 // ---- Lifecycle ----
 void on_early_boot();

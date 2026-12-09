@@ -37,8 +37,8 @@ enum class Action {
 
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
 // Tutorial plays the tutorial's lessons again (Action::Tutorial).
-// Extra is an optional extension action page (Action::Extra).
-enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, Restart };
+// Extra is an optional extension action page (Action::Extra). About only shows what the puk runs (SettingsView::about).
+enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, About, Restart };
 
 struct Callbacks {
     void (*on_page)(int index);    // settled on a new bot page
@@ -242,6 +242,9 @@ struct SettingsView {
     std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
     std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
     std::string extra_title, extra_button, extra_subtitle;  // Setting::Extra page labels
+    // Setting::About's lines: the build's name ("Open Puk"), its version ("Version 1.4.2"), its commit and the day it
+    // was built ("bb11393 · 2026-12-09").
+    std::string about[3];
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
     bool words = false, interrupt = false, sounds = true;
     std::string network;  // the Wi-Fi joined; empty: none

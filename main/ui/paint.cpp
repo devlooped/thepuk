@@ -588,6 +588,11 @@ void icon(Painter& p, Icon i, float cx, float cy, float size, uint32_t c, uint32
             p.arc(cx, cy, size * 0.38f, w, 300, 600, c, opa);
             p.tri(cx - size * 0.02f, cy - size * 0.56f, cx - size * 0.02f, cy - size * 0.20f, cx + size * 0.20f, cy - size * 0.38f, c, opa);
             break;
+        case Icon::Info:  // an "i" in a ring: its dot over its stem
+            p.ring(cx, cy, size * 0.44f, w, c, opa);
+            p.disc(cx, cy - size * 0.20f, w * 0.75f, c, opa);
+            p.line(cx, cy - size * 0.02f, cx, cy + size * 0.22f, w, c, opa);
+            break;
     }
 }
 
