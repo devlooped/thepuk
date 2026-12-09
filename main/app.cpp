@@ -597,8 +597,9 @@ void about_lines(std::string* out) {
     std::string v = app->version;
     const char* date = app->date;
 #else
+    // The simulator: no firmware build of its own to date, and a date would change its pictures (the UI flows') daily.
     std::string v = "sim";
-    const char* date = __DATE__;
+    const char* date = "Simulator";
 #endif
     if (!v.empty() && v[0] == 'v') v.erase(0, 1);
     int major, minor, patch, n = 0;
