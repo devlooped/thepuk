@@ -319,10 +319,15 @@ void show_locked(provider::Provider& p) {
     else ext::gate_show_locked(p);
 }
 
-// The assistant to use in p's place: p was never set up and isn't allowed, and another one is (the build's first
-// such). nullptr: p stays.
+// The assistant to use in p's place, or nullptr: p stays. One that is set up stays (when it isn't allowed, its way
+// is shown: show_locked). One that isn't gives way to one that is allowed and set up (the build's first such), so the
+// puck doesn't keep an assistant it can't call over one it can; and, when p isn't allowed either, to the build's
+// first allowed one.
 provider::Provider* in_place_of(provider::Provider& p) {
-    if (allowed(p) || p.linked()) return nullptr;
+    if (p.linked()) return nullptr;
+    for (provider::Provider* q : provider::all())
+        if (q != &p && allowed(*q) && q->linked()) return q;
+    if (allowed(p)) return nullptr;
     for (provider::Provider* q : provider::all())
         if (allowed(*q)) return q;
     return nullptr;
@@ -1554,6 +1559,12 @@ void settle_setup_qr() {
     apply_brightness();
 }
 
+// An assistant was set up or given up: when the one in use can't call and another one can, the puck uses that one
+// (in_place_of). The puck's default, or one signed out of, doesn't stay in use with no key while another has one.
+void settle_in_use() {
+    if (provider::Provider* to = in_place_of(provider::active())) use_assistant(*to);
+}
+
 // The first join ever, on a puck without an access gate (with one, its sign-in's QR: ext::gate_on_net_connected).
 bool first_wifi_setup() {
     if (!ext::has_device_controls() || guest() || ext::gate_enabled()) return false;
@@ -2577,6 +2588,7 @@ void on_settings_changed(bool, bool) {
     net::apply_timezone(st.tz);
     refresh_notice();
     settle_setup_qr();  // a key saved on the setup page set an assistant up
+    settle_in_use();
     update_quick();
     update_settings_view();
 }
@@ -2598,6 +2610,7 @@ SignIn sign_in_of(provider::Provider& p) {
             [&p](provider::Link& l) {
                 p.link_store(l);
                 settle_setup_qr();
+                settle_in_use();
                 rebuild_home(false);
                 if (&p == &provider::active()) s_sync_started = true;
                 s_synced_providers.insert(p.id());
@@ -2691,6 +2704,7 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
         run_on_app([&] {
             set_login(p, "idle");
             settle_setup_qr();
+            settle_in_use();
             rebuild_home(false);
             if (&p == &provider::active()) s_sync_started = true;
             s_synced_providers.insert(p.id());
@@ -2733,6 +2747,7 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
                 s_pending_prov = nullptr;
             }
             rebuild_home(false);
+            settle_in_use();  // the one in use was given up: another set up one, if any
         });
         set_login(p, "idle");
         set_sync(p, "idle");
