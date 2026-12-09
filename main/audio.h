@@ -44,9 +44,11 @@ bool paused();
 void idle_tick();  // call periodically when idle to pause codecs after a short quiet window
 
 // Short UI sounds (generated tones), mixed into the speaker queue at the set volume: a conversation's Start (rising)
-// and End (falling), an Error (two low notes), and a Tick (a key typed, the microphone turned off or on). The mic hears
-// nothing while one plays (it would take it for speech), so the app plays them only where nobody talks.
-enum class Earcon { Start, End, Error, Tick };
+// and End (falling), an Error (two low notes), and a Tick (a key typed, the microphone turned off or on). The cable's
+// (ui::charge): Plug, a crackle and two bright notes a fifth apart (B5, F#6); Unplug, the two falling; Full, three
+// rising (B5, F#6, B6). The mic hears nothing while one plays (it would take it for speech), so the app plays them
+// only where nobody talks.
+enum class Earcon { Start, End, Error, Tick, Plug, Unplug, Full };
 void earcon(Earcon e);
 uint32_t earcons();  // how many have played since the start (the simulator's UI scripts count them)
 

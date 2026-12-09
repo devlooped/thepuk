@@ -9,6 +9,7 @@
 
 typedef struct _lv_event_t lv_event_t;
 typedef struct _lv_obj_t lv_obj_t;
+typedef struct _lv_layer_t lv_layer_t;
 
 namespace ext {
 struct PageRenderer;
@@ -110,6 +111,12 @@ struct SceneView {
     // swipe or a pull. A scene with a face or a middle squeezes it by PRESS_SQUEEZE times this, so the touch shows at
     // once. (moving is set while it changes.)
     float press;
+    // The cable's moment (ui::charge), for the scene to apply to its face or middle, as it does the pulse: moved by
+    // (jolt_x, jolt_y) px and grown by jolt_grow (times its size) while lightning strikes it, and lit, 0 .. 1, as if
+    // from inside: brightened toward white, halfway at 1, only below the line `fill` of the way up it (0 its bottom,
+    // 1 its top: all of it). All 0 (fill 1) but during the moment.
+    float jolt_x, jolt_y, jolt_grow;
+    float lit, fill;
 };
 constexpr float PRESS_SQUEEZE = 0.03f;
 constexpr float DISC_DIAL = 0.2f;  // the middle's size with the quick panel's dial open (of the screen's width)
@@ -131,6 +138,11 @@ struct CustomScene {
     // The scene stops showing (another assistant's screen takes over): what it holds only to draw may go, and comes
     // back with its next tick. LVGL task. nullptr: it holds nothing worth giving back.
     void (*leave)() = nullptr;
+    // Where its face or middle is, for the cable's moment (ui::charge): the lightning lands on a circle of radius
+    // avatar_r round (avatar_x, avatar_y), in its colour (accent). avatar_r 0: round the disc (disc_r), else the
+    // screen's middle; accent 0: the core's violet.
+    int avatar_x = 233, avatar_y = 233, avatar_r = 0;
+    uint32_t accent = 0;
 };
 // For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
 // callback can only weaken the base class's answer (lv_event_set_cover_res), so this writes it. Only for an object
@@ -190,6 +202,16 @@ void set_sending(float progress);
 void set_status(const std::string& text);
 // A tap that does nothing (listening, with nothing to send): the face, the HUD's core or a scene's middle pulses once.
 void pulse();
+// The cable (app.cpp), on the home screen with nothing over it and no conversation (ui/charge.cpp): Plug, the cable
+// went in, lightning in the bot's colour strikes its face or middle four times in 0.6 s, lighting it and a little the
+// screen, and it shakes; Unplug, it came out, the face dips a little and a spark fizzles out at the bottom; Full, the
+// battery is full, light rises through the face from the bottom, then it glows once and settles. Nothing written.
+enum class Charge { Plug, Unplug, Full };
+void charge(Charge c);
+bool charge_playing();  // the moment is on the screen
+// For a scene round a disc: the cable's light over its face (SceneView lit and fill), a white disc of radius r round
+// (cx, cy), halfway to white at lit 1, below the line fill of the way up it. Nothing when lit is 0.
+void charge_light(lv_layer_t* layer, float cx, float cy, float r, float lit, float fill);
 const std::string& status();  // the app's hint or error, as set_status was last told ("": none)
 void set_user_text(const std::string& text, bool dim); // convo "You" transcript; empty hides
 void pill_show(bool on);

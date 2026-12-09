@@ -58,6 +58,7 @@ void init(lv_obj_t* screen);  // the tab, over the home screens (after them)
 void tick();                  // every home tick (33 ms), whatever the scene
 void refresh();               // the scene, the layout, the face or a hint changed
 void woke();                  // ui::woke(): the glance
+void glance_off();            // the cable woke the screen: its moment shows, not the glance
 
 // The tab's capsule with the Wi-Fi and the battery in it: this far from the top edge, this high, this wide (wider
 // while it charges, shows a mic-off glyph or says a low percent).

@@ -1039,6 +1039,95 @@ ui::Wifi wifi_level() {
     return s_was_connected || now_ms() > WIFI_GIVE_UP_MS ? ui::Wifi::Lost : ui::Wifi::Connecting;
 }
 
+// The cable's moment (ui::charge, and its chime with the setting Sounds), while the puk is awake: with the screen
+// off (asleep, standby) nothing, a dimmed one lit again for it; nothing in a conversation. Over a lock, the panels or
+// the settings only the chime plays (ui::charge shows nothing there).
+void cable_moment(ui::Charge c, audio::Earcon e, const char* what) {
+    ESP_LOGI(TAG, "cable: %s", what);
+    if (s_dim == 2 || s_dozing || s_standby || s_phase != Phase::Idle || botlink::call_open()) return;
+    wake_screen();
+    with_ui([c] { ui::charge(c); });
+    sound(e);
+}
+
+// Every 200 ms: the cable going in (at once), coming out (once it has stayed out 0.7 s, so a wiggle, out and back
+// in, is neither) and the battery full on it (the level at 100 with the charger stopped). Not what it was at boot,
+// nor a second time within 3 s.
+// The charger's status pin says the cable is in only while it charges (plugged in, even full, it charges a while
+// first). Once it stops, the battery is full and the board runs from the cable alone, the battery off the load, so
+// its voltage holds still (±2 mV on a puk, 2026-12-09): the cable coming out puts the load on it and it drops at once
+// (15 to 25 mV, measured), though not below battery.cpp's FULL_HOLD_MV (4100) for a while, which board::on_cable
+// waits for. So: the last 0.6 s of readings 12 mV under the highest of the 2.6 s before is the cable out. And when the
+// charger stops, the voltage held at FULL_MV (4140) or more is it full, less the cable gone while it charged.
+void check_cable() {
+    static int was = -1;  // on the cable at the last look; -1: not looked yet
+    static uint32_t out_at = 0, moment_at = 0;
+    static bool full_seen = false;
+    constexpr int WIN = 16, RECENT = 3, DROP_MV = 12, FULL_MV = 4140;
+    static int win[WIN], wn = 0;   // readings since the charger stopped (on the cable): the last WIN of them
+    static bool from_charge = false;  // and it had been charging
+    const uint32_t now = now_ms();
+    if (board::battery_percent() < 0) return;  // no battery to charge
+    const bool chg = board::charging();
+    bool on;
+    if (was < 0) {
+        on = board::on_cable();
+        wn = 0, from_charge = false;
+    } else if (chg) {
+        on = true;
+        wn = 0, from_charge = true;
+    } else if (!was) {
+        on = false;
+    } else {
+        win[wn % WIN] = board::battery_mv_now();
+        wn++;
+        int recent = 0;
+        for (int k = 1; k <= std::min(wn, RECENT); k++) recent += win[(wn - k) % WIN];
+        recent /= std::min(wn, RECENT);
+        if (wn < (from_charge ? RECENT : RECENT + 1)) {
+            on = true;  // too soon to tell (the drop needs a reading before the recent ones)
+        } else if (from_charge && wn == RECENT) {
+            on = recent >= FULL_MV;  // the charger stopped: full, or the cable came out
+        } else {
+            int base = 0;
+            for (int k = RECENT + 1; k <= std::min(wn, WIN); k++) base = std::max(base, win[(wn - k) % WIN]);
+            on = recent >= base - DROP_MV;
+        }
+    }
+    const bool full = on && !chg && board::battery_percent() >= 100;
+    if (was < 0) {
+        was = on;
+        full_seen = full;
+        return;
+    }
+    const bool quiet = now - moment_at < 3000;
+    if (on && !was) {
+        if (out_at) {
+            out_at = 0;  // back in before it counted as out
+        } else if (!quiet) {
+            moment_at = now;
+            full_seen = full;
+            cable_moment(ui::Charge::Plug, audio::Earcon::Plug, "in");
+        }
+    } else if (!on && was) {
+        out_at = now ? now : 1;
+    }
+    if (out_at && !on && now - out_at >= 700) {
+        out_at = 0;
+        full_seen = false;
+        if (!quiet) {
+            moment_at = now;
+            cable_moment(ui::Charge::Unplug, audio::Earcon::Unplug, "out");
+        }
+    }
+    if (full && !full_seen && !quiet) {
+        full_seen = true;
+        moment_at = now;
+        cable_moment(ui::Charge::Full, audio::Earcon::Full, "the battery is full");
+    }
+    was = on;
+}
+
 void update_levels() {
     ui::Levels lv;
     lv.wifi = wifi_level();
@@ -2223,7 +2312,11 @@ void tick() {
 
     // The levels on screen: the battery, the cable, the signal, and connecting turning into lost after
     // WIFI_GIVE_UP_MS without any network event.
-    static uint32_t levels_checked = 0;
+    static uint32_t levels_checked = 0, cable_checked = 0;
+    if (!s_dozing && now - cable_checked >= 200) {
+        cable_checked = now;
+        check_cable();
+    }
     if (!s_dozing && now - levels_checked >= 1000) {
         levels_checked = now;
         update_levels();

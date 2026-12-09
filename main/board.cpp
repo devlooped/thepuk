@@ -892,6 +892,7 @@ void set_ref_gain(int db) {
 }
 
 int battery_mv() { return s_batt_mv.load(); }
+int battery_mv_now() { return read_battery_mv(); }
 
 bool charging() { return gpio_get_level(PIN_CHARGE) == 0; }
 bool on_cable() { return charging() || s_batt_full.load(); }

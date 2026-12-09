@@ -249,6 +249,12 @@ void woke() {
     refresh();
 }
 
+void glance_off() {
+    if (!s_glancing) return;
+    s_glancing = false;
+    refresh();
+}
+
 }  // namespace status
 
 namespace ui {

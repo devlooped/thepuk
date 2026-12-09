@@ -138,6 +138,10 @@ struct PagePose {
     double t;
     bool still;
     int slot = -1;  // optional cache slot for the rendered avatar pose
+    // The cable's moment (ui::charge; ui::SceneView says the same to a scene): the face lit from inside, 0 .. 1
+    // (halfway to white at 1), below the line `fill` of the way up it (0 its bottom, 1 its top). cx, cy and size
+    // already have its shake.
+    float lit = 0, fill = 1;
 };
 
 struct PageRenderer {

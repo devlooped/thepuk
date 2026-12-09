@@ -25,6 +25,7 @@
 #include "src/misc/lv_area_private.h"       // lv_area_intersect
 #include "posed.h"
 #include "ui_parts.h"
+#include "charge.h"
 
 namespace {
 
@@ -457,6 +458,10 @@ Pose pose_for(int idx) {
         p.size = lerp(p.size, cr ? W * ui::DISC_DIAL / cr->extent : DIAL_BODY, p.dial);
     }
     if (active) p.size *= (1.0f + PULSE_GROW * tap_pulse()) * (1.0f - ui::PRESS_SQUEEZE * face_press());
+    if (active) {  // the cable's moment (ui::charge): lightning shakes it
+        const charge::Fx f = charge::fx();
+        p.cx += f.dx, p.cy += f.dy, p.size *= 1 + f.grow;
+    }
     p.look_x = a.look_x;
     p.look_y = a.look_y;
     p.blink = a.blink;
@@ -487,12 +492,46 @@ lv_area_t avatar_bounds(int idx, const Pose& p) {
     return a;
 }
 
+// The cable's moment lights the face from inside (charge::Fx lit, fill): its body drawn again over it, turned toward
+// white (halfway at lit 1), below the line fill of the way up it; a picture, a white disc over it.
+void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
+    const charge::Fx f = charge::fx();
+    if (f.lit < 0.01f || p.size < 1) return;
+    const float r = p.size * 0.6f, front = p.cy + r - f.fill * 2 * r;
+    paint::Painter pp{layer};
+    const lv_area_t old = pp.clip(0, front, W, H);
+    const lv_opa_t opa = (lv_opa_t)(127 * std::min(1.0f, f.lit));
+    if (pp.mute) {
+    } else if (photos::get(m.agent)) {
+        pp.disc(p.cx, p.cy, p.size * 0.5f, 0xFFFFFF, opa);
+    } else if (const lv_image_dsc_t* img = shapes::body(m.shape, m.color)) {
+        const int n = shapes::IMG_SIZE;
+        lv_draw_image_dsc_t d;
+        lv_draw_image_dsc_init(&d);
+        d.src = img;
+        d.scale_x = d.scale_y = (int32_t)(p.size * shapes::span(m.shape) / n * 256.0f + 0.5f);
+        if (std::fabs(rot) > 0.3f) d.rotation = (int32_t)(rot * 10.0f);
+        d.pivot.x = d.pivot.y = n / 2;
+        d.recolor = lv_color_white();
+        d.recolor_opa = opa;
+        d.antialias = 1;
+        lv_area_t a;
+        a.x1 = (int32_t)lroundf(p.cx) - n / 2;
+        a.y1 = (int32_t)lroundf(p.cy) - n / 2;
+        a.x2 = a.x1 + n - 1;
+        a.y2 = a.y1 + n - 1;
+        lv_draw_image(layer, &d, &a);
+    }
+    pp.unclip(old);
+}
+
 void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int slot) {
     float rot = m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
     const bool photo = photos::get(m.agent) != nullptr;
     if (p.think <= 0.001f) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
         draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER, slot);
+        if (slot == s_page * 2) light_face(layer, m, p, rot);  // under the eyes
         draw_eyes(layer, m, p.cx, p.cy, p.size, rot, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
         return;
     }
@@ -562,6 +601,10 @@ ext::PagePose custom_pose(int idx, const Pose& p) {
     q.t = s_anim_ms / 1000.0;
     q.still = s_still && q.face == ui::Face::Idle;
     q.slot = idx * 2;
+    if (active) {
+        const charge::Fx f = charge::fx();
+        q.lit = f.lit, q.fill = f.fill;
+    }
     return q;
 }
 
@@ -835,10 +878,14 @@ ui::SceneView scene_view() {
     v.moving = shade::moving() || press_moving();
     v.pulse = tap_pulse();
     v.press = face_press();
+    const charge::Fx f = charge::fx();
+    v.jolt_x = f.dx, v.jolt_y = f.dy, v.jolt_grow = f.grow, v.lit = f.lit, v.fill = f.fill;
+    v.moving = v.moving || charge::moving();
     return v;
 }
 ui::SceneView idle_scene_view() {
     ui::SceneView v{};
+    v.fill = 1;
     v.face = ui::Face::Idle;
     v.now_ms = lv_tick_get();
     v.levels = &status::levels();
@@ -899,7 +946,7 @@ lv_color_t hud_color(ui::Face f = s_face) { return hex(HUD_PAL[(int)f].ring); }
 float core_radius(bool active = true) {
     if (!active) return HUD_CORE_R;
     return HUD_CORE_R * (1.0f + s_h.level * (s_face == ui::Face::Speak ? 0.07f : 0.04f) + PULSE_GROW * tap_pulse()) *
-           (1.0f - ui::PRESS_SQUEEZE * face_press());
+           (1.0f - ui::PRESS_SQUEEZE * face_press()) * (1.0f + charge::fx().grow);
 }
 
 // An arc centred on radius r (LVGL's radius is the outer edge). Angles: 0 = 3 o'clock, clockwise.
@@ -1266,6 +1313,10 @@ void hud_draw_cb(lv_event_t* e) {
     draw_oval(layer, cx, cy, cr * 1.6f, cr * 1.6f, col,
               (lv_opa_t)std::clamp(14.0f + 30.0f * active + 90.0f * h_level, 0.0f, 255.0f));
     hud_arc(layer, cx, cy, cr, 3, 0, 360, col, (lv_opa_t)(active ? 255 : 150));
+    if (is_cur) {  // the cable's moment lights it from inside
+        const charge::Fx f = charge::fx();
+        ui::charge_light(layer, cx, cy, cr, f.lit, f.fill);
+    }
 
     if (rest <= 0) return;  // the dial's: only the band and the core are the HUD's
 
@@ -1397,6 +1448,11 @@ void hud_tick() {
         s_h.drawn_core = core_radius();
         lv_obj_invalidate(hud);
         return;
+    }
+    if (charge::moving()) {  // the cable's moment shakes the core: what it covers, now and a frame ago
+        const float cr = core_radius();
+        hud_invalidate_box(HUD_CX, HUD_CY, std::max(cr, s_h.drawn_core) + 13);
+        s_h.drawn_core = cr;
     }
     if (s_face == ui::Face::Think) {
         if (now - s_h.chase_at >= (uint32_t)HUD_CHASE_MS) {
@@ -1657,6 +1713,7 @@ void reset_anim() {
 // the puck that was a face drawn 19 times a second, all of the screen's task, for some 10 that differ.
 uint32_t s_rest_look = 0;
 bool rest_unchanged() {
+    if (charge::moving()) return false;  // the cable's moment: the face moves and lights, whatever its look says
     if (s_face != ui::Face::Idle || s_a.think > 0 || sending() || s_page >= (int)s_pages.size()) {
         s_rest_look = 0;
         return false;
@@ -2111,6 +2168,7 @@ void tick_cb(lv_timer_t*) {
     shade::tick();
     wizard::tick();
     status::tick();
+    charge::tick();
     tutorial::tick();
     lockscreen::tick();
     update_page_hint();
@@ -2696,6 +2754,24 @@ const CustomScene* disc_scene() {
     return c && c->disc_r ? c : nullptr;
 }
 bool tab_home() { return !cur_jarvis(); }
+
+// For the cable's moment (charge.h): the face it strikes, without the shake (the bot page's, the HUD's core, or where
+// the provider's scene says its middle is), and whether it may show.
+Spot avatar_spot() {
+    if (cur_jarvis()) return {(float)HUD_CX, (float)HUD_CY, HUD_CORE_R, HUD_PAL[0].ring};
+    if (const CustomScene* c = cur_custom()) {
+        const float r = c->avatar_r > 0 ? c->avatar_r : c->disc_r > 0 ? c->disc_r : 120;
+        return {(float)c->avatar_x, (float)c->avatar_y, r, c->accent ? c->accent : paint::VIOLET};
+    }
+    if (s_page >= (int)s_pages.size()) return {(float)W / 2, (float)H / 2, 100, paint::VIOLET};
+    const Pose p = pose_for(s_page);
+    const charge::Fx f = charge::fx();
+    return {p.cx - f.dx, p.cy - f.dy, p.size * 0.5f / (1 + f.grow), s_pages[s_page].color};
+}
+bool home_clear() {
+    return !s_dimmed && !s_call_live && !s_scrolling && !shade::shown() && !wizard::shown() && !tutorial::shown() &&
+           !lock_shown();
+}
 bool hint_shown() { return s_want_status; }
 bool mic_off() { return s_mic_off; }
 bool in_conversation() { return s_call_live; }
@@ -2866,6 +2942,7 @@ void init(const Callbacks& cb) {
     lv_obj_add_event_cb(s_hold, hold_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
 
     status::init(scr);    // over the home screens
+    charge::init(scr);    // the cable's lightning: over them and the tab
     tutorial::init(scr);  // over them and the status
     shade::init(scr);     // over all of those: a lesson pulls it down
     wizard::init(scr);  // over all of it

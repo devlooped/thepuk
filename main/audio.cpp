@@ -386,26 +386,49 @@ std::atomic<uint32_t> s_earcons{0};
 
 void earcon(Earcon e) {
     if (s_paused.load()) resume();
-    // Each a note or two: from f0 to f1 Hz over ms, then gap ms of silence. A tick is short and decays at once.
+    // Each a note or a few: from f0 to f1 Hz over ms, then gap ms of silence. env: Lin rises over its first tenth and
+    // falls to the end; Bell rises in 4% and dies away; Click (the tick) dies away at once; Crackle is noise that dies
+    // away, the cable's spark.
+    enum class Env : uint8_t { Lin, Bell, Click, Crackle };
     struct Note {
         float f0, f1;
         int ms, gap;
+        Env env;
     };
-    static const Note start[] = {{660, 990, 120, 0}}, end[] = {{880, 587, 120, 0}},
-                      error[] = {{330, 330, 110, 40}, {220, 220, 150, 0}}, tick[] = {{1600, 1600, 18, 0}};
-    const Note* notes = e == Earcon::Start ? start : e == Earcon::End ? end : e == Earcon::Error ? error : tick;
-    const int n = e == Earcon::Error ? 2 : 1;
-    constexpr size_t MAX = RATE * 30 / 100;  // 300 ms, the longest (Error's)
+    static const Note start[] = {{660, 990, 120, 0, Env::Lin}}, end[] = {{880, 587, 120, 0, Env::Lin}},
+                      error[] = {{330, 330, 110, 40, Env::Lin}, {220, 220, 150, 0, Env::Lin}},
+                      tick[] = {{1600, 1600, 18, 0, Env::Click}},
+                      plug[] = {{0, 0, 30, 20, Env::Crackle}, {988, 988, 90, 10, Env::Bell}, {1480, 1480, 200, 0, Env::Bell}},
+                      unplug[] = {{1480, 1480, 90, 10, Env::Bell}, {988, 988, 180, 0, Env::Bell}},
+                      full[] = {{988, 988, 80, 10, Env::Bell}, {1480, 1480, 80, 10, Env::Bell}, {1976, 1976, 220, 0, Env::Bell}};
+    struct Tune {
+        const Note* notes;
+        int n;
+    };
+    const Tune tunes[] = {{start, 1}, {end, 1}, {error, 2}, {tick, 1}, {plug, 3}, {unplug, 2}, {full, 3}};
+    const Tune& tune = tunes[(int)e];
+    constexpr size_t MAX = RATE * 45 / 100;  // 450 ms, the longest (Full's)
     EXT_RAM_BSS_ATTR static int16_t tone[MAX];  // in PSRAM where the build allows it (internal RAM is scarce)
     size_t len = 0;
-    for (int k = 0; k < n; k++) {
-        const Note& nt = notes[k];
+    uint32_t noise = 12345;
+    for (int k = 0; k < tune.n; k++) {
+        const Note& nt = tune.notes[k];
         const size_t N = std::min((size_t)(RATE * nt.ms / 1000), MAX - len);
         float phase = 0;
         for (size_t i = 0; i < N; i++) {
-            const float t = (float)i / N, f = nt.f0 + (nt.f1 - nt.f0) * t;
+            const float t = (float)i / N;
+            if (nt.env == Env::Crackle) {
+                noise = noise * 1103515245u + 12345u;
+                const float v = (float)(int16_t)(noise >> 16) / 32768.0f;
+                tone[len++] = (int16_t)(v * std::exp(-6.0f * t) * 6000.0f);
+                continue;
+            }
+            const float f = nt.f0 + (nt.f1 - nt.f0) * t;
             phase += 2.0f * (float)M_PI * f / RATE;
-            const float env = e == Earcon::Tick ? std::exp(-5.0f * t) : t < 0.1f ? t / 0.1f : (1.0f - t) / 0.9f;
+            const float env = nt.env == Env::Click  ? std::exp(-5.0f * t)
+                              : nt.env == Env::Bell ? (t < 0.04f ? t / 0.04f : std::exp(-4.2f * (t - 0.04f)))
+                              : t < 0.1f        ? t / 0.1f
+                                                : (1.0f - t) / 0.9f;
             tone[len++] = (int16_t)(std::sin(phase) * env * 5000.0f);
         }
         for (size_t i = 0; i < (size_t)(RATE * nt.gap / 1000) && len < MAX; i++) tone[len++] = 0;
