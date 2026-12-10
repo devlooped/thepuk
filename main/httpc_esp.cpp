@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "httpc.h"
+#include "net.h"
 
 static const char* TAG = "httpc";
 
@@ -51,6 +52,11 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
     Response local;
     if (!resp) resp = &local;
     *resp = Response{};
+    // Before net::start() a socket would be an assert in lwIP: a failed request instead, which its caller retries.
+    if (!net::started()) {
+        ESP_LOGW(TAG, "the network isn't started yet: %s", for_log(req.url).c_str());
+        return -1;
+    }
 
     esp_http_client_config_t cfg = {};
     cfg.url = req.url.c_str();

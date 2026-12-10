@@ -31,6 +31,9 @@ bool setup_mode();
 // A network was provisioned externally: setup mode ends as soon as the puck has joined.
 void setup_done();
 bool connected();
+// net::start() has set up the network stack. Before it, opening a socket is an assert in lwIP rather than an error,
+// so httpc and ws fail a request made that early (a task started before the network) instead of making it.
+bool started();
 int ap_clients();            // phones joined to the setup hotspot
 int rssi();                  // Wi-Fi signal in dBm while joined, 0 if unknown
 int rssi_avg();              // the same, averaged over the last ~20 s

@@ -38,6 +38,7 @@ esp_netif_t* s_ap = nullptr;
 esp_timer_handle_t s_setup_timer = nullptr;
 esp_timer_handle_t s_reboot_timer = nullptr;
 esp_timer_handle_t s_setup_join_timer = nullptr;  // join_from_setup, once the page's reply has gone out
+std::atomic<bool> s_started{false};    // the network stack is up (net::started())
 std::atomic<bool> s_connected{false};
 std::atomic<int> s_ap_clients{0};  // phones joined to the setup hotspot
 std::atomic<int> s_rssi{0};        // last signal reading while joined, dBm (0: unknown)
@@ -824,6 +825,7 @@ void start(bool setup, const Callbacks& cb) {
     apply_timezone(settings::get().tz);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+    s_started = true;  // lwIP's task and the event loop: sockets can be opened from here on
     s_sta = esp_netif_create_default_wifi_sta();
     s_ap = esp_netif_create_default_wifi_ap();
     esp_netif_set_hostname(s_sta, "thepuk");
@@ -929,6 +931,7 @@ bool setup_mode() { return s_setup; }
 void setup_done() {
     if (s_setup) s_setup_auto = true;  // the Wi-Fi task closes the hotspot once a network has joined
 }
+bool started() { return s_started; }
 bool connected() { return s_connected; }
 int ap_clients() { return s_ap_clients; }
 int rssi() { return s_connected ? s_rssi.load() : 0; }

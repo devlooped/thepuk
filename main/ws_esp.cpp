@@ -17,6 +17,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "net.h"
 #include "sdkconfig.h"
 #include "util.h"
 #include "ws.h"
@@ -338,6 +339,12 @@ static void free_transports(Client* c, bool keep) {
 
 
 Client* open(const Options& opt, OnText on_text, OnClose on_close, std::string* err) {
+    // Before net::start() a socket would be an assert in lwIP: a failed open instead, which its caller retries.
+    if (!net::started()) {
+        ESP_LOGW(TAG, "the network isn't started yet");
+        if (err) *err = "the network isn't started yet";
+        return nullptr;
+    }
     Client* c = new Client;
     c->on_text = std::move(on_text);
     c->on_close = std::move(on_close);
