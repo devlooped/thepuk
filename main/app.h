@@ -92,7 +92,8 @@ struct CallCheck {
     std::string assistant;  // its id
     std::string bot;        // the bot the call was with
 };
-CallCheck check_call(uint32_t timeout_ms = 20000);
+// waiting(true) when it waits for the bots to sync first (no bot yet), waiting(false) once that wait is over.
+CallCheck check_call(uint32_t timeout_ms = 20000, const std::function<void(bool)>& waiting = nullptr);
 
 // Programmatic control & inspection.
 struct StatusSnapshot {

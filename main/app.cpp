@@ -3081,12 +3081,12 @@ void run_on_app(const std::function<void()>& fn) { ::run_on_app(fn); }
 
 void request_sync() { s_sync_wanted = true; }  // the app's next tick syncs, once no other sync runs
 
-CallCheck check_call(uint32_t timeout_ms) {
+CallCheck check_call(uint32_t timeout_ms, const std::function<void(bool)>& waiting) {
     CallCheck r;
     uint32_t id = 0;
     // No bot yet while the bots sync (right after a sign-in or a restart): the check waits for that sync, and when it
     // ends with none, syncs once more, rather than say there's no bot before the list is in.
-    bool resynced = false;
+    bool resynced = false, waited = false;
     for (const uint32_t t0 = now_ms(); now_ms() - t0 < 25000; vTaskDelay(pdMS_TO_TICKS(200))) {
         bool wait = false;
         ::run_on_app([&] {
@@ -3097,7 +3097,10 @@ CallCheck check_call(uint32_t timeout_ms) {
             else if (!resynced) resynced = wait = true, request_sync();
         });
         if (!wait) break;
+        if (!waited && waiting) waiting(true);
+        waited = true;
     }
+    if (waited && waiting) waiting(false);
     ::run_on_app([&] {
         if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
         provider::Provider& p = provider::active();
