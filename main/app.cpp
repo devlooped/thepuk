@@ -944,11 +944,13 @@ void update_steps();
 
 void refresh_notice() {
     if (s_notice == Notice::Steps) return;  // they stand in for the setup QRs (update_steps)
+    // A busy screen stays until whoever put it up takes it down (show_busy_notice(false)): the setup QR waits under it,
+    // and comes when it goes, if setup mode is still on.
+    if (s_notice == Notice::Busy) return;
     Notice want = Notice::None;
     // The hotspot's QR: offline in setup mode; on Wi-Fi, while it is up (joined meanwhile, or asked for there:
     // app::show_hotspot_qr), until a tap puts it away or the hotspot closes.
     if (net::setup_mode() && (!net::connected() || s_notice == Notice::Setup)) want = Notice::Setup;
-    if (want == Notice::None && s_notice == Notice::Busy) return;  // cleared explicitly by the extension
     if (want == Notice::None && s_notice == Notice::Page) return;  // closed by a tap, or settled
     if (want == Notice::None && s_notice == Notice::Question) return;  // until it is answered
     if (want == Notice::None) {
