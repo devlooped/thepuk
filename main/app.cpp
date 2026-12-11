@@ -3084,6 +3084,20 @@ void request_sync() { s_sync_wanted = true; }  // the app's next tick syncs, onc
 CallCheck check_call(uint32_t timeout_ms) {
     CallCheck r;
     uint32_t id = 0;
+    // No bot yet while the bots sync (right after a sign-in or a restart): the check waits for that sync, and when it
+    // ends with none, syncs once more, rather than say there's no bot before the list is in.
+    bool resynced = false;
+    for (const uint32_t t0 = now_ms(); now_ms() - t0 < 25000; vTaskDelay(pdMS_TO_TICKS(200))) {
+        bool wait = false;
+        ::run_on_app([&] {
+            if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
+            provider::Provider& p = provider::active();
+            if (have_bot() || !net::connected() || !allowed(p) || !linked(p)) return;
+            if (s_syncing.load() || !s_sync_started || s_sync_wanted.load() || s_pending_roster) wait = true;
+            else if (!resynced) resynced = wait = true, request_sync();
+        });
+        if (!wait) break;
+    }
     ::run_on_app([&] {
         if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
         provider::Provider& p = provider::active();
