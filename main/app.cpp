@@ -3056,6 +3056,9 @@ void start(bool setup_mode) {
     rebuild_home(true);
     update_levels();  // and what the quick panel shows
     if (lock_enabled()) lock_now("at start");
+    // A setup an extension drives across a restart (an update over the cable): its steps from the first frame, not the
+    // home screen for the moment until the first tick asks for them.
+    update_steps();
 
     botlink::init(bl_handler);
     audio::set_mic_sink(mic_sink, nullptr);
