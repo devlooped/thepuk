@@ -123,6 +123,8 @@ std::vector<Bot>* s_pending_roster = nullptr;
 provider::Provider* s_pending_prov = nullptr;  // whose bots s_pending_roster holds
 bool s_sync_started = false;
 std::atomic<bool> s_sync_wanted{false};  // app::request_sync(): sync the active assistant again
+// Assistants whose bots wait for their sync (app task): a sign-in that signed in more than one. One sync runs at a time.
+std::vector<provider::Provider*> s_sync_queue;
 
 uint32_t s_layout_reset_at = 0, s_status_hide_at = 0;
 // An error waits to be read: it stays until the next touch or ERROR_MS (s_error_at: when it came up; 0: none showing),
@@ -2390,6 +2392,16 @@ void tick() {
         s_synced_providers.insert(provider::active().id());
         start_sync();
     }
+    // An assistant another's sign-in signed in (they share the account): its bots, once no other sync runs.
+    if (!s_sync_queue.empty() && !s_syncing.load() && net::connected()) {
+        provider::Provider* q = s_sync_queue.front();
+        s_sync_queue.erase(s_sync_queue.begin());
+        if (q->linked()) {
+            if (q == &provider::active()) s_sync_started = true;
+            s_synced_providers.insert(q->id());
+            start_sync(q);
+        }
+    }
     ext::gate_tick(s_phase == Phase::Idle, s_call_open.load(), net::connected());
     // The window counts from when the voice call is up and set up: on a slow link setup took longer than the
     // window, the puck stopped listening before the call could hear anything, and nothing was ever sent.
@@ -2757,11 +2769,29 @@ struct SignIn {
     std::function<void(provider::Link&)> done;  // signed in (app task): keeps it, and what follows from it
 };
 
+// Assistants that share an account: signing in to one signs in the others, and their bots sync too, each in its turn
+// (app task). signed_out_besides() before p's sign-in is kept, sync_signed_in_with() after it.
+std::vector<provider::Provider*> signed_out_besides(provider::Provider& p) {
+    std::vector<provider::Provider*> out;
+    for (provider::Provider* q : provider::all())
+        if (q != &p && !q->linked()) out.push_back(q);
+    return out;
+}
+
+void sync_signed_in_with(const std::vector<provider::Provider*>& were_out) {
+    for (provider::Provider* q : were_out) {
+        if (!q->linked() || std::find(s_sync_queue.begin(), s_sync_queue.end(), q) != s_sync_queue.end()) continue;
+        ESP_LOGI(TAG, "%s is signed in too: its bots sync next", q->name());
+        s_sync_queue.push_back(q);
+    }
+}
+
 SignIn sign_in_of(provider::Provider& p) {
     return {p.id(), p.name(),
             [&p](provider::Link* l) { return p.link_begin(l); },
             [&p](provider::Link& l, const std::function<bool()>& go) { return p.link_wait(l, go); },
             [&p](provider::Link& l) {
+                const std::vector<provider::Provider*> were_out = signed_out_besides(p);
                 p.link_store(l);
                 settle_setup_qr();
                 settle_in_use();
@@ -2769,6 +2799,7 @@ SignIn sign_in_of(provider::Provider& p) {
                 if (&p == &provider::active()) s_sync_started = true;
                 s_synced_providers.insert(p.id());
                 start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
+                sync_signed_in_with(were_out);
             }};
 }
 
@@ -2850,6 +2881,8 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
     if (action == "paste") {  // something pasted on the setup page (link_with_paste, or after link_email)
         ++s_login_gen;
         std::string why;
+        std::vector<provider::Provider*> were_out;
+        run_on_app([&] { were_out = signed_out_besides(p); });
         if (!(p.link_with_paste() || p.link_with_email()) || !p.link_paste(value, &why)) {  // blocking: checks it
             if (!p.link_with_email()) set_login(p, "failed");  // by email: the code step stays, to try again
             *err = why.empty() ? "sign-in failed" : why;
@@ -2863,6 +2896,7 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
             if (&p == &provider::active()) s_sync_started = true;
             s_synced_providers.insert(p.id());
             start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
+            sync_signed_in_with(were_out);
             set_status(std::string(p.name()) + " linked", 4000);
         });
         return true;
