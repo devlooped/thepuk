@@ -62,6 +62,9 @@ const Def DEFS[] = {
     {ui::Setting::Words, "Show words", Icon::Words, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Interrupt, "Interrupt by voice", Icon::Mic, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Sounds, "Sounds", Icon::Note, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    // Alive (ui.h set_alive): the bot does small things by itself; and its sounds for them, under Sounds.
+    {ui::Setting::Alive, "Alive", Icon::Spark, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    {ui::Setting::AliveSounds, "Alive sounds", Icon::Note, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Voice, "Voice", Icon::Voice, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::SetupPage, "Setup page", Icon::Qr, Kind::Action, VIOLET, 0, 0, 0, "Show QR"},
     // Optional extension action page (labels supplied in SettingsView::extra_*).
@@ -205,6 +208,8 @@ int get(ui::Setting s) {
         case ui::Setting::Words: return s_v.words;
         case ui::Setting::Interrupt: return s_v.interrupt;
         case ui::Setting::Sounds: return s_v.sounds;
+        case ui::Setting::Alive: return s_v.alive;
+        case ui::Setting::AliveSounds: return s_v.alive_sounds;
         default: return 0;
     }
 }
@@ -221,6 +226,8 @@ void put(ui::SettingsView& v, ui::Setting s, int x) {
         case ui::Setting::Words: v.words = x != 0; break;
         case ui::Setting::Interrupt: v.interrupt = x != 0; break;
         case ui::Setting::Sounds: v.sounds = x != 0; break;
+        case ui::Setting::Alive: v.alive = x != 0; break;
+        case ui::Setting::AliveSounds: v.alive_sounds = x != 0; break;
         default: break;
     }
 }

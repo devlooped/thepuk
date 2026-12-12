@@ -28,6 +28,10 @@ struct Settings {
     // Short sounds (audio::Earcon): a conversation's end, an error, the microphone off or on, a PIN key. The chime that
     // starts a conversation plays either way: it says the puck listens.
     bool sounds = true;
+    // Alive (ui/alive.cpp): the bot does small things by itself (it knocks on the glass, hums, a bot next door peeks in,
+    // it dreams while asleep on the cable), and its own quiet sounds, under Sounds. Only where ext::alive_allowed().
+    bool alive = true;
+    bool alive_sounds = true;
     // Minutes without a touch or a conversation (0 = never): light sleep (screen off, still on Wi-Fi, a tap
     // wakes it at once), then deep sleep (off but for the wake-up; a tap or BOOT restarts it in a few seconds).
     int light_sleep_min = 10;

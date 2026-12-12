@@ -107,6 +107,9 @@ bool handle_extra_account_action(const char* id, const std::string& action, cons
 bool steps_wanted(ui::Steps* out);
 // The first minutes' tutorial (ui::start_tutorial) waits while this is true: the extension's own setup is under way.
 bool hold_tutorial();
+// Alive (ui/alive.cpp, settings::Settings::alive): whether this puck may do small things by itself, and show the
+// settings for it. false: never, and the settings Alive and Alive sounds don't show. Asked on the app task.
+bool alive_allowed();
 
 // ---- Optional remote setup QR ----
 bool setup_qr_show(const std::string& title, const std::string& body, const std::string& url,

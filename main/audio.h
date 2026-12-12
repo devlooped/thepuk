@@ -50,6 +50,16 @@ void idle_tick();  // call periodically when idle to pause codecs after a short 
 // only where nobody talks.
 enum class Earcon { Start, End, Error, Tick, Plug, Unplug, Full };
 void earcon(Earcon e);
+// A tune of its own, played as an earcon is (at most 450 ms of it): each note from f0 to f1 Hz over ms, then gap ms of
+// silence. Lin rises over its first tenth and falls to the end; Bell rises in 4% and dies away; Click dies away at
+// once; Crackle is noise that dies away; Soft swells and fades, as a hum. gain: of an earcon's loudness.
+enum class Env : uint8_t { Lin, Bell, Click, Crackle, Soft };
+struct Note {
+    float f0, f1;
+    int ms, gap;
+    Env env;
+};
+void tune(const Note* notes, int n, float gain = 1);
 uint32_t earcons();  // how many have played since the start (the simulator's UI scripts count them)
 
 }  // namespace audio

@@ -26,6 +26,7 @@
 #include "posed.h"
 #include "ui_parts.h"
 #include "charge.h"
+#include "alive.h"
 
 namespace {
 
@@ -240,6 +241,7 @@ struct Pose {
     float send;  // >= 0: the dots are outlines filling up as the upload goes (no pulse)
     bool think_exit;
     float lay;
+    float tilt;  // alive turns it, degrees
 };
 
 // A bot's custom picture: a round image about the size of a round body, in a ring of its colour. No eyes and no tilt
@@ -462,9 +464,11 @@ Pose pose_for(int idx) {
         const charge::Fx f = charge::fx();
         p.cx += f.dx, p.cy += f.dy, p.size *= 1 + f.grow;
     }
-    p.look_x = a.look_x;
-    p.look_y = a.look_y;
-    p.blink = a.blink;
+    const alive::Fx al = active ? alive::fx() : alive::Fx{};  // what it does by itself (ui::set_alive)
+    p.cx += al.dx, p.cy += al.dy, p.size *= 1 + al.grow, p.tilt = al.tilt;
+    p.look_x = lerp(a.look_x, al.lx, al.look);
+    p.look_y = lerp(a.look_y, al.ly, al.look);
+    p.blink = std::max(a.blink, al.shut);
     p.level = a.level;
     p.think = a.think;
     p.think_exit = a.think_exit;
@@ -526,7 +530,7 @@ void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
 }
 
 void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int slot) {
-    float rot = m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
+    float rot = m.tilt + p.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
     const bool photo = photos::get(m.agent) != nullptr;
     if (p.think <= 0.001f) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
@@ -1714,6 +1718,7 @@ void reset_anim() {
 uint32_t s_rest_look = 0;
 bool rest_unchanged() {
     if (charge::moving()) return false;  // the cable's moment: the face moves and lights, whatever its look says
+    if (alive::moving()) return false;   // and what it does by itself
     if (s_face != ui::Face::Idle || s_a.think > 0 || sending() || s_page >= (int)s_pages.size()) {
         s_rest_look = 0;
         return false;
@@ -2169,6 +2174,7 @@ void tick_cb(lv_timer_t*) {
     wizard::tick();
     status::tick();
     charge::tick();
+    alive::tick();
     tutorial::tick();
     lockscreen::tick();
     update_page_hint();
@@ -2180,8 +2186,9 @@ void tick_cb(lv_timer_t*) {
     if (s_face == ui::Face::Idle) ready_neighbours();
     if (cur_scene() == ui::Scene::Custom) return;  // the provider's scene has its own timer (sync_custom_timer)
     if (s_dimmed && s_face == ui::Face::Idle && s_layout == ui::Layout::Brief && s_a.lay == 0 && s_a.think == 0 &&
-        !sending())
-        return;  // dimmed and at rest: freeze idle animations to avoid display DMA and CPU wakeups
+        !sending() && !alive::moving())
+        return;  // dimmed and at rest: freeze idle animations to avoid display DMA and CPU wakeups (alive's hum and
+                 // dreams move on)
     if (cur_scene() == ui::Scene::Jarvis) {
         hud_tick();
         return;
@@ -2322,13 +2329,17 @@ void tile_event_cb(lv_event_t* e) {
             s_pull = Pull{};
             lv_indev_wait_release(lv_indev_active());
             if (s_cb.on_tap) s_cb.on_tap();
-        } else pull_press(p);
+        } else {
+            alive::pressed();
+            pull_press(p);
+        }
         return;
     }
     if (code == LV_EVENT_PRESSING) return pull_move(p);
     if (code == LV_EVENT_SHORT_CLICKED) {
         pull_move(p);  // where it lifted counts too
         if (s_pull.moved >= TAP_SLOP) return;
+        if (alive::tapped()) return;  // it was knocking or humming: the tap was for that, not a conversation
         if (s_pull.tap) shade::open();
         else if (s_cb.on_tap) s_cb.on_tap();
         return;
@@ -2515,6 +2526,7 @@ void pages_settled() {
         s_status_text.clear();
         show_status();
         if (s_cb.on_page) s_cb.on_page(idx);
+        alive::settled(idx);
     } else {
         leave_unused_customs(cur_custom());
     }
@@ -2772,6 +2784,12 @@ bool home_clear() {
     return !s_dimmed && !s_call_live && !s_scrolling && !shade::shown() && !wizard::shown() && !tutorial::shown() &&
            !lock_shown();
 }
+bool home_quiet() {
+    return !s_still && !s_call_live && !s_scrolling && !shade::shown() && !wizard::shown() && !tutorial::shown() &&
+           !lock_shown() && !s_notice && !s_standby && cur_scene() == ui::Scene::Bots && s_face == ui::Face::Idle &&
+           s_layout == ui::Layout::Brief && s_page < (int)s_pages.size() && !charge::moving();
+}
+bool screen_dimmed() { return s_dimmed; }
 bool hint_shown() { return s_want_status; }
 bool mic_off() { return s_mic_off; }
 bool in_conversation() { return s_call_live; }
@@ -2943,6 +2961,7 @@ void init(const Callbacks& cb) {
 
     status::init(scr);    // over the home screens
     charge::init(scr);    // the cable's lightning: over them and the tab
+    alive::init(scr);     // what the bot does by itself: over them too
     tutorial::init(scr);  // over them and the status
     shade::init(scr);     // over all of those: a lesson pulls it down
     wizard::init(scr);  // over all of it
@@ -3305,7 +3324,7 @@ bool back() {
     return true;
 }
 
-void woke() {
+void woke(bool glance) {
     s_dimmed = false;
     if (s_custom_timer) lv_timer_resume(s_custom_timer);
     pages_follow();
@@ -3316,8 +3335,11 @@ void woke() {
     lockscreen::asleep(false);
     show_standby(false);
     s_woke_at = lv_tick_get();
-    status::woke();
-    show_page_hint();
+    if (glance) {
+        status::woke();
+        show_page_hint();
+    }
+    alive::woke(glance);
 }
 
 void show_standby(bool on) {
@@ -3351,6 +3373,7 @@ void dimmed() {
     shade::close(false);
     wizard::close();
     tutorial::dimmed();
+    alive::dimmed();
 }
 
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,

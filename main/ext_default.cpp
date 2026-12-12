@@ -39,6 +39,7 @@ void on_conversation(Conversation) {}
 void on_answer(int, bool) {}
 bool steps_wanted(ui::Steps*) { return false; }
 bool hold_tutorial() { return false; }
+bool alive_allowed() { return true; }
 
 bool touch_override(int32_t*, int32_t*, bool*) { return false; }
 void on_speaker_frame(const int16_t*, size_t, bool) {}

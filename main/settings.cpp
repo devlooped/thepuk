@@ -316,6 +316,8 @@ void init() {
         s.talk_over = get_int(h, "talkover", s.talk_over ? 1 : 0) != 0;
         s.call_buttons = get_int(h, "callbtns", s.call_buttons ? 1 : 0) != 0;
         s.sounds = get_int(h, "sounds", s.sounds ? 1 : 0) != 0;
+        s.alive = get_int(h, "alive", s.alive ? 1 : 0) != 0;
+        s.alive_sounds = get_int(h, "alivesnd", s.alive_sounds ? 1 : 0) != 0;
         s.light_sleep_min = get_int(h, "lsleep", s.light_sleep_min);
         s.deep_sleep_min = get_int(h, "dsleep", s.deep_sleep_min);
         s.provider = get_str(h, "provider", "");
@@ -377,6 +379,8 @@ void save() {
     nvs_set_i32(h, "talkover", s.talk_over ? 1 : 0);
     nvs_set_i32(h, "callbtns", s.call_buttons ? 1 : 0);
     nvs_set_i32(h, "sounds", s.sounds ? 1 : 0);
+    nvs_set_i32(h, "alive", s.alive ? 1 : 0);
+    nvs_set_i32(h, "alivesnd", s.alive_sounds ? 1 : 0);
     nvs_set_i32(h, "lsleep", s.light_sleep_min);
     nvs_set_i32(h, "dsleep", s.deep_sleep_min);
     nvs_set_str(h, "provider", s.provider.c_str());
@@ -415,6 +419,9 @@ std::string to_json(bool include_secrets) {
     cJSON_AddBoolToObject(o, "talk_over", s.talk_over);
     cJSON_AddBoolToObject(o, "call_buttons", s.call_buttons);
     cJSON_AddBoolToObject(o, "sounds", s.sounds);
+    cJSON_AddBoolToObject(o, "alive", s.alive);
+    cJSON_AddBoolToObject(o, "alive_sounds", s.alive_sounds);
+    if (!ext::alive_allowed()) cJSON_AddBoolToObject(o, "alive_off", true);  // the setup page leaves them out
     cJSON_AddNumberToObject(o, "light_sleep_min", s.light_sleep_min);
     cJSON_AddNumberToObject(o, "deep_sleep_min", s.deep_sleep_min);
     cJSON_AddStringToObject(o, "provider", provider::active().id());
@@ -533,6 +540,9 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "call_buttons"); cJSON_IsBool(b))
         s.call_buttons = cJSON_IsTrue(b);
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "sounds"); cJSON_IsBool(b)) s.sounds = cJSON_IsTrue(b);
+    if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "alive"); cJSON_IsBool(b)) s.alive = cJSON_IsTrue(b);
+    if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "alive_sounds"); cJSON_IsBool(b))
+        s.alive_sounds = cJSON_IsTrue(b);
     if (jnum(o, "light_sleep_min", &d)) s.light_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if (jnum(o, "deep_sleep_min", &d)) s.deep_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if ((v = jstr(o, "provider"))) {  // a provider in this build

@@ -50,7 +50,7 @@ enum class Phase { Idle, Listen, Think, Speak };
 enum class Notice { None, Setup, Busy, Page, Steps, Question };
 
 struct Ev {
-    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, PanelLabels, Ext, LockTouch, PinKey, Pin, Answer, Answered, Wake } kind;
+    enum Kind { Tap, LongPress, Page, Volume, Brightness, Save, Action, Setting, Call, NetState, Link, Roster, Assistant, Tutorial, PanelLabels, Ext, LockTouch, PinKey, Pin, Answer, Answered, Wake, AliveWake, AliveSound } kind;
     botlink::Event* bl = nullptr;
     std::vector<Bot>* roster = nullptr;
     provider::Provider* prov = nullptr;  // Roster: whose bots they are
@@ -300,6 +300,122 @@ void set_status(const std::string& s, uint32_t hide_after_ms = 0) {
 void sound(audio::Earcon e) {
     if (!settings::get().sounds || s_phase == Phase::Speak || audio::capturing() || s_dozing) return;
     audio::earcon(e);
+}
+
+// ----------------------------------------------------------------- alive ---
+// Alive (ui::set_alive): the bot does small things by itself, on a person's own puk (ext::alive_allowed) with the
+// setting on. The app tells it the cable, the hour and how many days each bot's page wasn't shown; it plays its
+// sounds, wakes the screen for its knock, and on the cable lets it dream, dim, for a while instead of going dark.
+constexpr int DREAM_BRIGHTNESS = 10;
+constexpr uint32_t DREAM_MS = 30 * 60000;  // then dark, as without it
+bool s_dreaming = false;
+int s_shown = 0;  // the page on screen, as on_page last said
+std::map<std::string, uint32_t> s_seen;  // a bot page's id: the day it was last shown (days since 1970, local)
+bool s_seen_loaded = false;
+
+bool alive_on() { return settings::get().alive && ext::alive_allowed(); }
+
+uint32_t today() {
+    if (!net::time_valid()) return 0;
+    const time_t t = time(nullptr);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    lt.tm_hour = 12, lt.tm_min = lt.tm_sec = 0;
+    return (uint32_t)(mktime(&lt) / 86400);
+}
+
+void seen_load() {
+    if (s_seen_loaded) return;
+    s_seen_loaded = true;
+    const std::string b = settings::load_blob("aliveseen");  // "id day\n" a line each
+    size_t at = 0;
+    while (at < b.size()) {
+        const size_t nl = std::min(b.find('\n', at), b.size()), sp = b.find(' ', at);
+        if (sp != std::string::npos && sp < nl) s_seen[b.substr(at, sp - at)] = (uint32_t)atol(b.c_str() + sp + 1);
+        at = nl + 1;
+    }
+}
+
+void seen_save() {
+    std::string b;
+    for (const auto& [id, d] : s_seen) b += id + ' ' + std::to_string(d) + '\n';
+    settings::save_blob("aliveseen", b);
+}
+
+// The page on screen was shown today: written once a day for each bot, not at each swipe.
+void seen_mark(int idx) {
+    const uint32_t d = today();
+    if (!d || idx < 0 || idx >= (int)s_home.size()) return;
+    const ui::PageSpec& sp = s_home[idx].spec;
+    if (sp.scene != ui::Scene::Bots || sp.id.empty()) return;
+    seen_load();
+    uint32_t& v = s_seen[sp.id];
+    if (v == d) return;
+    v = d;
+    seen_save();
+}
+
+// What alive knows from the app, each second (a no-op in ui unless it changed).
+void update_alive() {
+    const Settings& st = settings::get();
+    ui::Alive a;
+    a.on = alive_on();
+    a.sounds = st.sounds && st.alive_sounds;
+    a.cable = board::on_cable();
+    const uint32_t d = today();
+    if (d) {
+        const time_t t = time(nullptr);
+        struct tm lt;
+        localtime_r(&t, &lt);
+        a.hour = lt.tm_hour;
+    }
+    a.unseen.assign(s_home.size(), ui::Alive::NEVER);
+    if (a.on && d) {
+        if (s_dim == 0) seen_mark(s_shown);
+        seen_load();
+        bool added = false;
+        for (size_t i = 0; i < s_home.size(); i++) {
+            const ui::PageSpec& sp = s_home[i].spec;
+            if (sp.scene != ui::Scene::Bots || sp.id.empty()) continue;
+            const auto it = s_seen.find(sp.id);
+            if (it == s_seen.end()) {  // a bot it hasn't known: from today
+                s_seen[sp.id] = d;
+                added = true;
+                a.unseen[i] = 0;
+            } else {
+                a.unseen[i] = (uint16_t)std::min<uint32_t>(d > it->second ? d - it->second : 0, 9999);
+            }
+        }
+        if (added) seen_save();
+    }
+    static ui::Alive last;
+    if (a == last) return;
+    last = a;
+    with_ui([&] { ui::set_alive(a); });
+}
+
+// Its sounds, when they may play: Sounds and Alive sounds on, nobody talking, the microphone closed.
+void alive_sound(int code) {
+    const Settings& st = settings::get();
+    if (!st.sounds || !st.alive_sounds || !alive_on() || s_phase != Phase::Idle || audio::capturing() || s_dozing)
+        return;
+    using N = audio::Note;
+    using E = audio::Env;
+    if (code & ui::ALIVE_NOTE) {  // a hummed note
+        const float f = (float)(code & 2047);
+        const N n{f, f, (code >> 11) & 511, 0, E::Soft};
+        audio::tune(&n, 1, 0.4f);
+        return;
+    }
+    static const N knock[] = {{170, 110, 55, 0, E::Click}}, hmph[] = {{260, 200, 130, 0, E::Lin}},
+                   oop[] = {{900, 640, 70, 20, E::Bell}, {700, 500, 90, 0, E::Bell}},
+                   glad[] = {{660, 660, 70, 10, E::Bell}, {990, 990, 120, 0, E::Bell}};
+    switch ((ui::AliveSound)code) {
+        case ui::AliveSound::Knock: audio::tune(knock, 1, 0.9f); break;
+        case ui::AliveSound::Hmph: audio::tune(hmph, 1, 0.5f); break;
+        case ui::AliveSound::Oop: audio::tune(oop, 2, 0.5f); break;
+        case ui::AliveSound::Glad: audio::tune(glad, 2, 0.5f); break;
+    }
 }
 
 // An error, saying what to do about it: until the next touch or ERROR_MS (tick). Two low notes with it.
@@ -683,6 +799,12 @@ void update_settings_view() {
     if (dev) v.pages.push_back(S::Interrupt);
     v.sounds = st.sounds;
     if (dev) v.pages.push_back(S::Sounds);
+    v.alive = st.alive;
+    v.alive_sounds = st.alive_sounds;
+    if (dev && ext::alive_allowed()) {
+        v.pages.push_back(S::Alive);
+        v.pages.push_back(S::AliveSounds);
+    }
     // The provider's voice, as its setup-page field offers it.
     if (voice_choices(&v.voices, &v.voice)) v.pages.push_back(S::Voice);
     if (dev) {
@@ -821,7 +943,7 @@ void to_think() {
 }
 
 void use_assistant(provider::Provider& p);
-bool wake_screen();
+bool wake_screen(bool glance = true);
 
 // ---------------------------------------------- the setup page's QR ---
 
@@ -996,7 +1118,7 @@ void refresh_notice() {
     }
 }
 
-bool wake_screen();
+bool wake_screen(bool glance);
 void on_busy_notice(bool on, const std::string& title, const std::string& body) {
     if (on) {
         s_notice = Notice::Busy;
@@ -1153,6 +1275,7 @@ void convo_close() {
     ext::on_conversation(s_convo_replied  ? ext::Conversation::Answered
                          : s_convo_failed ? ext::Conversation::Failed
                                           : ext::Conversation::Quiet);
+    with_ui([] { ui::alive_call(); });  // it had company
 }
 
 void convo_open() {
@@ -1215,7 +1338,7 @@ void set_standby(bool on) {
 
 void go_idle();
 void set_status(const std::string& s, uint32_t hide_after_ms);
-bool wake_screen();
+bool wake_screen(bool glance);
 
 bool lock_enabled() {
     return ext::has_device_controls() && screenlock::on();  // hosted in another app: that device's own lock
@@ -1436,8 +1559,9 @@ void dim_screen() {
     with_ui([] { ui::dimmed(); });
 }
 
-bool wake_screen() {
+bool wake_screen(bool glance) {
     s_last_touch = now_ms();
+    s_dreaming = false;
     set_standby(false);
     s_standby_dark_at = 0;
     if (s_dim == 0) return false;
@@ -1446,7 +1570,7 @@ bool wake_screen() {
     if (ext::has_sleep()) doze_exit();
     s_dim = 0;
     board::set_brightness(screen_brightness());
-    with_ui([] { ui::woke(); });  // a glance at the levels
+    with_ui([glance] { ui::woke(glance); });  // a glance at the levels, unless alive woke it to knock
     return true;
 }
 
@@ -1837,6 +1961,8 @@ void on_setting(ui::Setting which, int v) {
         case ui::Setting::Words: cJSON_AddBoolToObject(o, "show_words", v != 0); break;
         case ui::Setting::Interrupt: cJSON_AddBoolToObject(o, "talk_over", v != 0); break;
         case ui::Setting::Sounds: cJSON_AddBoolToObject(o, "sounds", v != 0); break;
+        case ui::Setting::Alive: cJSON_AddBoolToObject(o, "alive", v != 0); break;
+        case ui::Setting::AliveSounds: cJSON_AddBoolToObject(o, "alive_sounds", v != 0); break;
         case ui::Setting::Sleep:
             if (v >= 0 && v < (int)s_sleep_mins.size()) cJSON_AddNumberToObject(o, "light_sleep_min", s_sleep_mins[v]);
             break;
@@ -1866,6 +1992,8 @@ void on_setting(ui::Setting which, int v) {
 
 void on_page(int idx) {
     wake_screen();
+    s_shown = idx;
+    seen_mark(idx);
     if (idx < 0 || idx >= (int)s_home.size()) return;
     stop_turn();
     s_phase = Phase::Idle;
@@ -2279,6 +2407,12 @@ void handle(Ev* e) {
             break;
         case Ev::Wake:
             break;
+        case Ev::AliveWake:  // to knock
+            if (s_dim && alive_on() && s_phase == Phase::Idle && s_notice == Notice::None && !s_standby) wake_screen(false);
+            break;
+        case Ev::AliveSound:
+            alive_sound(e->i);
+            break;
     }
     delete e;
 }
@@ -2329,6 +2463,7 @@ void tick() {
     if (!s_dozing && now - levels_checked >= 1000) {
         levels_checked = now;
         update_levels();
+        update_alive();
         // A finger the app isn't told of (on the quick panel, paging through the settings) keeps the screen on too.
         uint32_t idle = 0;
         with_ui([&] { idle = lv_display_get_inactive_time(nullptr); });
@@ -2448,10 +2583,21 @@ void tick() {
     const Settings& st = settings::get();
     const uint32_t off_ms = (ext::has_sleep() && st.light_sleep_min > 0) ? (uint32_t)st.light_sleep_min * 60000u : OFF_MS;
     if (s_dim == 0 && inactive > std::min(DIM_MS, off_ms)) dim_screen();
+    // On the cable, alive's dream (ui::alive_sleep): dim instead of dark for DREAM_MS, then dark.
+    const bool may_dream = alive_on() && board::on_cable() && !lock_enabled() && s_phase == Phase::Idle &&
+                           s_notice == Notice::None && !s_standby;
     if (s_dim == 1 && inactive > off_ms) {
         s_dim = 2;
         s_off_at = sleep_now;
-        board::set_brightness(0);
+        bool dreams = false;
+        if (may_dream) with_ui([&] { ui::alive_sleep(true), dreams = ui::alive_dreaming(); });
+        s_dreaming = dreams;
+        board::set_brightness(dreams ? std::min(DREAM_BRIGHTNESS, st.brightness) : 0);
+    }
+    if (s_dreaming && (sleep_now - s_off_at > DREAM_MS || !may_dream || s_dim != 2)) {
+        s_dreaming = false;
+        with_ui([] { ui::alive_sleep(false); });
+        if (s_dim == 2) board::set_brightness(0);
     }
     if (s_standby_dark_at && sleep_now >= s_standby_dark_at) standby_dark();
     if (s_dim == 2) lock_if_due();
@@ -3073,6 +3219,12 @@ void start(bool setup_mode) {
     cb.on_panel_labels = [] { post(new Ev{Ev::PanelLabels}); };
     cb.on_lock_touch = [] { post(new Ev{Ev::LockTouch}); };
     cb.on_pin_key = [] { post(new Ev{Ev::PinKey}); };
+    cb.on_alive_wake = [] { post(new Ev{Ev::AliveWake}); };
+    cb.on_alive_sound = [](int code) {
+        Ev* e = new Ev{Ev::AliveSound};
+        e->i = code;
+        post(e);
+    };
     cb.on_pin = [](const std::string& pin) {
         Ev* e = new Ev{Ev::Pin};
         e->text = pin;

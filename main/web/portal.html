@@ -134,6 +134,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
 .saved .x .ic{width:22px;height:22px}
 .saved .role .now{color:var(--ok);font-weight:600}
 .hsrow{display:flex;align-items:center;gap:12px}
+.alive-row[hidden]{display:none}
 .hsrow .who .name{font-weight:400;font-size:17px}
 .hsrow .who{flex:1;min-width:0}
 .hsrow .who .role{white-space:normal;overflow:visible}
@@ -302,6 +303,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
    <div class="list">
     <div class="item slider puck-only"><div class="lab"><label for="volume">Volume</label><span class="val" id="volumeV"></span></div><input id="volume" type="range" min="20" max="100" step="1"></div>
     <div class="item hsrow puck-only"><span class="who"><span class="name" id="snLabel">Sounds</span><span class="role" id="snHint"></span></span><button type="button" class="switch" role="switch" id="sounds" aria-checked="true" aria-labelledby="snLabel"></button></div>
+    <div class="item hsrow puck-only alive-row"><span class="who"><span class="name" id="alLabel">Alive</span><span class="role">Your bot does small things by itself</span></span><button type="button" class="switch" role="switch" id="alive" aria-checked="true" aria-labelledby="alLabel"></button></div>
+    <div class="item hsrow puck-only alive-row"><span class="who"><span class="name" id="alsLabel">Alive sounds</span><span class="role">Its knocks and hums</span></span><button type="button" class="switch" role="switch" id="aliveSounds" aria-checked="true" aria-labelledby="alsLabel"></button></div>
     <div class="item slider"><div class="lab"><label for="mic_gain">Mic sensitivity</label><span class="val" id="mic_gainV"></span></div><input id="mic_gain" type="range" min="0" max="42" step="3"></div>
     <div class="item slider puck-only"><div class="lab"><label for="brightness">Brightness</label><span class="val" id="brightnessV"></span></div><input id="brightness" type="range" min="20" max="100" step="1"></div>
     <div class="item puck-only"><label class="f" for="text_size">Text size</label><select id="text_size"><option value="smaller">Smaller</option><option value="normal">Normal</option><option value="larger">Larger</option></select></div>
@@ -514,7 +517,7 @@ function fillSettings(){
  renderFields();
  $("talk_over").setAttribute("aria-checked",S.talk_over!==false);toHint(S.talk_over!==false);
  $("call_buttons").setAttribute("aria-checked",S.call_buttons!==false);cbHint(S.call_buttons!==false);
- $("sounds").setAttribute("aria-checked",S.sounds!==false);snHint(S.sounds!==false);
+ $("sounds").setAttribute("aria-checked",S.sounds!==false);snHint(S.sounds!==false);$("alive").setAttribute("aria-checked",S.alive!==false);$("aliveSounds").setAttribute("aria-checked",S.alive_sounds!==false);document.querySelectorAll(".alive-row").forEach(r=>r.hidden=!!S.alive_off);
  if(S.text_size&&document.activeElement!==$("text_size"))$("text_size").value=S.text_size;
  for(const k of SLEEPS){const el=$(k);if(S[k]===undefined||document.activeElement===el)continue;const v=String(S[k]);
   if(![...el.options].some(o=>o.value===v))el.add(new Option(v+" min",v),el.options.length-1);el.value=v}
@@ -687,6 +690,8 @@ function cbHint(on){$("cbHint").textContent=on?"Mute and Hang up at the bottom. 
 $("call_buttons").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);cbHint(on);saveSetting({call_buttons:on})};
 function snHint(on){$("snHint").textContent=on?"A short sound when a conversation ends, for an error, for Mute and for each PIN key":"Off: only the chime that says the puk is listening"}
 $("sounds").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);snHint(on);saveSetting({sounds:on})};
+$("alive").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);saveSetting({alive:on})};
+$("aliveSounds").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);saveSetting({alive_sounds:on})};
 /* ---------- the screen lock (doc/screen-lock.md): POST /api/lock; the PIN never comes back ---------- */
 // LKF: the form open, for "on" (a new PIN), "change" (the current one and a new one), "off" or "after" (the current
 // one), or "" for none. Once a PIN is set, every change asks for it.

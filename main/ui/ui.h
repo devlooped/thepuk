@@ -39,7 +39,7 @@ enum class Action {
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
 // Tutorial plays the tutorial's lessons again (Action::Tutorial).
 // Extra is an optional extension action page (Action::Extra). About only shows what the puk runs (SettingsView::about).
-enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, About, Restart };
+enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Alive, AliveSounds, Voice, SetupPage, Extra, Tutorial, About, Restart };
 
 struct Callbacks {
     void (*on_page)(int index);    // settled on a new bot page
@@ -65,7 +65,15 @@ struct Callbacks {
     void (*on_pin_key)();  // a digit typed (the app's tick)
     void (*on_pin)(const std::string& pin);
     void (*on_answer)(bool yes);  // a question's No or Yes was tapped (show_question)
+    // Alive wants the screen on to knock (set_alive): wake it as a touch would, without the glance at the levels
+    // (woke(false)), and without counting as a touch.
+    void (*on_alive_wake)();
+    // Alive's sounds, for the app to play on its task when they may (Sounds and Alive sounds on, nobody talking): an
+    // AliveSound, or a hummed note (ALIVE_NOTE | its pitch in Hz | its length in ms << 11).
+    void (*on_alive_sound)(int code);
 };
+enum class AliveSound { Knock, Hmph, Oop, Glad };
+constexpr int ALIVE_NOTE = 1 << 24;
 
 void init(const Callbacks& cb);
 void build();                      // (re)create pages from bots::all()
@@ -274,6 +282,7 @@ struct SettingsView {
     std::string about[3];
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
     bool words = false, interrupt = false, sounds = true;
+    bool alive = true, alive_sounds = true;
     std::string network;  // the Wi-Fi joined; empty: none
     std::vector<std::string> networks;  // the known ones in range, the one joined among them: the Wi-Fi page's list
     bool operator==(const SettingsView&) const = default;
@@ -320,8 +329,8 @@ struct Levels {
 };
 void set_levels(const Levels& l);
 // The screen came back on (from dim, off or light sleep): the levels show for a moment, big, unless a conversation
-// is on.
-void woke();
+// is on, or glance is false (alive woke it to knock).
+void woke(bool glance = true);
 // The screen dimmed or went off (standby, sleep): the quick panel and the settings close, and until woke() a touch
 // on a home screen only wakes the puck (the app's on_tap), whatever it goes on to be: no swipe down opens the panel
 // and no swipe sideways turns the page.
@@ -329,6 +338,29 @@ void dimmed();
 // The way into standby, the one only the button ends: a card that says so ("Standby", "Press Back/Sleep to wake")
 // over everything, until woke() or show_standby(false).
 void show_standby(bool on);
+
+// Alive (ui/alive.cpp): on a bot page, the bot does small things by itself, as a pet would. It knocks on the glass
+// from inside when nobody has been near it for long (on the cable, by day: it wakes the screen for it), then waves,
+// then sulks; a touch lights it up. On the cable, content, it hums a little tune, its mouth moving; a touch stops it,
+// shy. A bot on the next page that hasn't been shown for days peeks in from the edge; swipe to it and it is thrilled.
+// Asleep on the cable (alive_sleep), it dreams of its day in a bubble over its closed eyes. Never over anything but the
+// home screen, never in a conversation, never under hold_still().
+struct Alive {
+    bool on = false;      // the setting, where the puck may (ext::alive_allowed)
+    bool sounds = false;  // its sounds may play: Sounds and Alive sounds on
+    bool cable = false;   // on USB power
+    int hour = -1;        // the local hour, 0..23; -1: the clock isn't set
+    // Per page, days since it was last shown (0..); NEVER: not a bot's page, or not known.
+    static constexpr uint16_t NEVER = 0xFFFF;
+    std::vector<uint16_t> unseen;
+    bool operator==(const Alive&) const = default;
+};
+void set_alive(const Alive& a);
+void alive_call();              // a conversation ended: it had company
+void alive_sleep(bool dream);   // the screen goes dark on the cable: dream (dim) instead, or stop dreaming
+bool alive_dreaming();
+// For the simulator's scripts and the test console: "knock", "hum", "peek", "dream"; false when it can't now.
+bool alive_play(const std::string& what);
 
 // True while the quick panel, settings, assistant chooser or tutorial is over the home screen.
 bool overlay_shown();
