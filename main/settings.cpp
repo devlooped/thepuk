@@ -307,8 +307,8 @@ void init() {
         legacy_pass = get_secret(h, "pass", legacy_pass);
         s.api_key = get_secret(h, "key", s.api_key);
         s.tz = get_str(h, "tz", s.tz);
-        s.volume = get_int(h, "vol", s.volume);
-        s.brightness = get_int(h, "bright", s.brightness);
+        s.volume = std::clamp(get_int(h, "vol", s.volume), ui::LEVEL_MIN, 100);
+        s.brightness = std::clamp(get_int(h, "bright", s.brightness), ui::LEVEL_MIN, 100);
         s.text_size = std::clamp(get_int(h, "textsz", s.text_size), 0, 2);
         s.mic_gain = get_int(h, "micgain", s.mic_gain);
         s.speed = get_int(h, "speed", (int)(s.speed * 100)) / 100.0f;
@@ -515,8 +515,8 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
         *key_changed = true;
     }
     if ((v = jstr(o, "tz")) && *v) s.tz = v;
-    if (jnum(o, "volume", &d)) s.volume = std::clamp((int)d, 0, 100);
-    if (jnum(o, "brightness", &d)) s.brightness = std::clamp((int)d, 5, 100);
+    if (jnum(o, "volume", &d)) s.volume = std::clamp((int)d, ui::LEVEL_MIN, 100);
+    if (jnum(o, "brightness", &d)) s.brightness = std::clamp((int)d, ui::LEVEL_MIN, 100);
     if ((v = jstr(o, "text_size"))) {
         if (std::strcmp(v, "smaller") == 0) s.text_size = 0;
         else if (std::strcmp(v, "normal") == 0) s.text_size = 1;

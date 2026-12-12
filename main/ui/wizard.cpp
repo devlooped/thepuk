@@ -50,8 +50,8 @@ struct Def {
 // The settings there can be, in the list's order (the app says which there are: SettingsView::pages). One colour for
 // every page's buttons: violet; red only for Restart, which can't be undone.
 const Def DEFS[] = {
-    {ui::Setting::Volume, "Volume", Icon::Speaker, Kind::Level, VIOLET, 0, 100, 10, nullptr},
-    {ui::Setting::Brightness, "Brightness", Icon::Sun, Kind::Level, VIOLET, 5, 100, 10, nullptr},
+    {ui::Setting::Volume, "Volume", Icon::Speaker, Kind::Level, VIOLET, ui::LEVEL_MIN, 100, 10, nullptr},
+    {ui::Setting::Brightness, "Brightness", Icon::Sun, Kind::Level, VIOLET, ui::LEVEL_MIN, 100, 10, nullptr},
     {ui::Setting::TextSize, "Text size", Icon::TextSize, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Speed, "Speech speed", Icon::Speed, Kind::Level, VIOLET, 70, 150, 10, nullptr},
     {ui::Setting::Assistant, "Assistant", Icon::Bot, Kind::List, VIOLET, 0, 0, 0, nullptr},
@@ -247,7 +247,7 @@ int count(const Def& d) {
 }
 
 // The value k steps from v that way (the next one below, as on a phone's picker); false past either end. A level's
-// steps are its ends and the multiples of its step between them (brightness: 5, 10, 20 ... 100); one the setup page
+// steps are its ends and the multiples of its step between them (volume: 20, 30 ... 100); one the setup page
 // set between two goes to the step beside it.
 bool shifted(const Def& d, int v, int k, int* out) {
     if (!rolls(d)) return false;

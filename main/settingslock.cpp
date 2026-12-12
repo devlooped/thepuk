@@ -6,6 +6,7 @@
 #include <vector>
 #include "esp_log.h"
 #include "settings.h"
+#include "ui.h"
 #include "util.h"
 
 static const char* TAG = "settingslock";
@@ -55,7 +56,7 @@ void end_all() {
 }
 
 void save_options(int max_volume, bool guest_wifi) {
-    max_volume = std::clamp(max_volume, 1, 100);
+    max_volume = std::clamp(max_volume, ui::LEVEL_MIN, 100);
     settings::set_value(K_MAXVOL, max_volume < 100 ? std::to_string(max_volume) : std::string(), true);
     settings::set_value(K_GWIFI, guest_wifi ? "1" : "", true);
 }
@@ -172,7 +173,7 @@ bool set(const std::string& pin, int max_volume, bool guest_wifi, std::string* e
     }
     if (!s_on) {  // turning it on: only once the same PIN is typed on the puck (confirm)
         const std::string ns = pincode::new_salt();
-        s_pend = Pending{ns, pincode::hash(ns, pin), std::clamp(max_volume, 1, 100), guest_wifi, now_ms() + CONFIRM_MS};
+        s_pend = Pending{ns, pincode::hash(ns, pin), std::clamp(max_volume, ui::LEVEL_MIN, 100), guest_wifi, now_ms() + CONFIRM_MS};
         ESP_LOGI(TAG, "a new settings PIN waits to be typed on the puck");
         return true;
     }

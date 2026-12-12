@@ -18,7 +18,7 @@ void init();  // after settings::init()
 
 bool on();
 bool valid_pin(const std::string& pin);  // exactly PIN_LEN digits
-int max_volume();   // the top volume guests can set, 1..100 (100: no limit); while a PIN waits (pending_ms), its choice
+int max_volume();   // the top volume guests can set, ui::LEVEL_MIN..100 (100: no limit); while a PIN waits (pending_ms), its choice
 bool guest_wifi();  // guests can switch saved networks and add one (never forget one); while a PIN waits, its choice
 
 // The keypad: the settings PIN typed on the puck. Wait: tries are on hold (wait_ms()), the PIN not even looked at.

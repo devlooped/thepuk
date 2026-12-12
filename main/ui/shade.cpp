@@ -244,8 +244,10 @@ int buttons(Button* out) {
     return n;
 }
 
-float vol_f() { return std::clamp(s_volume, 0, 100) / 100.0f; }
-float bright_f() { return std::clamp(s_brightness, 0, 100) / 100.0f; }
+// A level's place along its arc, 0 at its lower end (ui::LEVEL_MIN) .. 1 at its upper (100).
+float level_f(int v) { return std::clamp(v - ui::LEVEL_MIN, 0, 100 - ui::LEVEL_MIN) / float(100 - ui::LEVEL_MIN); }
+float vol_f() { return level_f(s_volume); }
+float bright_f() { return level_f(s_brightness); }
 float vol_a() { return VOL_A0 + SPAN * vol_f(); }       // where each level stands on the bezel, degrees
 float bright_a() { return BRI_A1 - SPAN * bright_f(); }
 
@@ -527,15 +529,14 @@ void take_value(Hit arc, lv_point_t pt) {
 
 // The level, moved by as much as the finger has since it took hold.
 void move_value(lv_point_t pt) {
-    const int to = s_value_base + (int)std::lround((level_at(s_value, pt) - s_value_from) * 100);
+    const int to = s_value_base + (int)std::lround((level_at(s_value, pt) - s_value_from) * (100 - ui::LEVEL_MIN));
+    const int v = std::clamp(to, ui::LEVEL_MIN, 100);
     const ui::Callbacks& cb = ui::callbacks();
     if (s_value == Hit::Volume) {
-        const int v = std::clamp(to, 0, 100);
         if (v == s_volume) return;
         s_volume = v;
         if (cb.on_volume) cb.on_volume(v);
     } else {
-        const int v = std::clamp(to, 5, 100);  // never black (settings.cpp)
         if (v == s_brightness) return;
         s_brightness = v;
         if (cb.on_brightness) cb.on_brightness(v);

@@ -237,12 +237,15 @@ void hide_assistants();
 // brightness on the bezel, the battery at the top with the network under it, five buttons, and an X over the middle
 // that closes it; in Jarvis mode in the HUD's own parts and lettering. Over a provider's screen without a disc, it
 // fades the screen to black round its X.
+// The lowest volume and brightness, in percent, wherever they are set: the bottom of a level is never silent or black.
+constexpr int LEVEL_MIN = 20;
+
 struct Quick {
     std::string network;          // the Wi-Fi joined; empty: none
     std::string assistant;        // the name of the one in use
     bool switchable = false;      // two or more in the build: a tap opens the chooser (Action::Assistant)
     bool muted = false;           // the microphone is off
-    int volume = -1, brightness = -1;  // 0..100; -1: unavailable, no arc for it
+    int volume = -1, brightness = -1;  // LEVEL_MIN..100; -1: unavailable, no arc for it
     bool setup = true;            // the setup page's QR can be shown (Action::Setup)
     // The settings lock (doc/settings-lock.md), for guests: only Mute and the levels (no Sleep, Assistant, Setup or
     // Settings), and a Wi-Fi button when guests can change the Wi-Fi (Action::Wifi).
@@ -261,7 +264,7 @@ void close_panel();  // at once (an action that leaves it)
 // bot pages. What they show comes from the app whenever it may have changed, as set_quick.
 struct SettingsView {
     std::vector<Setting> pages;  // the settings there are, in the list's order (one alone: its page, without a list)
-    int volume = 0, brightness = 0, speed = 100;  // 0..100; speed in hundredths (70..150)
+    int volume = 0, brightness = 0, speed = 100;  // LEVEL_MIN..100; speed in hundredths (70..150)
     int text_size = 1;           // 0 Smaller, 1 Normal, 2 Larger
     std::vector<std::string> assistants, voices, sleep;  // the lists' choices, as shown
     std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
