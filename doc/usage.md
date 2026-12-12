@@ -14,7 +14,7 @@
         ╰───────────────────╯
 ```
 
-- **Avatar:** each bot renders with its shape and colour from Grok Bot. Bots with a custom picture show that photo inside a colour ring that breathes when idle and pulses with audio. Up to 10 bot photos are cached in the `photos` flash partition. With two or more bots, the bot's name and curved page dots appear along the bottom rim for 2 seconds on wake and after a swipe.
+- **Avatar:** each bot renders with its shape and colour from Grok Bot. Bots with a custom picture show that photo inside a colour ring that breathes when idle and pulses with audio. Up to 10 bot photos are cached in the `photos` flash partition. With two or more bots, the bot's name and curved page dots appear along the bottom rim for 2 seconds on wake and after a swipe. A name too long for the rim slides through it once, and they stay until its end has shown.
 - **Status tab:** top capsule with Wi-Fi signal and battery. Pull it down, or tap it, for the quick panel.
 - **Word pill:** off by default; enable **Show words** (setup page → Assistant → Grok Bot, or on-device Settings) to display spoken words synced to audio in normal mode.
 
