@@ -1832,7 +1832,9 @@ void pages_follow() {
 }
 
 // Lower-rim page indicator: dots along the bottom edge and the bot's name, shown for 2 s after the screen wakes or a
-// swipe settles (when there are two or more pages, never during a conversation or over hints/call pills).
+// swipe settles (when there are two or more pages, never during a conversation or over hints/call pills). A name too
+// long for its room slides through it once, as the quick panel's network name does (paint::marquee_shift), and the
+// indicator stays until the name's end has shown.
 constexpr int PAGE_HINT_TOP = 370;
 constexpr int PAGE_NAME_Y = 398;
 constexpr float PAGE_DOTS_R = 212.0f;
@@ -1846,6 +1848,36 @@ uint32_t s_page_hint_at = 0;
 int s_page_hint_opa = 0;
 int s_page_hint_page = -1;
 int s_page_hint_count = 0;
+int s_page_hint_shift = 0;  // the name's slide, as drawn
+constexpr uint32_t PAGE_NAME_WAIT_MS = 800;
+
+// The name the indicator shows over its dots, or null: a room draws its name under its two avatars, and the HUD its
+// title inside the ring.
+const std::string* page_hint_name() {
+    if (s_page < 0 || s_page >= (int)s_pages.size()) return nullptr;
+    const Page& pg = s_pages[s_page];
+    const bool room = pg.scene == ui::Scene::Bots && !page_renderer(s_page) && is_group(s_page);
+    return room || pg.scene == ui::Scene::Jarvis || pg.name.empty() ? nullptr : &pg.name;
+}
+float page_name_room() { return paint::chord(PAGE_NAME_Y + 14, 22) * 2.0f; }
+// How far the name is past its room (<= 0: it fits).
+float page_name_over() {
+    const std::string* name = page_hint_name();
+    return name ? (float)paint::text_w_of(name->c_str()) - page_name_room() : 0;
+}
+// How long the indicator shows: a cut name waits, slides to its end and rests there.
+uint32_t page_hint_ms() {
+    const float over = page_name_over();
+    if (over <= 0) return PAGE_HINT_MS;
+    const uint32_t slide = (uint32_t)(over * 1000 / paint::MARQUEE_PX_S);
+    return std::max(PAGE_HINT_MS, PAGE_NAME_WAIT_MS + slide + paint::MARQUEE_REST_MS);
+}
+float page_name_shift() {
+    const std::string* name = page_hint_name();
+    if (!name || !s_page_hint_on) return 0;
+    return paint::marquee_shift((float)paint::text_w_of(name->c_str()), page_name_room(), lv_tick_elaps(s_page_hint_at),
+                                PAGE_NAME_WAIT_MS, 1);
+}
 
 bool page_hint_allowed() {
     return s_pages.size() >= 2 && s_page >= 0 && s_page < (int)s_pages.size() &&
@@ -1860,11 +1892,11 @@ void update_page_hint() {
     if (s_call_live || s_dimmed) s_page_hint_on = false;
     int opa = 0;
     if (s_page_hint_on && page_hint_allowed()) {
-        const uint32_t age = lv_tick_elaps(s_page_hint_at);
-        if (age >= PAGE_HINT_MS) {
+        const uint32_t age = lv_tick_elaps(s_page_hint_at), life = page_hint_ms();
+        if (age >= life) {
             s_page_hint_on = false;
-        } else if (age > PAGE_HINT_MS - PAGE_HINT_FADE_MS) {
-            const float k = 1.0f - (float)(age - (PAGE_HINT_MS - PAGE_HINT_FADE_MS)) / PAGE_HINT_FADE_MS;
+        } else if (age > life - PAGE_HINT_FADE_MS) {
+            const float k = 1.0f - (float)(age - (life - PAGE_HINT_FADE_MS)) / PAGE_HINT_FADE_MS;
             opa = (int)std::lround(255.0f * paint::ease(k));
         } else {
             opa = 255;
@@ -1880,6 +1912,10 @@ void update_page_hint() {
         s_page_hint_page = s_page;
         s_page_hint_count = (int)s_pages.size();
         lv_obj_invalidate(s_page_hint);
+    } else if (show && (int)page_name_shift() != s_page_hint_shift) {  // the name sliding through its room: its line
+        const int h = paint::text_line_h(), half = (int)(page_name_room() / 2) + 1;
+        const lv_area_t line = {(int)paint::CX - half, PAGE_NAME_Y - h, (int)paint::CX + half, PAGE_NAME_Y + h};
+        lv_obj_invalidate_area(s_page_hint, &line);
     } else if (!show) {
         s_page_hint_opa = 0;
     }
@@ -1898,15 +1934,22 @@ void page_hint_draw_cb(lv_event_t* e) {
     if (n < 2) return;
     paint::Painter p{lv_event_get_layer(e)};
     p.alpha = s_page_hint_opa / 255.0f;
-    // Assistant name above the lower-rim dots (rooms already draw their name under the two avatars, and the HUD
-    // already draws its title inside the ring).
-    const Page& pg = s_pages[s_page];
-    const bool room = pg.scene == ui::Scene::Bots && !page_renderer(s_page) && is_group(s_page);
-    const bool jarvis = pg.scene == ui::Scene::Jarvis;
-    if (!room && !jarvis && !pg.name.empty()) {
-        const float max_w = paint::chord(PAGE_NAME_Y + 14, 22) * 2.0f;
-        const std::string label = paint::fit(p, pg.name, max_w, paint::text_font());
-        p.text(paint::CX, PAGE_NAME_Y, label.c_str(), paint::G1, paint::text_font());
+    // Assistant name above the lower-rim dots. One that fits is centred; a longer one keeps its room, cut with an
+    // ellipsis until it slides through it. A bot's page is black there, so its letters fade at the room's edges; an
+    // assistant's own picture may not be, and there they are only cut.
+    const bool jarvis = s_pages[s_page].scene == ui::Scene::Jarvis;
+    s_page_hint_shift = 0;
+    if (const std::string* name = page_hint_name()) {
+        const float room = page_name_room();
+        if (p.text_w(name->c_str()) <= room) {
+            p.text(paint::CX, PAGE_NAME_Y, name->c_str(), paint::G1, paint::text_font());
+        } else {
+            const float shift = page_name_shift();
+            const bool on_black = s_pages[s_page].scene == ui::Scene::Bots && !page_renderer(s_page);
+            s_page_hint_shift = (int)shift;
+            paint::marquee_text(p, paint::CX - room / 2, PAGE_NAME_Y, room, *name, shift, paint::G1, paint::text_font(),
+                                0, "\xE2\x80\xA6", on_black ? (int32_t)paint::BLACK : -1);
+        }
     }
     // Dots along the lower rim, active one brighter and larger; windowed when there are many pages.
     const int count = std::min(n, PAGE_DOT_MAX);
