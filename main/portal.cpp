@@ -187,21 +187,22 @@ esp_err_t h_settings(httpd_req_t* req) {
         if (ok && s_cb.settings_changed) s_cb.settings_changed(wifi, key);
     });
     if (!ok) return portal::send_error(req, "400 Bad Request", err.c_str());
-    // In setup mode a new network means setup is done. Offline, restart to drop the setup hotspot. On Wi-Fi (the
-    // hotspot opened there, its setup page out of reach from that network), move to the new network now, as the
-    // cable does: the pick after a restart could go back to the network the puck is on. Otherwise the Wi-Fi manager
-    // picks up the change live.
-    const bool done = added && net::setup_mode();
-    const bool reboot = done && !net::connected();
-    bool joins = false;
-    if (reboot) net::reboot_soon();
-    else if (wifi) net::wifi_changed();
-    if (done && !reboot) {
-        cJSON* o = cJSON_Parse(body.c_str());
-        const char* ssid = cJSON_GetStringValue(cJSON_GetObjectItem(o, "wifi_ssid"));
-        joins = ssid && net::join_from_setup(ssid);
+    // In setup mode a network saved (a new one, or one saved before, changed or not) means setup is done: move to it
+    // now, without a restart, as the cable does (the pick after a restart could go back to the network the puck is on),
+    // and the hotspot closes once the puck is on it.
+    // ?hold=1: the page goes on to another once the puck is on Wi-Fi, and keeps the hotspot until it says so
+    // (/api/setup/release). Otherwise the Wi-Fi manager picks up the change live; offline, a network that can't be
+    // joined that way restarts the puck, which drops the hotspot.
+    std::string ssid;
+    if (cJSON* o = cJSON_Parse(body.c_str())) {
+        if (const char* v = cJSON_GetStringValue(cJSON_GetObjectItem(o, "wifi_ssid"))) ssid = v;
         cJSON_Delete(o);
     }
+    const bool done = (added || !ssid.empty()) && net::setup_mode();
+    if (wifi) net::wifi_changed();
+    const bool joins = done && !ssid.empty() && net::join_from_setup(ssid, query_value(req, "hold") == "1");
+    const bool reboot = done && !joins && !net::connected();
+    if (reboot) net::reboot_soon();
     return portal::send_json(req, reboot ? "{\"ok\":true,\"reboot\":true}" : joins ? "{\"ok\":true,\"joins\":true}" : "{\"ok\":true}");
 }
 
@@ -405,6 +406,13 @@ esp_err_t h_scan(httpd_req_t* req) {
     std::string out = net::scan_json();
     if (out.empty()) return portal::send_error(req, "503 Service Unavailable", "scan failed");
     return portal::send_json(req, out);
+}
+
+// POST /api/setup/release: the hotspot's page that went on (a network saved with ?hold=1) is done with the hotspot,
+// which closes as soon as the puck is on Wi-Fi.
+esp_err_t h_setup_release(httpd_req_t* req) {
+    net::release_setup();
+    return portal::send_json(req, "{\"ok\":true}");
 }
 
 esp_err_t h_reboot(httpd_req_t* req) {
@@ -632,7 +640,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = port;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = (uint16_t)(22 + ext::portal_extra_route_count() + 2 * provider::all().size());
+    cfg.max_uri_handlers = (uint16_t)(23 + ext::portal_extra_route_count() + 2 * provider::all().size());
     cfg.stack_size = 8192;
     cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.lru_purge_enable = true;
@@ -655,6 +663,7 @@ void start(const net::Callbacks& cb, uint16_t port) {
         {"/api/bots/*", HTTP_POST, h_roster_post, portal::Need::Owner},
         {"/api/scan", HTTP_GET, h_scan, portal::Need::Wifi},
         {"/api/wifi/test", HTTP_POST, h_wifi_test, portal::Need::Wifi},
+        {"/api/setup/release", HTTP_POST, h_setup_release, portal::Need::Wifi},
         {"/api/avatars", HTTP_GET, h_avatars, portal::Need::Open},  // the shapes' geometry, the same on every puck
         {"/api/photo/*", HTTP_GET, h_photo, portal::Need::Owner},
         {"/api/reboot", HTTP_POST, h_reboot, portal::Need::Owner},

@@ -51,10 +51,15 @@ void look_for_networks();
 // network or a stronger one, until its link drops. If it can't be joined, the usual pick takes over. False: not a
 // saved network.
 bool join_network(const std::string& ssid);
-// A network was added on the setup hotspot's own page while the puck is on Wi-Fi: once the page's reply has gone out,
-// the puck moves to it (join_network: the pick after a restart could go back to the network it is on), and the
-// hotspot closes once the puck is on Wi-Fi, a phone on it or not: its page is done. False: not a saved network.
-bool join_from_setup(const std::string& ssid);
+// A network was added on the setup hotspot's own page: once the page's reply has gone out, the puck moves to it
+// (join_network: the pick after a restart could go back to the network it is on), and the hotspot closes once the
+// puck is on Wi-Fi, a phone on it or not: its page is done. hold: the page goes on to another once the puck is on
+// Wi-Fi, so the hotspot stays until release_setup() or SETUP_HOLD_MS, even with no phone on it for a moment (the
+// join moves the hotspot to the network's channel, and a phone comes back to it). False: not a saved network.
+constexpr int SETUP_HOLD_MS = 120000;
+bool join_from_setup(const std::string& ssid, bool hold = false);
+// A hotspot held by join_from_setup closes as soon as the puck is on Wi-Fi.
+void release_setup();
 std::string ap_ssid();
 std::string ap_password();
 std::string setup_url();     // optional direct setup URL override; "" on standalone puck

@@ -46,6 +46,7 @@ std::atomic<int> s_rssi_avg{0};    // the joined access point's signal, averaged
 std::atomic<bool> s_setup{false};
 std::atomic<bool> s_setup_auto{false};      // setup mode came from the no-Wi-Fi fallback, not from the user
 std::atomic<bool> s_setup_close{false};     // join_from_setup: the hotspot closes on Wi-Fi, a phone on it or not
+std::atomic<int64_t> s_setup_hold_until{0};  // ms; join_from_setup's hold: the hotspot stays until then (or released)
 std::atomic<bool> s_ever_connected{false};  // a network joined since boot
 std::atomic<int64_t> s_radio_awake_until{0};  // ms; keep_radio_awake()
 std::atomic<bool> s_dozing{false};
@@ -519,7 +520,9 @@ void wifi_task(void*) {
             }
         }
 
-        if (!attempting && connected && s_setup && s_setup_auto && (s_ap_clients == 0 || s_setup_close)) {
+        const int64_t hold = s_setup_hold_until.load();
+        const bool held = hold && now_ms() < hold;
+        if (!attempting && connected && s_setup && s_setup_auto && !held && (s_ap_clients == 0 || s_setup_close)) {
             // Setup mode only opened because no network joined after boot, or setup is done. Wi-Fi is back and no
             // phone is on the hotspot (after join_from_setup, a phone or not: its page is done): close it, or the
             // setup QR would stay and come back at every later drop (seen on the puck).
@@ -528,6 +531,7 @@ void wifi_task(void*) {
             s_setup = false;
             s_setup_auto = false;
             s_setup_close = false;
+            s_setup_hold_until = 0;
             net::update_radio_ps();
             notify();
         }
@@ -714,6 +718,10 @@ void wifi_task(void*) {
             }
         }
 
+        // A held hotspot (join_from_setup) closes when its hold ends: look again then.
+        if (const int64_t h = s_setup_hold_until.load(), left = h - now_ms(); h && s_setup && left > 0) {
+            wait = wait < 0 ? left : std::min(wait, left);
+        }
         ulTaskNotifyTake(pdTRUE, wait < 0 ? portMAX_DELAY : pdMS_TO_TICKS(std::max<int64_t>(wait, 10)));
     }
 }
@@ -920,6 +928,7 @@ void enter_setup() {
     }
     ESP_LOGI(TAG, "entering setup mode (%s)", s_ap_ssid.c_str());
     s_setup_close = false;
+    s_setup_hold_until = 0;
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     configure_ap();
     start_dns();
@@ -928,6 +937,9 @@ void enter_setup() {
 }
 
 bool setup_mode() { return s_setup; }
+void release_setup() {
+    if (s_setup_hold_until.exchange(0)) wake();
+}
 void setup_done() {
     if (s_setup) s_setup_auto = true;  // the Wi-Fi task closes the hotspot once a network has joined
 }
@@ -979,7 +991,7 @@ bool join_network(const std::string& ssid) {
     return true;
 }
 
-bool join_from_setup(const std::string& ssid) {
+bool join_from_setup(const std::string& ssid, bool hold) {
     {
         std::lock_guard<std::mutex> lk(s_mu);
         bool saved = false;
@@ -987,6 +999,7 @@ bool join_from_setup(const std::string& ssid) {
         if (!saved) return false;
         s_setup_join = ssid;
     }
+    s_setup_hold_until = hold ? now_ms() + SETUP_HOLD_MS : 0;
     if (!s_setup_join_timer) {
         esp_timer_create_args_t a{};
         a.callback = [](void*) {

@@ -975,7 +975,7 @@ void refresh_notice() {
             return;
         }
         const std::string ap = net::ap_ssid(), pw = net::ap_password();
-        std::string body = "1/2  Scan to connect", reveal = ap + "\n" + (pw.empty() ? "No password" : pw);
+        std::string body = "Scan 1 of 2: join the puk", reveal = ap + "\n" + (pw.empty() ? "No password" : pw);
         std::string hint = "Hold for the password";
         std::string qr = "WIFI:T:" + std::string(pw.empty() ? "nopass" : "WPA") + ";S:" + ap + ";P:" + pw + ";;";
         if (const std::string url = net::setup_url(); !url.empty()) {
@@ -987,7 +987,7 @@ void refresh_notice() {
             // A phone joined the hotspot. Phones don't reliably open the setup page by themselves,
             // so a second QR opens it in the browser.
             qr = "http://192.168.4.1/";
-            body = "2/2  Scan to open setup";
+            body = "Now scan 2 of 2: set Wi-Fi";
             reveal = qr;
             hint = "Hold for the address";
         }
