@@ -539,7 +539,7 @@ void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int
     const bool photo = photos::get(m.agent) != nullptr;
     if (p.think <= 0.001f) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
-        draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER, slot);
+        draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER, slot, !photo);
         if (slot == s_page * 2) light_face(layer, m, p, rot);  // under the eyes
         draw_eyes(layer, m, p.cx, p.cy, p.size, rot, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
         return;
