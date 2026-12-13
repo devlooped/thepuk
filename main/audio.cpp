@@ -30,7 +30,7 @@ constexpr size_t RING_SAMPLES = audio::RATE * 10;
 constexpr size_t SPK_CHUNK = 480;                  // 20 ms
 constexpr size_t MIC_CHUNK = 960;                  // 40 ms
 constexpr int PREBUFFER_CHUNKS = 5;                // wait up to 100 ms to fill before starting
-constexpr int64_t IDLE_PAUSE_US = 3000000LL;       // auto-pause codecs after 3 s of silence while awake
+constexpr int64_t IDLE_PAUSE_US = 20000000LL;      // auto-pause codecs after 20 s of silence while awake
 
 int16_t* s_ring = nullptr;
 std::atomic<uint32_t> s_head{0};  // written

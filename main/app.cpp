@@ -1434,6 +1434,7 @@ void dim_screen() {
     s_dim = 1;
     board::set_brightness(std::min(15, settings::get().brightness));
     with_ui([] { ui::dimmed(); });
+    if (s_phase == Phase::Idle && !s_call_open.load() && !audio::playing()) audio::pause();
 }
 
 bool wake_screen() {

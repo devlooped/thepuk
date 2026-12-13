@@ -43,6 +43,7 @@ bool touch_woke();          // a touch since doze(true); clears it
 bool boot_woke();           // a BOOT button press since doze(true); clears it
 void set_wake_cb(void (*cb)());  // called from ISR on touch or BOOT button wake while dozing
 void boost_cpu(bool on);    // hold CPU at max frequency during active bursts (calls, input)
+void render_boost(bool on); // reference-counted CPU frequency boost during active rendering passes
 void audio_power(bool on);  // speaker and mic chips off (amplifier off, I2S stopped) or back on; audio::pause() calls it
 // Deep sleep: everything off but the wake-up circuit; a tap (if touch_wakes) or the BOOT button starts the puck again
 // from scratch.

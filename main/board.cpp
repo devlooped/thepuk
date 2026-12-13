@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include "battery.h"
 #include "ext.h"
 #include "driver/gpio.h"
@@ -87,12 +88,15 @@ std::atomic<bool> s_touch_woke{false};
 std::atomic<bool> s_boot_woke{false};
 std::atomic<bool> s_touch_dirty{true}; // edge seen on PIN_TP_INT while awake
 void (*s_wake_cb)() = nullptr;
-bool s_doze_freed_buf2 = false;        // s_buf2 temporarily freed during doze for sleep retention RAM
+std::mutex s_buf2_mu;                  // guards s_buf2 and s_doze_freed_buf2 (always acquired before lv_lock)
+std::atomic<bool> s_doze_freed_buf2{false};  // s_buf2 freed during doze for sleep retention RAM; retried on wake
 bool s_touch_down = false;
 int64_t s_touch_poll_until_us = 0;
 int64_t s_touch_boost_until_us = 0;
 esp_pm_lock_handle_t s_app_cpu_lock = nullptr;
 esp_pm_lock_handle_t s_touch_cpu_lock = nullptr;
+esp_pm_lock_handle_t s_render_cpu_lock = nullptr;
+std::atomic<int> s_render_boost_cnt{0};
 bool s_app_boosted = false;
 bool s_touch_boosted = false;
 esp_timer_handle_t s_batt_timer = nullptr;
@@ -174,6 +178,10 @@ void rounder_cb(lv_event_t* e) {
     a->y2 |= 1;
 }
 
+// Boost CPU to max frequency for the duration of each LVGL render pass (skipped on static/empty ticks).
+void render_start_cb(lv_event_t*) { board::render_boost(true); }
+void render_ready_cb(lv_event_t*) { board::render_boost(false); }
+
 void touch_boost(bool on) {
     if (!s_touch_cpu_lock || on == s_touch_boosted) return;
     if (on) esp_pm_lock_acquire(s_touch_cpu_lock);
@@ -220,11 +228,11 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
         s_touch_down = true;
         s_touch_poll_until_us = now_us + 250000;
         touch_boost(true);
-        s_touch_boost_until_us = now_us + 400000;
+        s_touch_boost_until_us = now_us + 800000;
     } else if (s_touch_down) {
         s_touch_down = false;
         s_touch_poll_until_us = now_us + 250000;
-        s_touch_boost_until_us = now_us + 400000;
+        s_touch_boost_until_us = now_us + 800000;
     } else if (dirty) {
         s_touch_poll_until_us = now_us + 100000;
     }
@@ -233,11 +241,33 @@ void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
     data->point.y = last_y;
 }
 
+void try_reclaim_buf2() {
+    std::lock_guard<std::mutex> buf_lk(s_buf2_mu);
+    if (!s_doze_freed_buf2.load(std::memory_order_relaxed) || s_buf2 || s_lv_paused.load()) return;
+    void* b2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!b2) return;
+    {
+        board::LvLock lk;
+        if (s_disp) lv_display_set_buffers(s_disp, s_buf1, b2, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    }
+    s_buf2 = b2;
+    s_doze_freed_buf2.store(false, std::memory_order_relaxed);
+    ESP_LOGI(TAG, "doze wake: second draw buffer reclaimed");
+}
+
 void lvgl_task(void*) {
+    int64_t last_reclaim_us = 0;
     while (true) {
         if (s_lv_paused.load()) {  // light sleep: woken by doze(false)
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
+        }
+        if (s_doze_freed_buf2.load(std::memory_order_relaxed)) {
+            const int64_t now_us = esp_timer_get_time();
+            if (now_us - last_reclaim_us >= 5000000LL) {
+                last_reclaim_us = now_us;
+                try_reclaim_buf2();
+            }
         }
 #ifdef THEPUK_PROFILE
         const int64_t t0 = esp_timer_get_time();
@@ -428,6 +458,8 @@ esp_err_t init_lvgl() {
     lv_display_set_buffers(s_disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
     lv_display_add_event_cb(s_disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
+    lv_display_add_event_cb(s_disp, render_start_cb, LV_EVENT_RENDER_START, nullptr);
+    lv_display_add_event_cb(s_disp, render_ready_cb, LV_EVENT_RENDER_READY, nullptr);
     lv_obj_t* scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
@@ -453,7 +485,9 @@ esp_err_t init_lvgl() {
 
 bool board::lend_draw_buffer(bool lend) {
     if (!s_disp) return true;
+    std::lock_guard<std::mutex> buf_lk(s_buf2_mu);
     if (lend) {
+        s_doze_freed_buf2.store(false, std::memory_order_relaxed);  // caller now owns reclaiming it
         if (!s_buf2) return true;
         lv_lock();
         lv_display_set_buffers(s_disp, s_buf1, nullptr, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -464,7 +498,10 @@ bool board::lend_draw_buffer(bool lend) {
         ESP_LOGI(TAG, "drawing with one buffer: 18 KB of internal RAM lent");
         return true;
     }
-    if (s_buf2) return true;
+    if (s_buf2) {
+        s_doze_freed_buf2.store(false, std::memory_order_relaxed);
+        return true;
+    }
     void* b2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!b2) {
         ESP_LOGW(TAG, "the second drawing buffer isn't back yet: %u KB of DMA memory free, largest block %u KB",
@@ -476,6 +513,7 @@ bool board::lend_draw_buffer(bool lend) {
     lv_display_set_buffers(s_disp, s_buf1, b2, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_unlock();
     s_buf2 = b2;
+    s_doze_freed_buf2.store(false, std::memory_order_relaxed);
     ESP_LOGI(TAG, "drawing with two buffers again");
     return true;
 }
@@ -587,6 +625,7 @@ esp_err_t init() {
         gpio_sleep_sel_dis(p);
     esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "app_boost", &s_app_cpu_lock);
     esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "touch_boost", &s_touch_cpu_lock);
+    esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "render_boost", &s_render_cpu_lock);
     ESP_ERROR_CHECK(init_lvgl());
     set_brightness(s_brightness);
     pm_configure(false);
@@ -614,24 +653,41 @@ void boost_cpu(bool on) {
     s_app_boosted = on;
 }
 
+void render_boost(bool on) {
+    if (!s_render_cpu_lock) return;
+    if (on) {
+        esp_pm_lock_acquire(s_render_cpu_lock);
+        s_render_boost_cnt.fetch_add(1, std::memory_order_release);
+    } else {
+        int c = s_render_boost_cnt.load(std::memory_order_acquire);
+        while (c > 0 && !s_render_boost_cnt.compare_exchange_weak(c, c - 1, std::memory_order_acq_rel)) {}
+        if (c > 0) esp_pm_lock_release(s_render_cpu_lock);
+    }
+}
+
 void doze(bool on, bool touch_wakes) {
     if (on == s_lv_paused.load()) return;
     if (on) {
         {
-            LvLock lk;  // no frame on its way to the panel (see set_brightness)
-            s_lv_paused = true;
-            if (s_disp && s_buf2) {
-                lv_display_set_buffers(s_disp, s_buf1, nullptr, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
-                s_doze_freed_buf2 = true;
+            std::lock_guard<std::mutex> buf_lk(s_buf2_mu);
+            bool freed = false;
+            {
+                LvLock lk;  // no frame on its way to the panel (see set_brightness)
+                s_lv_paused = true;
+                if (s_disp && s_buf2) {
+                    lv_display_set_buffers(s_disp, s_buf1, nullptr, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+                    s_doze_freed_buf2.store(true, std::memory_order_relaxed);
+                    freed = true;
+                }
+                panel_cmd(0x28);  // display off
+                panel_cmd(0x10);  // sleep in
             }
-            panel_cmd(0x28);  // display off
-            panel_cmd(0x10);  // sleep in
-        }
-        touch_boost(false);
-        if (s_doze_freed_buf2 && s_buf2) {
-            vTaskDelay(pdMS_TO_TICKS(30));  // wait for any in-flight DMA strip from s_buf2
-            heap_caps_free(s_buf2);
-            s_buf2 = nullptr;
+            touch_boost(false);
+            if (freed && s_buf2) {
+                vTaskDelay(pdMS_TO_TICKS(30));  // wait for any in-flight DMA strip from s_buf2
+                heap_caps_free(s_buf2);
+                s_buf2 = nullptr;
+            }
         }
         if (s_batt_timer) {
             esp_timer_stop(s_batt_timer);
@@ -677,20 +733,25 @@ void doze(bool on, bool touch_wakes) {
             battery_sample(nullptr);
             esp_timer_start_periodic(s_batt_timer, 5ULL * 1000 * 1000);
         }
-        if (s_doze_freed_buf2) {
-            s_doze_freed_buf2 = false;
-            if (!s_buf2) {
-                s_buf2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-                if (!s_buf2) ESP_LOGW(TAG, "doze wake: second draw buffer allocation failed, continuing with one");
-            }
-        }
         {
+            std::lock_guard<std::mutex> buf_lk(s_buf2_mu);
+            if (s_doze_freed_buf2.load(std::memory_order_relaxed) && !s_buf2) {
+                s_buf2 = heap_caps_malloc(s_buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+                if (s_buf2) {
+                    s_doze_freed_buf2.store(false, std::memory_order_relaxed);
+                } else {
+                    ESP_LOGW(TAG, "doze wake: second draw buffer allocation failed, will retry");
+                }
+            }
             LvLock lk;
             if (s_disp && s_buf2)
                 lv_display_set_buffers(s_disp, s_buf1, s_buf2, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
             panel_cmd(0x11);  // sleep out: the panel wants 120 ms before more commands
         }
         vTaskDelay(pdMS_TO_TICKS(120));
+        // Boost CPU across the wake redraw and initial interaction window (lvgl_task is still paused here).
+        touch_boost(true);
+        s_touch_boost_until_us = esp_timer_get_time() + 800000;
         {
             LvLock lk;
             panel_cmd(0x29);  // display on
