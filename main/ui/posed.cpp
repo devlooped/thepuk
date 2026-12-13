@@ -22,6 +22,7 @@ constexpr uint32_t IDLE_MS = 2000;   // a pose not drawn for this long is its pa
 
 struct Entry {
     bool used = false;
+    bool opaque = false;
     uint32_t slot = 0;
     const lv_image_dsc_t* src = nullptr;
     const uint8_t* src_data = nullptr;  // a photo replaced at the same address is another picture
@@ -45,6 +46,10 @@ inline uint16_t pack(uint32_t c) {
     return (uint16_t)(c | (c >> 16));
 }
 inline uint32_t to565(uint32_t argb) { return ((argb >> 8) & 0xF800) | ((argb >> 5) & 0x07E0) | ((argb >> 3) & 0x1F); }
+inline uint16_t fade565(uint32_t c, uint32_t a) {
+    // Scale RGB565 channels by a/255 onto black (0x0000); (a + 4) >> 3 maps 0..255 to 0..32 with no channel bleed.
+    return pack((spread(c) * ((a + 4) >> 3)) >> 5);
+}
 // Four colours (RGB565) mixed by fu, fv (0..31).
 inline uint16_t mix4(uint32_t c00, uint32_t c01, uint32_t c10, uint32_t c11, uint32_t fu, uint32_t fv) {
     const uint32_t top = ((spread(c00) * (32 - fu) + spread(c01) * fu) >> 5) & 0x07E0F81Fu;
@@ -111,7 +116,7 @@ bool render(Entry& e) {
     const int left = (int)floorf(minx) - 1, top = (int)floorf(miny) - 1;  // the buffer's corner, from the pivot
     const int dw = (int)ceilf(maxx) + 1 - left, dh = (int)ceilf(maxy) + 1 - top;
     if (dw < 1 || dh < 1 || dw > MAX_SIDE || dh > MAX_SIDE) return false;
-    const size_t need = (size_t)dw * dh * 3;
+    const size_t need = (size_t)dw * dh * (e.opaque ? 2 : 3);
     if (need > e.cap) {
         heap_caps_free(e.buf);
         e.cap = 0;
@@ -120,8 +125,9 @@ bool render(Entry& e) {
         e.cap = need + need / 8;
     }
     uint16_t* dc = (uint16_t*)e.buf;
-    uint8_t* da = e.buf + (size_t)dw * dh * 2;
-    memset(da, 0, (size_t)dw * dh);  // transparent wherever nothing is written (their colours don't matter)
+    uint8_t* da = e.opaque ? nullptr : e.buf + (size_t)dw * dh * 2;
+    if (e.opaque) memset(dc, 0, need);  // solid black outside the shape
+    else memset(da, 0, (size_t)dw * dh);  // transparent wherever nothing is written (their colours don't matter)
 
     // From a buffer pixel's centre back to src: undo the turn, then the scale.
     const float ux = cs / e.sx, uy = sn / e.sx;   // src x per buffer x, per buffer y
@@ -142,7 +148,7 @@ bool render(Entry& e) {
         if (xa > xb) continue;
         int32_t u = u0 + xa * dux, v = v0 + xa * dvx;
         uint16_t* oc = dc + (size_t)y * dw;
-        uint8_t* oa = da + (size_t)y * dw;
+        uint8_t* oa = da ? da + (size_t)y * dw : nullptr;
         if (argb) {
             for (int x = xa; x <= xb; x++, u += dux, v += dvx) {
                 const uint32_t* p = s32 + (size_t)(v >> 16) * w + (u >> 16);
@@ -150,7 +156,7 @@ bool render(Entry& e) {
                 if ((p00 & p01 & p10 & p11) >> 24 == 255) {  // inside the shape
                     if (p00 == p01 && p00 == p10 && p00 == p11) oc[x] = (uint16_t)to565(p00);
                     else oc[x] = mix4(to565(p00), to565(p01), to565(p10), to565(p11), ((uint32_t)u >> 11) & 31, ((uint32_t)v >> 11) & 31);
-                    oa[x] = 255;
+                    if (oa) oa[x] = 255;
                     continue;
                 }
                 if (!((p00 | p01 | p10 | p11) >> 24)) continue;
@@ -162,8 +168,13 @@ bool render(Entry& e) {
                 if (a01 > best) best = a01, pick = p01;
                 if (a10 > best) best = a10, pick = p10;
                 if (a11 > best) pick = p11;
-                oc[x] = (uint16_t)to565(pick);
-                oa[x] = (uint8_t)a;
+                const uint32_t c = to565(pick);
+                if (oa) {
+                    oc[x] = (uint16_t)c;
+                    oa[x] = (uint8_t)a;
+                } else {
+                    oc[x] = fade565(c, a);
+                }
             }
         } else {
             for (int x = xa; x <= xb; x++, u += dux, v += dvx) {
@@ -173,7 +184,7 @@ bool render(Entry& e) {
                     const uint32_t c00 = sc[at], c01 = sc[at + 1], c10 = sc[at + w], c11 = sc[at + w + 1];
                     if (c00 == c01 && c00 == c10 && c00 == c11) oc[x] = (uint16_t)c00;
                     else oc[x] = mix4(c00, c01, c10, c11, ((uint32_t)u >> 11) & 31, ((uint32_t)v >> 11) & 31);
-                    oa[x] = 255;
+                    if (oa) oa[x] = 255;
                     continue;
                 }
                 if (!(a00 | a01 | a10 | a11)) continue;
@@ -185,8 +196,12 @@ bool render(Entry& e) {
                 if (a01 > best) best = a01, pick = at + 1;
                 if (a10 > best) best = a10, pick = at + w;
                 if (a11 > best) pick = at + w + 1;
-                oc[x] = sc[pick];
-                oa[x] = (uint8_t)a;
+                if (oa) {
+                    oc[x] = sc[pick];
+                    oa[x] = (uint8_t)a;
+                } else {
+                    oc[x] = fade565(sc[pick], a);
+                }
             }
         }
     }
@@ -194,7 +209,7 @@ bool render(Entry& e) {
     e.oy = top;
     e.img = {};
     e.img.header.magic = LV_IMAGE_HEADER_MAGIC;
-    e.img.header.cf = LV_COLOR_FORMAT_RGB565A8;
+    e.img.header.cf = e.opaque ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_RGB565A8;
     e.img.header.w = (uint32_t)dw;
     e.img.header.h = (uint32_t)dh;
     e.img.header.stride = (uint32_t)dw * 2;
@@ -204,11 +219,12 @@ bool render(Entry& e) {
 }
 
 // e takes this picture in this pose.
-bool pose(Entry& e, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy) {
+bool pose(Entry& e, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy, bool opaque) {
     if (e.src != src || e.src_data != src->data) {
         e.src = src, e.src_data = src->data;
         content_box(e);
     }
+    e.opaque = opaque;
     e.sx = sx, e.sy = sy, e.rot = rot, e.pvx = pvx, e.pvy = pvy;
     return render(e);
 }
@@ -239,15 +255,27 @@ void clear() {
     for (Entry& e : s_e) drop(e);
 }
 
+bool warm(uint32_t slot, const lv_image_dsc_t* src, bool opaque_on_black) {
+    if (!src) return true;
+    for (Entry& c : s_e) {
+        if (c.used && c.slot == slot && c.src == src && c.src_data == src->data && c.opaque == opaque_on_black && c.buf) {
+            c.at = lv_tick_get();
+            return true;
+        }
+    }
+    return false;
+}
+
 const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,
-                          int* ox, int* oy) {
+                          int* ox, int* oy, bool opaque_on_black) {
     if (!src || sx <= 0.01f || sy <= 0.01f) return nullptr;
     if (src->header.cf != LV_COLOR_FORMAT_RGB565A8 && src->header.cf != LV_COLOR_FORMAT_ARGB8888) return nullptr;
     Entry* e = nullptr;
     for (Entry& c : s_e)
         if (c.used && c.slot == slot) e = &c;
     if (e) {
-        const bool same_picture = e->src == src && e->src_data == src->data && e->pvx == pvx && e->pvy == pvy;
+        const bool same_picture =
+            e->src == src && e->src_data == src->data && e->pvx == pvx && e->pvy == pvy && e->opaque == opaque_on_black;
         if (same_picture && e->frame == s_frame) {  // this frame's already: its earlier strips show this one
         } else {
             const float w = (float)src->header.w, h = (float)src->header.h;
@@ -255,7 +283,7 @@ const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, fl
                                fabsf(sy - e->sy) * h > SIZE_STEP;
             if (!same_picture || moved) {
                 if (e->frame == s_frame) return nullptr;  // another picture in a buffer this frame is drawing from
-                if (!pose(*e, src, sx, sy, rot, pvx, pvy)) {
+                if (!pose(*e, src, sx, sy, rot, pvx, pvy, opaque_on_black)) {
                     e->used = false;
                     return nullptr;
                 }
@@ -270,7 +298,7 @@ const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, fl
                 if (c.frame != s_frame && (!e || c.stamp < e->stamp)) e = &c;
         if (!e) return nullptr;
         e->used = true, e->slot = slot;
-        if (!pose(*e, src, sx, sy, rot, pvx, pvy)) {
+        if (!pose(*e, src, sx, sy, rot, pvx, pvy, opaque_on_black)) {
             e->used = false;
             return nullptr;
         }

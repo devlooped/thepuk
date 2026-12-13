@@ -781,15 +781,8 @@ void start_listen(bool first) {
     s_listen_deadline = now_ms() + s_listen_window;
     s_layout_reset_at = 0;
     s_user_text.clear();
-    // Whatever is still in the speaker belongs to a turn that is over (a call dropped mid-reply plays out its last
-    // seconds): stop it, or the mic hears the puck itself and the bot answers its own words.
-    audio::flush();
-    if (first) audio::earcon(audio::Earcon::Start);  // "I'm listening": whatever the setting Sounds
-    stop_turn();
-    s_turn = botlink::start(s_bot);
-    s_mic_open = !s_muted;
-    audio::set_capture(!s_muted);
     s_send_shown = -1;
+    // Move the screen into conversation right away, before audio::resume() (waking codecs from standby) and call setup.
     with_ui([&] {
         ui::set_reply_stop(false);
         ui::set_sending(-1);
@@ -799,6 +792,14 @@ void start_listen(bool first) {
         ui::set_user_text("", false);
         ui::pill_show(false);  // the word pill only shows while the bot speaks
     });
+    // Whatever is still in the speaker belongs to a turn that is over (a call dropped mid-reply plays out its last
+    // seconds): stop it, or the mic hears the puck itself and the bot answers its own words.
+    audio::flush();
+    if (first) audio::earcon(audio::Earcon::Start);  // "I'm listening": whatever the setting Sounds
+    stop_turn();
+    s_turn = botlink::start(s_bot);
+    s_mic_open = !s_muted;
+    audio::set_capture(!s_muted);
 }
 
 // Talk-over (audio::duplex(): the mic has the puck's own voice taken out): on a voice call the mic stays open while

@@ -32,7 +32,9 @@
 #include "esp_wifi.h"
 #include "driver/rtc_io.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "src/display/lv_display_private.h"
 
 static const char* TAG = "board";
 
@@ -46,6 +48,7 @@ constexpr gpio_num_t PIN_LCD_D1 = GPIO_NUM_10;
 constexpr gpio_num_t PIN_LCD_D2 = GPIO_NUM_11;
 constexpr gpio_num_t PIN_LCD_D3 = GPIO_NUM_12;
 constexpr gpio_num_t PIN_LCD_RST = GPIO_NUM_13;
+constexpr gpio_num_t PIN_LCD_TE = GPIO_NUM_8;
 constexpr gpio_num_t PIN_I2C_SDA = GPIO_NUM_47;
 constexpr gpio_num_t PIN_I2C_SCL = GPIO_NUM_48;
 constexpr gpio_num_t PIN_TP_RST = GPIO_NUM_16;
@@ -146,12 +149,85 @@ bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_e
     return false;
 }
 
+SemaphoreHandle_t s_te_sem = nullptr;
+bool s_wait_te = false;  // set on LV_EVENT_RENDER_START; first flush_cb of the frame syncs to TE
+
+void IRAM_ATTR te_isr(void*) {
+    gpio_intr_disable(PIN_LCD_TE);
+    BaseType_t woken = pdFALSE;
+    if (s_te_sem) xSemaphoreGiveFromISR(s_te_sem, &woken);
+    if (woken) portYIELD_FROM_ISR();
+}
+
+void wait_for_te(const lv_area_t* area, bool single_strip) {
+    if (!s_te_sem || !s_lit) return;
+    xSemaphoreTake(s_te_sem, 0);
+    gpio_set_intr_type(PIN_LCD_TE, GPIO_INTR_POSEDGE);
+    gpio_intr_enable(PIN_LCD_TE);
+    const bool got = xSemaphoreTake(s_te_sem, pdMS_TO_TICKS(20)) == pdTRUE;
+    gpio_intr_disable(PIN_LCD_TE);
+    gpio_set_intr_type(PIN_LCD_TE, GPIO_INTR_DISABLE);
+    if (!got || single_strip) return;
+    // The panel is mounted rotated 180° (MADCTL 0xC0), so its physical 60 Hz scan runs bottom-to-top (y = 465 -> 0)
+    // at ~28 lines/ms while our 40 MHz QSPI flushes chase bottom-to-top behind it at ~21 lines/ms. Wait just until
+    // scan #1 clears strip 0 (area->y1..y2) so the whole frame finishes cleanly before scan #2 catches up.
+    const int y1 = std::clamp<int>(area->y1, 0, board::LCD_H - 1);
+    const uint32_t chase_ms = std::min<uint32_t>(2 + (uint32_t)((board::LCD_H - 1 - y1) * 36) / 1000, 14);
+    vTaskDelay(pdMS_TO_TICKS(chase_ms));
+}
+
+// Split LVGL's invalidated areas into buffer-sized strips ordered bottom-to-top so flushes follow the panel's
+// bottom-to-top scan order (MADCTL 0xC0) instead of colliding head-on.
+void order_strips_bottom_up(lv_display_t* disp) {
+    if (!disp || disp->inv_p == 0 || disp->render_mode != LV_DISPLAY_RENDER_MODE_PARTIAL || s_buf_bytes == 0) return;
+    lv_area_t orig[LV_INV_BUF_SIZE];
+    uint32_t cnt = 0;
+    for (uint32_t i = 0; i < disp->inv_p && cnt < LV_INV_BUF_SIZE; i++) {
+        if (!disp->inv_area_joined[i]) orig[cnt++] = disp->inv_areas[i];
+    }
+    if (cnt == 0) return;
+    std::sort(orig, orig + cnt, [](const lv_area_t& a, const lv_area_t& b) { return a.y2 > b.y2; });
+
+    lv_area_t out[LV_INV_BUF_SIZE];
+    uint32_t out_n = 0;
+    for (uint32_t i = 0; i < cnt; i++) {
+        const lv_area_t& a = orig[i];
+        const int32_t w = lv_area_get_width(&a);
+        const int32_t h = lv_area_get_height(&a);
+        if (w <= 0 || h <= 0) continue;
+        const uint32_t stride = lv_draw_buf_width_to_stride((uint32_t)w, disp->color_format);
+        int32_t step = stride ? (int32_t)(s_buf_bytes / stride) : h;
+        step = std::min(step, h);
+        if (step > 2) step &= ~1;
+        if (step < 1) step = 1;
+        const uint32_t need = (uint32_t)((h + step - 1) / step);
+        if (out_n + need > LV_INV_BUF_SIZE) return;
+        for (int32_t y2 = a.y2; y2 >= a.y1;) {
+            const int32_t y1 = std::max(a.y1, y2 - step + 1);
+            out[out_n++] = {a.x1, y1, a.x2, y2};
+            y2 = y1 - 1;
+        }
+    }
+    if (out_n == 0) return;
+    for (uint32_t i = 0; i < out_n; i++) {
+        disp->inv_areas[i] = out[i];
+        disp->inv_area_joined[i] = 0;
+    }
+    disp->inv_p = out_n;
+}
+
 void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
 #ifdef THEPUK_PROFILE
     profile::flushed(lv_area_get_size(area), area->y1, lv_area_get_width(area));
     profile::Scope prof_scope(5);
 #endif
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
+    if (s_wait_te) {
+        s_wait_te = false;
+        board::render_boost(false);  // let DFS drop to 80 MHz while sleeping for TE + scan chase
+        wait_for_te(area, lv_display_flush_is_last(disp));
+        board::render_boost(true);
+    }
     const esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
     if (!s_lit && lv_display_flush_is_last(disp)) {  // waits for this strip to reach the panel first
         s_lit = true;
@@ -179,8 +255,15 @@ void rounder_cb(lv_event_t* e) {
 }
 
 // Boost CPU to max frequency for the duration of each LVGL render pass (skipped on static/empty ticks).
-void render_start_cb(lv_event_t*) { board::render_boost(true); }
-void render_ready_cb(lv_event_t*) { board::render_boost(false); }
+void render_start_cb(lv_event_t* e) {
+    board::render_boost(true);
+    order_strips_bottom_up((lv_display_t*)lv_event_get_target(e));
+    s_wait_te = true;
+}
+void render_ready_cb(lv_event_t*) {
+    s_wait_te = false;
+    board::render_boost(false);
+}
 
 void touch_boost(bool on) {
     if (!s_touch_cpu_lock || on == s_touch_boosted) return;
@@ -290,7 +373,7 @@ void lvgl_task(void*) {
         uint32_t wait = lv_timer_handler();
         lv_unlock();
 #endif
-        wait = std::clamp<uint32_t>(wait, 4, 30);
+        wait = std::clamp<uint32_t>(wait, 1, 30);
         vTaskDelay(pdMS_TO_TICKS(wait));
     }
 }
@@ -356,6 +439,14 @@ esp_err_t init_touch() {
         gpio_intr_disable(PIN_BOOT);
         gpio_isr_handler_add(PIN_CHARGE, charge_isr, nullptr);
         gpio_intr_disable(PIN_CHARGE);
+        gpio_config_t te = {};
+        te.pin_bit_mask = 1ULL << PIN_LCD_TE;
+        te.mode = GPIO_MODE_INPUT;
+        te.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&te);
+        s_te_sem = xSemaphoreCreateBinary();
+        gpio_isr_handler_add(PIN_LCD_TE, te_isr, nullptr);
+        gpio_intr_disable(PIN_LCD_TE);
     }
 
     i2c_device_config_t dev = {};

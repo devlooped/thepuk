@@ -16,8 +16,13 @@ namespace posed {
 // Returns the image to draw as it is, and in *ox, *oy where its top-left corner goes from the pivot's place on
 // screen. nullptr: none to give (no memory, or every buffer is in this frame already): draw src LVGL's way.
 // Call from a draw callback only (LVGL's task).
+// `opaque_on_black`: pre-blends anti-aliased edges onto pure black and returns RGB565 (no alpha plane), so LVGL can
+// blit rows with memcpy instead of per-pixel alpha blending. Use only when drawn over solid black with nothing behind.
 const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,
-                          int* ox, int* oy);
+                          int* ox, int* oy, bool opaque_on_black = false);
+
+// True if `slot` already has a cached pose for `src` (and refreshes its idle timestamp so it stays warm).
+bool warm(uint32_t slot, const lv_image_dsc_t* src, bool opaque_on_black = false);
 
 // Once before each frame (ui's tick): from now a pose may be remade. Not during a frame: its strips would show two.
 void next_frame();

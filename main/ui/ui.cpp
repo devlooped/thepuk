@@ -307,7 +307,8 @@ void draw_ring(lv_layer_t* layer, uint32_t color, float cx, float cy, float size
     arc(r + 2.0f, 4.0f + 2.0f * level, 160.0f + 40.0f * breathe * (1.0f - level) + 95.0f * level);
 }
 
-void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, lv_opa_t opa, int slot = -1) {
+void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float size, float rot, lv_opa_t opa,
+               int slot = -1, bool opaque_on_black = false) {
     if (const lv_image_dsc_t* ph = photos::get(m.agent)) {
         if (size >= 1) draw_photo(layer, ph, cx, cy, size, opa, slot);
         return;
@@ -318,7 +319,8 @@ void draw_body(lv_layer_t* layer, const Member& m, float cx, float cy, float siz
     if (slot >= 0) {
         int ox, oy;
         const float k = size * shapes::span(m.shape) / n;
-        if (const lv_image_dsc_t* ready = posed::get((uint32_t)slot, img, k, k, rot, n / 2, n / 2, &ox, &oy)) {
+        if (const lv_image_dsc_t* ready =
+                posed::get((uint32_t)slot, img, k, k, rot, n / 2, n / 2, &ox, &oy, opaque_on_black)) {
             draw_posed(layer, ready, (int32_t)lroundf(cx) + ox, (int32_t)lroundf(cy) + oy, opa);
             return;
         }
@@ -418,6 +420,7 @@ bool s_pressing = false;
 uint32_t s_press_at = 0;
 float s_press_from = 0;
 float face_press() {
+    if (s_scrolling) return 0;
     const float t = std::min(1.0f, lv_tick_elaps(s_press_at) / (float)PRESS_MS);
     return lerp(s_press_from, s_pressing ? 1.0f : 0.0f, t);
 }
@@ -484,7 +487,13 @@ lv_area_t avatar_bounds(int idx, const Pose& p) {
     a.x2 = (int32_t)(p.cx + r) + 2;
     a.y1 = (int32_t)(p.cy - r) - 2;
     a.y2 = (int32_t)(p.cy + r) + 2;
-    if (is_group(idx)) a.y2 = (int32_t)(p.cy + p.size * 0.62f + 34);
+    if (is_group(idx)) {
+        a.y2 = (int32_t)(p.cy + p.size * 0.62f + 34);
+        if (p.lay < 0.5f) {
+            a.x1 = std::min(a.x1, (int32_t)p.cx - 152);
+            a.x2 = std::max(a.x2, (int32_t)p.cx + 152);
+        }
+    }
     if (p.think > 0) {
         a.x1 = std::min(a.x1, (int32_t)(p.cx - 40));
         a.x2 = std::max(a.x2, (int32_t)(p.cx + 40));
@@ -512,7 +521,7 @@ void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
         d.scale_x = d.scale_y = (int32_t)(p.size * shapes::span(m.shape) / n * 256.0f + 0.5f);
         if (std::fabs(rot) > 0.3f) d.rotation = (int32_t)(rot * 10.0f);
         d.pivot.x = d.pivot.y = n / 2;
-        d.recolor = lv_color_white();
+        d.recolor = hex(c);
         d.recolor_opa = opa;
         d.antialias = 1;
         lv_area_t a;
@@ -542,7 +551,7 @@ void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int
     const lv_opa_t body_opa = (lv_opa_t)(255 * (1.0f - k));
     if (body_opa > 4) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, body_size, 0, t, body_opa);
-        draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa, slot);
+        draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa, slot, !photo);
         if (k < 0.5f) draw_eyes(layer, m, p.cx, p.cy, body_size, 0, 0, 0, 0, (lv_opa_t)(255 * (1.0f - 2 * k)));
     }
     const float spacing = 20.0f;
@@ -705,6 +714,7 @@ void wave_draw_cb(lv_event_t* e) {
         a.x2 = a.x1 + (h <= 4 ? 3 : BAR_W) - 1;
         a.y1 = cy - h / 2;
         a.y2 = cy + h / 2 - 1;
+        if (off_strip(layer, a.x1, a.y1, a.x2, a.y2)) continue;
         lv_draw_rect(layer, &r, &a);
     }
 }
@@ -2234,13 +2244,17 @@ void tick_cb(lv_timer_t*) {
     const ext::PageRenderer* renderer = page_renderer(s_page);
     const uint32_t now = lv_tick_get();
 
-    // Layout morph.
+    // Layout morph (time-based so the transition stays crisp even while a call starts).
+    static uint32_t s_lay_at = 0;
+    const uint32_t lay_dt = s_lay_at ? std::clamp<uint32_t>(now - s_lay_at, 1, 100) : 33;
+    s_lay_at = now;
+    const float lay_k = 1.0f - std::exp(-(float)lay_dt / 85.0f);
     const float lay_t = s_layout == ui::Layout::Convo ? 1.0f : 0.0f;
     const float prev_lay = s_a.lay;
-    s_a.lay = std::fabs(lay_t - s_a.lay) < 0.01f ? lay_t : approach(s_a.lay, lay_t, 0.22f);
+    s_a.lay = std::fabs(lay_t - s_a.lay) < 0.015f ? lay_t : approach(s_a.lay, lay_t, lay_k);
     const float brief_t = s_want_status ? BRIEF_CY : H / 2.0f;
     const float prev_brief = s_brief_cy;
-    s_brief_cy = std::fabs(brief_t - s_brief_cy) < 0.5f ? brief_t : approach(s_brief_cy, brief_t, 0.22f);
+    s_brief_cy = std::fabs(brief_t - s_brief_cy) < 0.5f ? brief_t : approach(s_brief_cy, brief_t, lay_k);
 
     // Blink (occasionally double).
     if (now >= s_a.next_blink && s_a.blink_start == 0) s_a.blink_start = now;
@@ -2322,8 +2336,8 @@ void tick_cb(lv_timer_t*) {
     }
 
     if (std::fabs(prev_lay - s_a.lay) > 0.0001f || prev_brief != s_brief_cy) {
-        lv_obj_invalidate(s_pages[s_page].tile);
-        s_dirty_valid = false;
+        invalidate_avatar();
+        if (s_layout == ui::Layout::Convo || s_a.lay > 0) lv_obj_invalidate(s_wave);
     } else if (!rest_unchanged()) {
         invalidate_avatar();
     }
@@ -2442,8 +2456,8 @@ Rows rows_at(int x) {
 void scroll_band() {
     s_band_x = lv_obj_get_scroll_x(s_tv);
     s_band_now = rows_at(s_band_x);
-    if (s_dirty_valid) s_band_now.add(s_dirty_prev.y1, s_dirty_prev.y2);
     s_band_was = s_band_now;
+    if (s_dirty_valid) s_band_was.add(s_dirty_prev.y1, s_dirty_prev.y2);
 }
 void scroll_band_cb(lv_event_t* e) {
     if (s_building) return;
@@ -2512,7 +2526,8 @@ void keep_near() {
 
 // A custom avatar's body is drawn from its outline the first time its page shows: that was a hitch at the start of
 // every first swipe to an agent. The two pages each side of this one get theirs while this one rests, one a tick
-// (the next first: the way most swipes go).
+// (the next first: the way most swipes go). Also keep the immediate left/right pages' posed buffers warm so the first
+// frame of a swipe doesn't stall resampling the incoming avatar.
 void ready_neighbours() {
     const int n = (int)s_pages.size();
     if (n < 2) return;
@@ -2523,6 +2538,28 @@ void ready_neighbours() {
         if (!r || !r->prepare || s_pages[i].members.empty()) continue;
         const Member& m = s_pages[i].members.back();
         if (!photos::get(m.agent) && r->prepare(m.shape, m.color)) return;
+    }
+    if (cur_scene() != ui::Scene::Bots || s_dimmed || s_call_live || s_layout != ui::Layout::Brief) return;
+    const float t = idle_t();
+    for (int d : {1, -1}) {
+        const int i = has_wrap() ? ((s_page + d) % n + n) % n : s_page + d;
+        if (i < 0 || i >= n || i == s_page) continue;
+        const Page& pg = s_pages[i];
+        if (pg.scene != ui::Scene::Bots || pg.members.size() != 1 || page_renderer(i)) continue;
+        const Member& m = pg.members[0];
+        const lv_image_dsc_t* ph = photos::get(m.agent);
+        const lv_image_dsc_t* src = ph ? ph : shapes::body(m.shape, m.color);
+        if (!src) continue;
+        const uint32_t slot = (uint32_t)(i * 2);
+        const bool opaque = !ph;
+        if (posed::warm(slot, src, opaque)) continue;
+        const Pose p = pose_for(i);
+        const int sz = ph ? (int)ph->header.w : shapes::IMG_SIZE;
+        const float k = ph ? p.size * PHOTO_K / sz : p.size * shapes::span(m.shape) / sz;
+        const float rot = ph ? 0.0f : m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
+        int ox, oy;
+        posed::get(slot, src, k, k, rot, sz / 2, sz / 2, &ox, &oy, opaque);
+        return;  // at most one pose built per idle tick
     }
 }
 
@@ -2582,7 +2619,13 @@ void tv_event_cb(lv_event_t* e) {
         lv_tileview_set_tile_by_index(s_tv, to, 0, LV_ANIM_ON);
         if (!drag) pages_settled();  // where it stood already: nothing scrolls, so nothing says the scroll ended
     } else if (code == LV_EVENT_SCROLL_BEGIN) {
+        if (lv_anim_t* a = (lv_anim_t*)lv_event_get_param(e)) {
+            if (a->duration > 260) lv_anim_set_duration(a, 260);
+        }
         anim_tick();  // the clock up to here, then it stands
+        s_pressing = false;
+        s_press_from = 0;
+        s_press_at = 0;
         if (s_page_hint_on) {
             s_page_hint_on = false;
             update_page_hint();  // hide and invalidate its bottom band before scroll_band_cb clips repaints
