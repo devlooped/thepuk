@@ -18,13 +18,28 @@ namespace {
 
 constexpr int IDLE_MS = 200;
 constexpr int CHUNK = 4096;
+constexpr int TX_BUF = 6144;
+
+struct EventCtx {
+    httpc::Response* resp;
+    const httpc::Request* req;
+};
 
 esp_err_t on_event(esp_http_client_event_t* e) {
     if (e->event_id == HTTP_EVENT_ON_HEADER && e->user_data) {
-        auto* r = static_cast<httpc::Response*>(e->user_data);
+        auto* ctx = static_cast<EventCtx*>(e->user_data);
+        httpc::Response* r = ctx->resp;
         if (!strcasecmp(e->header_key, "content-type")) r->content_type = e->header_value;
         else if (!strcasecmp(e->header_key, "set-cookie") && r->set_cookies.size() < 16) r->set_cookies.push_back(e->header_value);
         else if (!strcasecmp(e->header_key, "location")) r->location = e->header_value;
+        if (ctx->req && r->headers.size() < 32) {
+            for (const auto& want : ctx->req->response_headers) {
+                if (!strcasecmp(e->header_key, want.c_str())) {
+                    r->headers.emplace_back(e->header_key, e->header_value);
+                    break;
+                }
+            }
+        }
     }
     return ESP_OK;
 }
@@ -52,20 +67,27 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
     Response local;
     if (!resp) resp = &local;
     *resp = Response{};
+    resp->location.clear();
+    resp->set_cookies.clear();
+    resp->headers.clear();
     // Before net::start() a socket would be an assert in lwIP: a failed request instead, which its caller retries.
     if (!net::started()) {
         ESP_LOGW(TAG, "the network isn't started yet: %s", for_log(req.url).c_str());
         return -1;
     }
 
+    EventCtx ctx{resp, &req};
+    const int rx_buf = std::max(CHUNK, req.rx_buffer);
+    const bool can_keep = req.keep_tls && req.rx_buffer <= CHUNK;
+
     esp_http_client_config_t cfg = {};
     cfg.url = req.url.c_str();
     cfg.timeout_ms = req.timeout_ms;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
-    cfg.buffer_size = CHUNK;
-    cfg.buffer_size_tx = 4096;  // bearer tokens make for long headers
+    cfg.buffer_size = rx_buf;
+    cfg.buffer_size_tx = TX_BUF;  // long headers and query strings
     cfg.event_handler = on_event;
-    cfg.user_data = resp;
+    cfg.user_data = &ctx;
     cfg.keep_alive_enable = true;
     cfg.disable_auto_redirect = false;
     if (req.method == "POST") cfg.method = HTTP_METHOD_POST;
@@ -74,11 +96,11 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
     else cfg.method = HTTP_METHOD_GET;
 
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
-    cfg.save_client_session = req.keep_tls;
+    cfg.save_client_session = can_keep;
 #endif
     esp_http_client_handle_t c = nullptr;
     bool kept = false;  // c is (or becomes) the kept client
-    const std::string host = req.keep_tls ? host_of(req.url) : "";
+    const std::string host = can_keep ? host_of(req.url) : "";
     if (!host.empty()) {
         std::lock_guard<std::mutex> lk(s_kept_mu);
         if (!s_kept_busy) {
@@ -90,7 +112,7 @@ int perform(const Request& req, Response* resp, const DataFn& on_data, const Idl
                 esp_http_client_set_url(s_kept, req.url.c_str());
                 esp_http_client_set_method(s_kept, cfg.method);
                 esp_http_client_set_timeout_ms(s_kept, req.timeout_ms);
-                esp_http_client_set_user_data(s_kept, resp);
+                esp_http_client_set_user_data(s_kept, &ctx);
                 esp_http_client_delete_all_headers(s_kept);
                 // That took the headers esp_http_client_init() set too, and set_url() sets Host again only for a
                 // new host: put them back, or the request goes out without a Host (a 400 from most servers).
