@@ -2,6 +2,7 @@
 
 // Minimal blocking HTTPS client with streamed responses.
 
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -19,6 +20,10 @@ struct Request {
     // the handshake (a second or more on a weak link). For a host asked again and again where the wait shows (the
     // token of a call). One host's session is kept, the last one's.
     bool keep_tls = false;
+    // Optional receive/header buffer size in bytes when > 0 (defaults to the client's standard buffer).
+    int rx_buffer = 0;
+    // Response header names to capture into Response::headers (matched case-insensitively).
+    std::vector<std::string> response_headers;
 };
 
 struct Response {
@@ -27,6 +32,28 @@ struct Response {
     long long length = -1;  // Content-Length, -1 if the server sent none (chunked)
     std::vector<std::string> set_cookies;  // each Set-Cookie header, whole ("name=value; Path=/; ...")
     std::string location;  // the Location header, as sent ("" if none)
+    std::vector<std::pair<std::string, std::string>> headers;  // captured response headers requested by the caller
+
+    std::string header(const char* name) const {
+        if (!name || !*name) return {};
+        const size_t nlen = std::strlen(name);
+        for (const auto& h : headers) {
+            if (h.first.size() != nlen) continue;
+            bool same = true;
+            for (size_t i = 0; i < nlen; i++) {
+                unsigned char a = (unsigned char)h.first[i];
+                unsigned char b = (unsigned char)name[i];
+                if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+                if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+                if (a != b) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return h.second;
+        }
+        return {};
+    }
 };
 
 // A URL for the log: without its query, which may carry credentials (presigned S3 links do).
