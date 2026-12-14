@@ -9,9 +9,9 @@
 #include <vector>
 #include "esp_heap_caps.h"
 
-// Generated from the Grok Bot avatar engine by tools/avatars (not shipped in the repo). Without it, app shapes
-// fall back to the nearest built-in shape.
-#if __has_include("avatar_shapes.inc")
+// Generated from the Grok Bot avatar engine by tools/avatars (not shipped in the repo). Without it (or when
+// THEPUK_NO_APP_AVATARS is set), app shapes fall back to the nearest built-in shape.
+#if !defined(THEPUK_NO_APP_AVATARS) && __has_include("avatar_shapes.inc")
 #include "avatar_shapes.inc"
 #endif
 // A file generated before the rename says GROKPUK_AVATARS (it isn't in git, so old copies stay around: this PC's,

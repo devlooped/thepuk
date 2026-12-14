@@ -31,6 +31,9 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)
+if(THEPUK_CORE_DEFS)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ${THEPUK_CORE_DEFS})
+endif()
 thepuk_ws_task_hooks()
 
 # Size over speed for app/network/portal logic; -O2 for UI rendering, audio, echo canceller and display flush.

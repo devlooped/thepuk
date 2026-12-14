@@ -10,11 +10,17 @@ LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_30);
 LV_FONT_DECLARE(font_ui_32);
 LV_FONT_DECLARE(font_rsvp_38);
-LV_FONT_DECLARE(font_hud_24);
-LV_FONT_DECLARE(font_hud_14);
 // A value that fills the screen (a level in the settings): digits, '%' and a few signs only.
 LV_FONT_DECLARE(font_ui_96);   // Inter SemiBold
+#ifndef THEPUK_NO_JARVIS_HUD
+LV_FONT_DECLARE(font_hud_24);
+LV_FONT_DECLARE(font_hud_14);
 LV_FONT_DECLARE(font_hud_72);  // the Jarvis HUD's typeface
+#else
+#define font_hud_24 font_ui_24
+#define font_hud_14 font_ui_24
+#define font_hud_72 font_ui_96
+#endif
 
 namespace shapes {
 

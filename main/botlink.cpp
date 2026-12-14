@@ -21,16 +21,21 @@
 #include "util.h"
 
 static const char* TAG = "botlink";
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 // These tasks never write flash, so their stacks can live in PSRAM; internal RAM is left for Wi-Fi, DMA and the
 // display (on the board, internal stacks for all of them left Wi-Fi without memory at boot).
 static constexpr UBaseType_t STACK_CAPS = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+#endif
 
 namespace botlink {
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 void classic_feed(const int16_t* pcm, size_t n);  // below; also used by the voice-call fallback
+#endif
 
 namespace {
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 constexpr int RATE = audio::RATE;
 constexpr int STT_RATE = 16000;
 constexpr uint32_t IGNORE_MS = 250;          // the listen chime
@@ -46,18 +51,25 @@ constexpr float MAX_FLOOR = 1000;
 constexpr size_t FIRST_CHUNK = 220;          // first TTS request: short, for a fast first word
 constexpr size_t CHUNK = 600;
 constexpr const char* XAI = "https://api.x.ai/v1";
+#endif
 
 Handler s_handler;
 std::atomic<uint32_t> s_turn{0};
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 QueueHandle_t s_stt_q, s_turn_q, s_say_q;
+#else
+bool s_inited = false;
+#endif
 
 // Turn hand-off (s_mu).
 std::mutex s_mu;
 Bot s_bot;
 uint32_t s_seq = 0;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 enum class Stt { Waiting, Ready, Abort } s_stt = Stt::Waiting;
 std::string s_prompt;
 std::string s_heard_lang;  // language the user spoke this turn, as reported by STT
+#endif
 std::atomic<bool> s_rt{false};  // the current turn runs on the voice call
 // The provider whose voice session has the latest turn (provider.h). The mic, taps and cancels go to it, so a turn
 // stays with its provider even if the active one changes meanwhile.
@@ -68,6 +80,7 @@ provider::Provider& prov() {
     return p ? *p : provider::active();
 }
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 // Capture (s_cap_mu; feed() runs on the mic task).
 std::mutex s_cap_mu;
 bool s_listening = false;
@@ -84,6 +97,7 @@ struct Say {
     std::string text, voice, lang;
     float speed = 1;
 };
+#endif
 
 bool live(uint32_t turn) { return turn && s_turn.load() == turn; }
 
@@ -117,6 +131,7 @@ void post(Event::Type type, uint32_t turn, const std::string& text = {}, uint32_
     s_handler(e);
 }
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 std::string auth_header() { return "Bearer " + settings::get().api_key; }
 
 // "es_ES" / "ES-es" -> {"es", "es"}; "" or "auto" -> {"", ""}.
@@ -572,6 +587,7 @@ void start_classic(uint32_t turn) {
     }
     xQueueSend(s_turn_q, &turn, pdMS_TO_TICKS(100));
 }
+#endif  // !THEPUK_NO_CLASSIC_FALLBACK
 
 // ----------------------------------------------------------- voice call ---
 
@@ -588,7 +604,9 @@ uint32_t vc_adopt(const std::string& agent) {
         if (s_turn.load()) return 0;
         turn = ++s_seq;
         if (!turn) turn = ++s_seq;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
         s_stt = Stt::Abort;
+#endif
         s_rt = true;
         s_turn = turn;
         s_prov = &provider::active();  // only the active provider has a call open
@@ -597,10 +615,15 @@ uint32_t vc_adopt(const std::string& agent) {
     return turn;
 }
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 bool have_key() { return !settings::get().api_key.empty(); }
+#endif
 
 void vc_fallback(uint32_t turn) {
     if (turn && turn == s_check.load()) return check_failed("Couldn't start the voice call", false);  // the call is what's checked
+#ifdef THEPUK_NO_CLASSIC_FALLBACK
+    if (live(turn)) post(Event::Error, turn, "Couldn't start the voice call");
+#else
     if (!prov().caps().classic_fallback || !have_key()) {  // no classic path without an xAI key
         if (live(turn)) post(Event::Error, turn, "Couldn't start the voice call");
         return;
@@ -619,6 +642,7 @@ void vc_fallback(uint32_t turn) {
         classic_feed(held.data() + at, std::min<size_t>(RATE / 25, held.size() - at));
     s_rt = false;
     if (!held.empty()) ESP_LOGI(TAG, "kept %u ms said while the call was set up", (unsigned)(held.size() * 1000 / RATE));
+#endif
 }
 
 }  // namespace
@@ -627,6 +651,7 @@ void vc_fallback(uint32_t turn) {
 
 void init(Handler h) {
     s_handler = h;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     if (s_turn_q) return;
     s_stt_q = xQueueCreate(4, sizeof(uint32_t));
     s_turn_q = xQueueCreate(4, sizeof(uint32_t));
@@ -635,6 +660,10 @@ void init(Handler h) {
     xTaskCreatePinnedToCoreWithCaps(turn_task, "bl_turn", 10 * 1024, nullptr, 4, nullptr, 1, STACK_CAPS);
     xTaskCreatePinnedToCoreWithCaps(stt_task, "bl_stt", 8 * 1024, nullptr, 4, nullptr, 1, STACK_CAPS);
     xTaskCreatePinnedToCoreWithCaps(say_task, "bl_say", 8 * 1024, nullptr, 4, nullptr, 1, STACK_CAPS);
+#else
+    if (s_inited) return;
+    s_inited = true;
+#endif
     const provider::Hooks hooks{vc_post, vc_current, vc_adopt, vc_fallback};
     for (provider::Provider* p : provider::all()) p->session_init(hooks);
 }
@@ -650,17 +679,23 @@ uint32_t start(const Bot& bot) {
         turn = ++s_seq;
         if (!turn) turn = ++s_seq;
         s_bot = bot;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
         s_stt = rt ? Stt::Abort : Stt::Waiting;
         s_prompt.clear();
         s_heard_lang.clear();
+#endif
         s_rt = rt;
         s_turn = turn;
         s_prov = &p;
     }
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     drain_say_queue();
+#endif
     ESP_LOGD(TAG, "turn %u with %s (%s)", (unsigned)turn, bot.name.c_str(), rt ? "voice call" : "classic");
     if (rt) p.start(turn, bot);
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     else if (p.caps().classic_fallback && have_key()) start_classic(turn);
+#endif
     else post(Event::Error, turn, p.linked() ? std::string("Couldn't start the voice call") : std::string("Sign in to ") + p.name());
     return turn;
 }
@@ -671,9 +706,12 @@ void feed(const int16_t* pcm, size_t n) {
         prov().feed(pcm, n);
         return;
     }
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     classic_feed(pcm, n);
+#endif
 }
 
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
 // On-device VAD capture for the classic path.
 void classic_feed(const int16_t* pcm, size_t n) {
     bool heard = false, ended = false;
@@ -726,14 +764,17 @@ void classic_feed(const int16_t* pcm, size_t n) {
         post(Event::SpeechEnd, turn);
     }
 }
+#endif  // !THEPUK_NO_CLASSIC_FALLBACK
 
 void commit() {
     if (s_rt.load()) {
         prov().commit();
         return;
     }
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     std::lock_guard<std::mutex> lk(s_cap_mu);
     if (s_listening && s_speech && live(s_cap_turn)) end_capture_locked();
+#endif
 }
 
 void cancel() {
@@ -743,15 +784,19 @@ void cancel() {
         std::lock_guard<std::mutex> lk(s_mu);
         was = s_turn.load();
         s_turn = 0;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
         s_stt = Stt::Abort;
+#endif
     }
     prov().cancel(was);
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
     {
         std::lock_guard<std::mutex> lk(s_cap_mu);
         s_listening = false;
         s_rec.clear();
     }
     drain_say_queue();
+#endif
 }
 
 uint32_t current() { return s_turn.load(); }
@@ -780,7 +825,9 @@ uint32_t check_begin(const Bot& bot, std::string* err) {
         turn = ++s_seq;
         if (!turn) turn = ++s_seq;
         s_bot = bot;
+#ifndef THEPUK_NO_CLASSIC_FALLBACK
         s_stt = Stt::Abort;
+#endif
         s_rt = true;
         s_prov = &p;
         {

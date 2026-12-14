@@ -1,9 +1,14 @@
 # Reusable source list for thepuk firmware (used by main/CMakeLists.txt and parent projects embedding this repo).
 # Sets:
 #   THEPUK_CORE_SRCS       core firmware C/C++ sources (without ext_default.cpp)
+#   THEPUK_CORE_DEFS       optional compile definitions derived from the feature toggles below
 #   THEPUK_EXT_DEFAULT_SRC default no-op extension hooks (ext_default.cpp)
 #   THEPUK_CORE_INC_DIRS   core include directories
 #   THEPUK_PORTAL_HTML     default uncompressed setup portal HTML path
+# Optional feature toggles (all ON by default; extenders may set OFF to omit unused built-in features):
+#   THEPUK_APP_AVATARS      generated app avatar shapes (ui/avatar_shapes.inc)
+#   THEPUK_JARVIS_HUD       Jarvis HUD fonts (ui/fonts/font_hud_*.c)
+#   THEPUK_CLASSIC_FALLBACK classic STT/TTS fallback pipeline in botlink.cpp
 # Defines:
 #   thepuk_ws_task_hooks() call it after idf_component_register(): without it, a socket's task has its stack in
 #                          internal RAM, and ws_esp.cpp's functions for it are unused
@@ -16,6 +21,17 @@ else()
 endif()
 set(THEPUK_EXT_DEFAULT_SRC "${_tp_main}/ext_default.cpp")
 list(REMOVE_ITEM THEPUK_CORE_SRCS "${THEPUK_EXT_DEFAULT_SRC}")
+set(THEPUK_CORE_DEFS "")
+if(DEFINED THEPUK_APP_AVATARS AND NOT THEPUK_APP_AVATARS)
+    list(APPEND THEPUK_CORE_DEFS THEPUK_NO_APP_AVATARS)
+endif()
+if(DEFINED THEPUK_JARVIS_HUD AND NOT THEPUK_JARVIS_HUD)
+    list(FILTER THEPUK_CORE_SRCS EXCLUDE REGEX "/ui/fonts/font_hud_[0-9]+[.]c$")
+    list(APPEND THEPUK_CORE_DEFS THEPUK_NO_JARVIS_HUD)
+endif()
+if(DEFINED THEPUK_CLASSIC_FALLBACK AND NOT THEPUK_CLASSIC_FALLBACK)
+    list(APPEND THEPUK_CORE_DEFS THEPUK_NO_CLASSIC_FALLBACK)
+endif()
 set(THEPUK_CORE_INC_DIRS "${_tp_main}" "${_tp_main}/ui")
 set(THEPUK_PORTAL_HTML "${_tp_main}/web/portal.html")
 
