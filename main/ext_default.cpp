@@ -39,6 +39,14 @@ void on_conversation(Conversation) {}
 void on_answer(int, bool) {}
 bool steps_wanted(ui::Steps*) { return false; }
 bool hold_tutorial() { return false; }
+void toggles(Toggle*) {}
+void set_toggle(int, bool) {}
+void settings_to_json(cJSON*) {}
+void settings_from_json(const cJSON*) {}
+uint32_t screen_off_ms(uint32_t ms) { return ms; }
+bool rest_dim_begin(uint32_t*) { return false; }
+bool rest_dim_wanted() { return false; }
+void rest_dim_end() {}
 
 bool touch_override(int32_t*, int32_t*, bool*) { return false; }
 void on_speaker_frame(const int16_t*, size_t, bool) {}
@@ -110,6 +118,8 @@ bool is_extra_secret_blob(const char*) { return false; }
 
 // Standalone builds have no default custom-page renderer (assistants that bring their own use Provider::page_renderer()).
 const PageRenderer* custom_page_renderer() { return nullptr; }
+const HomeBot* home_bot() { return nullptr; }
+const Wear* wear() { return nullptr; }
 bool custom_shape_from_str(const char* s, Shape* out) {
     for (provider::Provider* p : provider::all())
         if (const PageRenderer* r = p->page_renderer(); r && r->shape_from_key && r->shape_from_key(s, out)) return true;

@@ -29,6 +29,9 @@ constexpr uint32_t BRIGHT_MS = 6000;  // the tab stays bright this long after a 
 constexpr uint32_t FADE_MS = 450;     // bright to rest, and back
 constexpr uint32_t FAN_MS = 300;      // connecting: one more arc of the fan each step
 
+float s_bump_dx = 0, s_bump_dy = 0;  // tab_bump
+int s_bump_bars = -1;
+
 uint32_t s_woke_at = 0;
 bool s_glancing = false;
 float s_bright = 1;      // 0 at rest (dim) .. 1 bright
@@ -38,7 +41,7 @@ float s_pull = 0;
 // What each part showed when it was last drawn: a change repaints it.
 struct TabKey {
     ui::Levels lv;
-    int bright, in, glance, fan, pull, text_sz;
+    int bright, in, glance, fan, pull, text_sz, bump_x, bump_y, bump_bars;
     bool shown, convo, mic_off;
     bool operator==(const TabKey&) const = default;
 };
@@ -56,6 +59,12 @@ const char* pct_text() {
     return b;
 }
 uint32_t pct_color(uint32_t normal) { return charging() ? GREEN : status::battery_low() ? RED : normal; }
+
+// Where the Wi-Fi icon goes in a tab of width w: (the middle of what the tab holds) - 28, or the middle alone.
+float wifi_x_for(bool chg, float pct_w, float mic_w) {
+    const float x = CX - (chg ? 13 : 0) - pct_w / 2 + mic_w / 2;
+    return has_battery() ? x - 28 : x;
+}
 
 // The tab's top (TAB_TOP) is the same bright or at rest: dimming doesn't move it. The capsule stays whole inside the
 // round edge, 10 px or more from it. A swipe down starts anywhere at the top of the screen, not on the capsule alone;
@@ -86,6 +95,7 @@ void draw_tab(Painter& p, bool bright, float full_alpha = -1) {
     const float pct_w = pct_in ? 8 + (float)p.text_w(pct_text()) : 0, mic_w = ui::mic_off() ? MIC_W : 0;
     const float w = (wifi && batt ? TAB_W : TAB_W - 40) + (chg ? 26 : 0) + pct_w + mic_w, h = TAB_H + s_pull,
                 top = TAB_TOP, cy = top + TAB_H / 2;
+    p.ox += s_bump_dx, p.oy += s_bump_dy;  // knocked out of place (tab_bump)
     p.rect(CX - w / 2, top, w, h, TAB_H / 2, 0x0B0B0D);
     p.frame(CX - w / 2, top, w, h, TAB_H / 2, 2, bright ? G3 : G4);
     const uint32_t c = bright ? WHITE : G2;
@@ -93,7 +103,10 @@ void draw_tab(Painter& p, bool bright, float full_alpha = -1) {
     const float wx = batt ? x - 28 : x, bx = wifi ? x + 24 : x;
     // Amber at rest too, a little dimmer: it is the one thing on the tab that is about privacy.
     if (mic_w) p.mic((wifi ? wx : bx) - MIC_W - 2, cy, 30, AMBER, bright ? 255 : 170, true);
-    if (wifi) p.wifi(wx, cy - 1, 30, status::fan(s_lv.wifi), c, 255, status::fan_t());
+    if (wifi) {
+        const ui::Wifi lv = s_bump_bars >= 3 ? ui::Wifi::Good : s_bump_bars == 2 ? ui::Wifi::Fair : s_bump_bars == 1 ? ui::Wifi::Weak : s_lv.wifi;
+        p.wifi(wx, cy - 1, 30, status::fan(lv), c, 255, status::fan_t());
+    }
     if (batt) {
         const float saved = p.alpha;
         if (full_alpha >= 0 && status::battery_low()) p.alpha = full_alpha;
@@ -103,6 +116,7 @@ void draw_tab(Painter& p, bool bright, float full_alpha = -1) {
     if (chg) p.bolt(bx + 34, cy, 22, GREEN);
     if (pct_in) p.text(bx + 18 + 8, cy, pct_text(), RED, text_font(), 255, -1);
     else if (low) p.text(CX, top + h + 8 + text_line_h() / 2.0f, pct_text(), RED);
+    p.ox -= s_bump_dx, p.oy -= s_bump_dy;
 }
 
 // The glance: Wi-Fi, battery and percent, big, for 2 s after a wake. ms: since the wake.
@@ -205,7 +219,8 @@ void tick() {
     s_bright = bright ? std::min(1.0f, s_bright + step) : std::max(0.0f, s_bright - step);
 
     const TabKey tk{s_lv, (int)(s_bright * 255), (int)(tab_in() * 255), s_glancing ? (int)since_wake() / 33 : -1,
-                    status::fan_step(), (int)s_pull, paint::text_size(), tab_shown(), conversation(), ui::mic_off()};
+                    status::fan_step(), (int)s_pull, paint::text_size(), (int)s_bump_dx, (int)s_bump_dy, s_bump_bars,
+                    tab_shown(), conversation(), ui::mic_off()};
     if (!(tk == s_tab_drawn)) {
         s_tab_drawn = tk;
         lv_obj_invalidate(s_tab);
@@ -240,6 +255,20 @@ bool news_shown() { return !s_glancing && !conversation(); }
 void tab_pull(float px) {
     s_pull = std::max(0.0f, px);
     tick();
+}
+
+void tab_bump(float dx, float dy, int bars) {
+    s_bump_dx = dx, s_bump_dy = dy, s_bump_bars = bars;
+    tick();
+}
+
+bool wifi_spot(float* x, float* y) {
+    if (!tab_shown() || !has_wifi()) return false;
+    const bool bright = !conversation() && s_bright > 0;
+    const float pct_w = tab_pct_width(bright);
+    *x = wifi_x_for(charging(), pct_w, ui::mic_off() ? MIC_W : 0);
+    *y = TAB_TOP + TAB_H / 2.0f - 1;
+    return true;
 }
 
 void woke() {

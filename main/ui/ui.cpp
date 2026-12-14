@@ -240,6 +240,7 @@ struct Pose {
     float send;  // >= 0: the dots are outlines filling up as the upload goes (no pulse)
     bool think_exit;
     float lay;
+    float tilt;  // an extension turns it (ui::FaceFx), degrees
 };
 
 // A bot's custom picture: a round image about the size of a round body, in a ring of its colour. No eyes and no tilt
@@ -419,8 +420,12 @@ constexpr uint32_t PRESS_MS = 80;
 bool s_pressing = false;
 uint32_t s_press_at = 0;
 float s_press_from = 0;
+// Through a swipe it stays as the last frame before it drew it (s_press_drawn): the face's picture is of that
+// size, and let go, or squeezed on, it was made again in the swipe's first frame, which that held back 15 ms.
+float s_press_drawn = 0, s_press_held = 0;
+uint32_t s_frame = 1;  // goes up once a tick, before its frame is drawn
 float face_press() {
-    if (s_scrolling) return 0;
+    if (s_scrolling) return s_press_held;
     const float t = std::min(1.0f, lv_tick_elaps(s_press_at) / (float)PRESS_MS);
     return lerp(s_press_from, s_pressing ? 1.0f : 0.0f, t);
 }
@@ -431,6 +436,13 @@ void set_pressing(bool on) {
     s_pressing = on;
     s_press_at = lv_tick_get();
 }
+
+// What an extension makes the home screen's bot do by itself (ext::HomeBot) and wear (ext::Wear); nullptr: nothing.
+const ext::HomeBot* s_bot = nullptr;
+const ext::Wear* s_wear = nullptr;
+ui::FaceFx bot_fx() { return s_bot && s_bot->fx ? s_bot->fx() : ui::FaceFx{}; }
+bool bot_moving() { return s_bot && s_bot->moving && s_bot->moving(); }
+uint32_t worn_look() { return s_wear && s_wear->look ? s_wear->look() : 0; }  // 0: nothing is worn now
 
 Pose pose_for(int idx) {
     Pose p{};
@@ -465,9 +477,11 @@ Pose pose_for(int idx) {
         const charge::Fx f = charge::fx();
         p.cx += f.dx, p.cy += f.dy, p.size *= 1 + f.grow;
     }
-    p.look_x = a.look_x;
-    p.look_y = a.look_y;
-    p.blink = a.blink;
+    const ui::FaceFx al = active ? bot_fx() : ui::FaceFx{};  // what an extension makes it do by itself
+    p.cx += al.dx, p.cy += al.dy, p.size *= 1 + al.grow, p.tilt = al.tilt;
+    p.look_x = lerp(a.look_x, al.lx, al.look);
+    p.look_y = lerp(a.look_y, al.ly, al.look);
+    p.blink = std::max(a.blink, al.shut);
     p.level = a.level;
     p.think = a.think;
     p.think_exit = a.think_exit;
@@ -476,10 +490,16 @@ Pose pose_for(int idx) {
     return p;
 }
 
+bool worn_area(int idx, const Pose& p, lv_area_t* a);
+void add_area(lv_area_t* a, const lv_area_t& b) {
+    a->x1 = std::min(a->x1, b.x1), a->y1 = std::min(a->y1, b.y1), a->x2 = std::max(a->x2, b.x2), a->y2 = std::max(a->y2, b.y2);
+}
 lv_area_t avatar_bounds(int idx, const Pose& p) {
     if (const ext::PageRenderer* cr = page_renderer(idx)) {
         const float r = p.size * cr->extent;
-        return {(int32_t)(p.cx - r) - 3, (int32_t)(p.cy - r) - 3, (int32_t)(p.cx + r) + 3, (int32_t)(p.cy + r) + 3};
+        lv_area_t a = {(int32_t)(p.cx - r) - 3, (int32_t)(p.cy - r) - 3, (int32_t)(p.cx + r) + 3, (int32_t)(p.cy + r) + 3};
+        if (lv_area_t h; worn_area(idx, p, &h)) add_area(&a, h);  // and what it wears
+        return a;
     }
     float r = p.size * 0.85f;
     lv_area_t a;
@@ -498,21 +518,18 @@ lv_area_t avatar_bounds(int idx, const Pose& p) {
         a.x1 = std::min(a.x1, (int32_t)(p.cx - 40));
         a.x2 = std::max(a.x2, (int32_t)(p.cx + 40));
     }
+    if (lv_area_t h; worn_area(idx, p, &h)) add_area(&a, h);  // what it wears
     return a;
 }
 
-// The cable's moment lights the face from inside (charge::Fx lit, fill): its body drawn again over it, turned toward
-// white (halfway at lit 1), below the line fill of the way up it; a picture, a white disc over it.
-void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
-    const charge::Fx f = charge::fx();
-    if (f.lit < 0.01f || p.size < 1) return;
-    const float r = p.size * 0.6f, front = p.cy + r - f.fill * 2 * r;
+// The face's body drawn again over it between the lines y0 and y1, turned toward the colour c by opa; a picture, a
+// disc of it over it.
+void wash_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot, float y0, float y1, uint32_t c, lv_opa_t opa) {
     paint::Painter pp{layer};
-    const lv_area_t old = pp.clip(0, front, W, H);
-    const lv_opa_t opa = (lv_opa_t)(127 * std::min(1.0f, f.lit));
+    const lv_area_t old = pp.clip(0, y0, W, y1);
     if (pp.mute) {
     } else if (photos::get(m.agent)) {
-        pp.disc(p.cx, p.cy, p.size * 0.5f, 0xFFFFFF, opa);
+        pp.disc(p.cx, p.cy, p.size * 0.5f, c, opa);
     } else if (const lv_image_dsc_t* img = shapes::body(m.shape, m.color)) {
         const int n = shapes::IMG_SIZE;
         lv_draw_image_dsc_t d;
@@ -534,14 +551,76 @@ void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
     pp.unclip(old);
 }
 
+// An extension greys the face above the line its colour has come back to (ui::FaceFx grey, colour); the
+// cable's moment lights it from inside (charge::Fx lit, fill): white, halfway at lit 1, below the line fill of the way up it.
+void light_face(lv_layer_t* layer, const Member& m, const Pose& p, float rot) {
+    if (p.size < 1) return;
+    const float r = p.size * 0.6f;
+    const ui::FaceFx al = bot_fx();
+    const charge::Fx f = charge::fx();
+    const float g = al.grey > 0.01f ? 190 * std::min(1.0f, al.grey) : 0, l = f.lit >= 0.01f ? 127 * std::min(1.0f, f.lit) : 0;
+    const float gy = p.cy + r - al.colour * 2 * r, ly = p.cy + r - f.fill * 2 * r;  // grey above gy, light below ly
+    // Where both are, one wash of the two mixed: the same body drawn twice over one place shows only the last.
+    const float top = g > 0 && l > 0 ? std::min(ly, gy) : gy, bot = g > 0 && l > 0 ? std::max(ly, gy) : gy;
+    if (g > 0) wash_face(layer, m, p, rot, 0, top, 0x8A8796, (lv_opa_t)g);
+    if (g > 0 && l > 0 && ly < gy) {
+        const float w = l / (l + g);
+        auto mix = [w](int sh) { const int a = (0x8A8796 >> sh) & 0xFF; return (uint32_t)(a + (255 - a) * w) << sh; };
+        wash_face(layer, m, p, rot, top, bot, mix(16) | mix(8) | mix(0), (lv_opa_t)std::max(g, l));
+    }
+    if (l > 0) wash_face(layer, m, p, rot, g > 0 ? bot : ly, H, 0xFFFFFF, (lv_opa_t)l);
+}
+
+// What an extension puts on a page's face (ext::Wear): the face as it is drawn now, for it. False: nothing goes on
+// this one (a group, a picture, a face gone to the thinking dots). Its place at rest is the face at its largest
+// (idle, its voice swelling it), on the page as it stands or raised over a status line.
+bool worn_face(int idx, const Pose& p, ext::WornFace* f) {
+    if (idx < 0 || idx >= (int)s_pages.size() || is_group(idx)) return false;
+    const Page& pg = s_pages[idx];
+    if (pg.members.empty()) return false;
+    const Member& m = pg.members.back();
+    if (photos::get(m.agent)) return false;
+    const ext::PageRenderer* cr = page_renderer(idx);
+    if (cr) {
+        if (!cr->draw || p.think > 0.001f) return false;
+        f->size = p.size, f->rot = 0;
+    } else {
+        const float k = std::clamp((p.think - 0.4f) / 0.6f, 0.0f, 1.0f);
+        if (k >= 0.5f) return false;  // it shrinks with the face, and goes with its eyes
+        f->size = p.think <= 0.001f ? p.size : p.size * (1.0f - 0.86f * k);
+        f->rot = p.think <= 0.001f ? m.tilt + p.tilt + std::sin(idle_t() * 2 * PI / 5.3f) * 1.8f : 0;
+    }
+    f->slot = (uint32_t)idx * 2, f->here = idx == s_page;
+    f->shape = m.shape, f->color = m.color, f->renderer = cr, f->scene = nullptr;
+    f->cx = p.cx, f->cy = p.cy;
+    const float cy = idx == s_page ? s_brief_cy : H / 2.0f;
+    f->rest_cx = W / 2.0f, f->rest_cy = H / 2.0f, f->raised_cy = BRIEF_CY;
+    f->rest_size = (cr ? cr->rest_brief : brief_body(idx, H / 2.0f)) * 1.09f;
+    f->raised = std::clamp((H / 2.0f - cy) / (H / 2.0f - BRIEF_CY), 0.0f, 1.0f);
+    f->raised_size = f->raised > 0 ? (cr ? cr->rest_brief : brief_body(idx, BRIEF_CY)) * 1.09f : f->rest_size;
+    return true;
+}
+// What it covers on the screen with the face's middle at p.cx, p.cy; false: nothing on this face.
+bool worn_area(int idx, const Pose& p, lv_area_t* a) {
+    if (!s_wear || !s_wear->area || !worn_look()) return false;
+    ext::WornFace f;
+    return worn_face(idx, p, &f) && s_wear->area(f, a);
+}
+void draw_worn(lv_layer_t* layer, int idx, const Pose& p) {
+    if (!s_wear || !s_wear->draw || !worn_look()) return;
+    ext::WornFace f;
+    if (worn_face(idx, p, &f)) s_wear->draw(layer, f);
+}
+
 void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int slot) {
-    float rot = m.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
+    float rot = m.tilt + p.tilt + std::sin(t * 2 * PI / 5.3f) * 1.8f;
     const bool photo = photos::get(m.agent) != nullptr;
     if (p.think <= 0.001f) {
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, p.size, p.level, t, LV_OPA_COVER);
         draw_body(layer, m, p.cx, p.cy, p.size, rot, LV_OPA_COVER, slot, !photo);
         if (slot == s_page * 2) light_face(layer, m, p, rot);  // under the eyes
         draw_eyes(layer, m, p.cx, p.cy, p.size, rot, p.look_x, p.look_y, p.blink, LV_OPA_COVER);
+        if (slot >= 0 && slot % 2 == 0) draw_worn(layer, slot / 2, p);  // over the eyes
         return;
     }
     // Convo "thinking" morph: the body collapses into three pulsing dots.
@@ -553,6 +632,7 @@ void draw_single(lv_layer_t* layer, const Member& m, const Pose& p, float t, int
         if (photo) draw_ring(layer, m.color, p.cx, p.cy, body_size, 0, t, body_opa);
         draw_body(layer, m, p.cx, p.cy, body_size, 0, body_opa, slot, !photo);
         if (k < 0.5f) draw_eyes(layer, m, p.cx, p.cy, body_size, 0, 0, 0, 0, (lv_opa_t)(255 * (1.0f - 2 * k)));
+        if (slot >= 0 && slot % 2 == 0) draw_worn(layer, slot / 2, p);  // shrinking with it, gone with its eyes
     }
     const float spacing = 20.0f;
     const float base[3] = {5.0f, 7.5f, 5.0f};
@@ -628,6 +708,10 @@ void avatar_draw_cb(lv_event_t* e) {
     const Page& pg = s_pages[idx];
     if (pg.members.empty()) return;
     Pose p = pose_for(idx);
+    if (idx == s_page && !s_scrolling) {  // the squeeze of a press as this frame draws it (its first strip's)
+        static uint32_t frame = 0;
+        if (frame != s_frame) frame = s_frame, s_press_drawn = face_press();
+    }
     lv_area_t c;
     lv_obj_get_coords(obj, &c);
     // The screen is drawn in strips of 20 lines and this runs for each one, for every page in sight: 75 times a
@@ -641,6 +725,7 @@ void avatar_draw_cb(lv_event_t* e) {
     if (const ext::PageRenderer* cr = page_renderer(idx); cr && cr->draw) {
         const Member& m = pg.members.back();
         cr->draw(layer, m.shape, m.color, photos::get(m.agent), custom_pose(idx, p), LV_OPA_COVER);
+        draw_worn(layer, idx, p);
         return;
     }
     if (pg.members.size() == 1) {
@@ -861,12 +946,34 @@ struct PrimedCustom {
 };
 std::vector<PrimedCustom> s_primed_customs;
 
+// Where the scene being drawn says its face is (ui::avatar_at), for what an extension puts on it (ext::Wear); and
+// the face its area was last redrawn for.
+struct SceneFace {
+    float cx = 0, cy = 0, r = 0;
+};
+SceneFace s_face_now, s_face_worn;
+bool s_face_worn_on = false;
+// A scene's face for the extension: round, at rest where the scene says its avatar is, as big as it says it gets.
+ext::WornFace scene_face(int idx, lv_obj_t* obj, const SceneFace& sf) {
+    const ui::CustomScene* c = s_pages[idx].custom;
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    ext::WornFace f;
+    f.slot = 0x10000u + (uint32_t)idx, f.here = idx == s_page, f.scene = c, f.color = c->accent;
+    f.cx = sf.cx, f.cy = sf.cy, f.size = 2 * sf.r;
+    f.rest_cx = (float)(c->avatar_x + a.x1), f.rest_cy = (float)(c->avatar_y + a.y1), f.rest_size = 2.0f * c->face_r;
+    return f;
+}
 void custom_draw_cb(lv_event_t* e) {
     lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
     const int idx = (int)(intptr_t)lv_obj_get_user_data(obj);
     if (idx < 0 || idx >= (int)s_pages.size()) return;
     const ui::CustomScene* c = s_pages[idx].custom;
+    s_face_now = {};
     if (c && c->draw) c->draw(e);
+    // What an extension puts on the face, where the scene drew it now (in a call too).
+    if (c && s_face_now.r > 0 && s_wear && s_wear->draw && worn_look())
+        s_wear->draw(lv_event_get_layer(e), scene_face(idx, obj, s_face_now));
 }
 void custom_cover_cb(lv_event_t* e) {
     lv_obj_t* obj = (lv_obj_t*)lv_event_get_current_target(e);
@@ -944,6 +1051,19 @@ void sync_custom_timer() {
             const Page* pg = active_page();
             if (!pg || pg->scene != ui::Scene::Custom || !pg->custom || !pg->custom->tick || !pg->av) return;
             pg->custom->tick(pg->av, scene_view());
+            // What an extension put on the face follows it: the scene redraws only its face, so where that was and
+            // will be is redrawn too when the face moved (or it came or went).
+            const bool on = s_wear && s_wear->area && worn_look();
+            const SceneFace a = s_face_worn, b = s_face_now;
+            if (on != s_face_worn_on) {
+                s_face_worn_on = on, s_face_worn = b;
+                lv_obj_invalidate(pg->av);
+            } else if (on && b.r > 0 && (std::fabs(a.cx - b.cx) >= 0.5f || std::fabs(a.cy - b.cy) >= 0.5f || std::fabs(a.r - b.r) >= 0.5f)) {
+                lv_area_t x, y;
+                if (a.r > 0 && s_wear->area(scene_face(s_page, pg->av, a), &x)) lv_obj_invalidate_area(pg->av, &x);
+                if (s_wear->area(scene_face(s_page, pg->av, b), &y)) lv_obj_invalidate_area(pg->av, &y);
+                s_face_worn = b;
+            }
         }, c->frame_ms, nullptr);
     } else {
         lv_timer_set_period(s_custom_timer, c->frame_ms);
@@ -1724,6 +1844,7 @@ void reset_anim() {
 uint32_t s_rest_look = 0;
 bool rest_unchanged() {
     if (charge::moving()) return false;  // the cable's moment: the face moves and lights, whatever its look says
+    if (bot_moving()) return false;      // and what an extension makes it do by itself
     if (s_face != ui::Face::Idle || s_a.think > 0 || sending() || s_page >= (int)s_pages.size()) {
         s_rest_look = 0;
         return false;
@@ -1737,6 +1858,7 @@ bool rest_unchanged() {
     uint32_t h = 2166136261u;
     auto add = [&h](float v) { h = (h ^ (uint32_t)lroundf(v)) * 16777619u; };
     add((float)s_page), add(p.lay * 200), add(p.dial * 200);
+    h = (h ^ worn_look()) * 16777619u;  // what it wears came, went or moved
     if (const auto* renderer = page_renderer(s_page)) {
         if (!renderer->look) return false;
         const Member& m = pg.members.back();
@@ -2215,6 +2337,8 @@ void tick_cb(lv_timer_t*) {
     profile::Scope prof_scope(7);
 #endif
     posed::next_frame();  // a ready-made pose may be remade from here, not during a frame
+    s_frame++;
+    if (s_wear && s_wear->next_frame) s_wear->next_frame();  // and what an extension keeps for a frame
     anim_tick();
     pull_tick();
     hold_tick();
@@ -2222,6 +2346,7 @@ void tick_cb(lv_timer_t*) {
     wizard::tick();
     status::tick();
     charge::tick();
+    if (s_bot && s_bot->tick) s_bot->tick();
     tutorial::tick();
     lockscreen::tick();
     update_page_hint();
@@ -2233,8 +2358,9 @@ void tick_cb(lv_timer_t*) {
     if (s_face == ui::Face::Idle) ready_neighbours();
     if (cur_scene() == ui::Scene::Custom) return;  // the provider's scene has its own timer (sync_custom_timer)
     if (s_dimmed && s_face == ui::Face::Idle && s_layout == ui::Layout::Brief && s_a.lay == 0 && s_a.think == 0 &&
-        !sending())
-        return;  // dimmed and at rest: freeze idle animations to avoid display DMA and CPU wakeups
+        !sending() && !bot_moving())
+        return;  // dimmed and at rest: freeze idle animations to avoid display DMA and CPU wakeups (what an
+                 // extension plays moves on)
     if (cur_scene() == ui::Scene::Jarvis) {
         hud_tick();
         return;
@@ -2379,13 +2505,17 @@ void tile_event_cb(lv_event_t* e) {
             s_pull = Pull{};
             lv_indev_wait_release(lv_indev_active());
             if (s_cb.on_tap) s_cb.on_tap();
-        } else pull_press(p);
+        } else {
+            if (s_bot && s_bot->pressed) s_bot->pressed();
+            pull_press(p);
+        }
         return;
     }
     if (code == LV_EVENT_PRESSING) return pull_move(p);
     if (code == LV_EVENT_SHORT_CLICKED) {
         pull_move(p);  // where it lifted counts too
         if (s_pull.moved >= TAP_SLOP) return;
+        if (s_bot && s_bot->tapped && s_bot->tapped()) return;  // the tap was for what it was doing, not a conversation
         if (s_pull.tap) shade::open();
         else if (s_cb.on_tap) s_cb.on_tap();
         return;
@@ -2453,11 +2583,38 @@ Rows rows_at(int x) {
     if (b >= 0) page_rows(b, &r);
     return r;
 }
+// What an extension puts on a face (ext::Wear) can stand above its face's lines, and is narrow. Lines of the whole
+// width up to its top were a third more to send to the panel at each step, and the panel's scan caught the last of
+// them up: it came out in steps. So its part above the band is repainted only as wide as it is: where the ones in
+// sight are, and where they were.
+struct Tops {
+    lv_area_t a[2];
+    int n = 0;
+};
+Tops s_tops_now, s_tops_was;
+Tops tops_at(int x) {
+    Tops h;
+    const int tc = tile_count();
+    if (tc == 0) return h;
+    const int col = x <= 0 ? 0 : std::min(x / W, tc - 1);
+    for (int c = col; c <= col + 1 && c < tc; c++) {
+        if (c > col && x <= col * W) break;
+        const int i = col_to_page(c);
+        if (i < 0 || i >= (int)s_pages.size() || s_pages[i].scene != ui::Scene::Bots) continue;
+        lv_area_t a;
+        const Pose p = pose_for(i);
+        if (!worn_area(i, p, &a)) continue;
+        lv_area_move(&a, c * W - x, 0);
+        h.a[h.n++] = a;
+    }
+    return h;
+}
 void scroll_band() {
     s_band_x = lv_obj_get_scroll_x(s_tv);
     s_band_now = rows_at(s_band_x);
     s_band_was = s_band_now;
     if (s_dirty_valid) s_band_was.add(s_dirty_prev.y1, s_dirty_prev.y2);
+    s_tops_now = s_tops_was = tops_at(s_band_x);
 }
 void scroll_band_cb(lv_event_t* e) {
     if (s_building) return;
@@ -2469,6 +2626,8 @@ void scroll_band_cb(lv_event_t* e) {
     if (x != s_band_x) {
         s_band_was = s_band_now;
         s_band_now = rows_at(x);
+        s_tops_was = s_tops_now;
+        s_tops_now = tops_at(x);
         s_band_x = x;
     }
     Rows r = s_band_now;
@@ -2476,6 +2635,15 @@ void scroll_band_cb(lv_event_t* e) {
     if (r.y2 < r.y1) return;
     a->y1 = std::clamp(r.y1 - 2, 0, H - 1) & ~1;  // the panel's windows are even (board.cpp)
     a->y2 = std::clamp(r.y2 + 2, 0, H - 1) | 1;
+    // Their parts above the band (asked for here, they come back through this callback, and pass as they are).
+    const int top = a->y1;
+    for (const Tops* hs : {&s_tops_now, &s_tops_was})
+        for (int i = 0; i < hs->n; i++) {
+            lv_area_t h = hs->a[i];
+            h.x1 = std::max<int32_t>(h.x1 - 2, 0) & ~1, h.x2 = std::min<int32_t>(h.x2 + 2, W - 1) | 1;
+            h.y1 = std::max<int32_t>(h.y1 - 2, 0) & ~1, h.y2 = std::min<int32_t>(h.y2, top - 1);
+            if (h.x2 > h.x1 && h.y2 > h.y1) lv_obj_invalidate_area(s_tv, &h);
+        }
 }
 
 // Only the bodies of the page on screen and of the AROUND ones on each side stay (shape and colour, as the pages
@@ -2528,6 +2696,27 @@ void keep_near() {
 // every first swipe to an agent. The two pages each side of this one get theirs while this one rests, one a tick
 // (the next first: the way most swipes go). Also keep the immediate left/right pages' posed buffers warm so the first
 // frame of a swipe doesn't stall resampling the incoming avatar.
+// A page's face in the pose a swipe will show it in, made now if it isn't: the clock of the faces' motion has
+// stopped (anim_tick), and the pose kept ready for a page next to the one on screen (ready_neighbours) is of an
+// earlier moment, a little turned from this one. Remade in the swipe's first frame that shows it, it held that frame
+// back 10 ms, which the panel's scan showed as a tear in the top of the faces.
+void pose_for_swipe(int i) {
+    if (i < 0 || i >= (int)s_pages.size() || i == s_page) return;
+    const Page& pg = s_pages[i];
+    if (pg.scene != ui::Scene::Bots || pg.members.size() != 1 || page_renderer(i)) return;
+    const Member& m = pg.members[0];
+    if (photos::get(m.agent)) return;  // a photo isn't turned: its pose is the one kept
+    const lv_image_dsc_t* src = shapes::body(m.shape, m.color);
+    if (!src) return;
+    const Pose p = pose_for(i);
+    if (p.think > 0.001f) return;
+    const int pvx = shapes::IMG_SIZE / 2, pvy = shapes::IMG_SIZE / 2;
+    const float k = p.size * shapes::span(m.shape) / shapes::IMG_SIZE;
+    const float rot = m.tilt + p.tilt + std::sin(idle_t() * 2 * PI / 5.3f) * 1.8f;  // draw_single's
+    int ox, oy;
+    posed::get((uint32_t)i * 2, src, k, k, rot, pvx, pvy, &ox, &oy, true);
+}
+
 void ready_neighbours() {
     const int n = (int)s_pages.size();
     if (n < 2) return;
@@ -2561,6 +2750,14 @@ void ready_neighbours() {
         posed::get(slot, src, k, k, rot, sz / 2, sz / 2, &ox, &oy, opaque);
         return;  // at most one pose built per idle tick
     }
+    // And what an extension puts on their faces, which may be slow to draw the first time: one thing a tick.
+    if (s_wear && s_wear->ready && worn_look())
+        for (int d : {1, -1}) {
+            const int i = has_wrap() ? ((s_page + d) % n + n) % n : s_page + d;
+            if (i < 0 || i >= n || i == s_page || s_pages[i].scene != ui::Scene::Bots) continue;
+            ext::WornFace f;
+            if (worn_face(i, pose_for(i), &f) && s_wear->ready(f)) return;
+        }
 }
 
 // The pages have come to rest.
@@ -2595,6 +2792,7 @@ void pages_settled() {
         s_status_text.clear();
         show_status();
         if (s_cb.on_page) s_cb.on_page(idx);
+        if (s_bot && s_bot->settled) s_bot->settled(idx);
     } else {
         leave_unused_customs(cur_custom());
     }
@@ -2623,6 +2821,7 @@ void tv_event_cb(lv_event_t* e) {
             if (a->duration > 260) lv_anim_set_duration(a, 260);
         }
         anim_tick();  // the clock up to here, then it stands
+        if (!s_scrolling) s_press_held = s_press_drawn;  // and the squeeze of the press that became this swipe
         s_pressing = false;
         s_press_from = 0;
         s_press_at = 0;
@@ -2634,6 +2833,12 @@ void tv_event_cb(lv_event_t* e) {
             const int cur_col = tile_col(s_page);
             if (cur_col > 0) prime_custom(col_to_page(cur_col - 1), col_av(cur_col - 1));
             if (cur_col + 1 < tile_count()) prime_custom(col_to_page(cur_col + 1), col_av(cur_col + 1));
+            // The face this swipe brings in, in its pose before the first frame (pose_for_swipe). Not the other
+            // one, and not again as the finger lets go and the pages run on: each is 15 ms.
+            lv_point_t v = {0, 0};
+            if (lv_indev_t* in = lv_indev_active(); in && !s_scrolling) lv_indev_get_vect(in, &v);
+            if (cur_col > 0 && v.x > 0) pose_for_swipe(col_to_page(cur_col - 1));
+            if (cur_col + 1 < tile_count() && v.x < 0) pose_for_swipe(col_to_page(cur_col + 1));
         }
         scroll_band();
         s_scrolling = true;
@@ -2858,6 +3063,13 @@ bool home_clear() {
     return !s_dimmed && !s_call_live && !s_scrolling && !shade::shown() && !wizard::shown() && !tutorial::shown() &&
            !lock_shown();
 }
+bool home_quiet() {
+    return !s_still && !s_call_live && !s_scrolling && !shade::shown() && !wizard::shown() && !tutorial::shown() &&
+           !lock_shown() && !s_notice && !s_standby && cur_scene() == ui::Scene::Bots && s_face == ui::Face::Idle &&
+           s_layout == ui::Layout::Brief && s_page < (int)s_pages.size() && !charge::moving();
+}
+bool screen_dimmed() { return s_dimmed; }
+bool pages_moving() { return s_scrolling; }
 bool hint_shown() { return s_want_status; }
 bool mic_off() { return s_mic_off; }
 bool in_conversation() { return s_call_live; }
@@ -3029,6 +3241,8 @@ void init(const Callbacks& cb) {
 
     status::init(scr);    // over the home screens
     charge::init(scr);    // the cable's lightning: over them and the tab
+    s_bot = ext::home_bot(), s_wear = ext::wear();
+    if (s_bot && s_bot->init) s_bot->init(scr);  // what an extension makes the bot do by itself: over them too
     tutorial::init(scr);  // over them and the status
     shade::init(scr);     // over all of those: a lesson pulls it down
     wizard::init(scr);  // over all of it
@@ -3063,6 +3277,7 @@ void build(const std::vector<PageSpec>& specs, int start_page) {
     lv_obj_clean(s_tv);
     s_building = false;
     posed::clear();  // the pages' ready-made poses: other bots now
+    if (s_wear && s_wear->clear) s_wear->clear();  // and what an extension kept for their faces
 
     std::vector<PageSpec> list = specs;
     if (list.empty()) {
@@ -3353,6 +3568,7 @@ void set_status(const std::string& text) {
     show_status();
 }
 const std::string& status() { return s_status_text; }
+void avatar_at(float cx, float cy, float r) { s_face_now = {cx, cy, r}; }
 
 void pulse() {
     s_pulse_at = lv_tick_get();
@@ -3391,7 +3607,7 @@ bool back() {
     return true;
 }
 
-void woke() {
+void woke(bool glance) {
     s_dimmed = false;
     if (s_custom_timer) lv_timer_resume(s_custom_timer);
     pages_follow();
@@ -3402,8 +3618,11 @@ void woke() {
     lockscreen::asleep(false);
     show_standby(false);
     s_woke_at = lv_tick_get();
-    status::woke();
-    show_page_hint();
+    if (glance) {
+        status::woke();
+        show_page_hint();
+    }
+    if (s_bot && s_bot->woke) s_bot->woke(glance);
 }
 
 void show_standby(bool on) {
@@ -3437,6 +3656,7 @@ void dimmed() {
     shade::close(false);
     wizard::close();
     tutorial::dimmed();
+    if (s_bot && s_bot->dimmed) s_bot->dimmed();
 }
 
 void show_notice(const std::string& title, const std::string& body, const std::string& qr, const std::string& reveal,

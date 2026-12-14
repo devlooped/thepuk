@@ -7,6 +7,7 @@
 // Unplug: the face sinks 8 px and shrinks 2.5% and comes back over 0.6 s; a small spark fizzles at the bottom edge.
 // Full: light rises through the face from its bottom to its top (0.05 .. 0.85 s), then it glows (to 0.95 s), lifts a
 // little and settles; the glow is gone at 1.7 s.
+// Bump: one strike's flash and light without its bolt, and a smaller shake: gone by 0.4 s.
 
 #include "charge.h"
 
@@ -21,7 +22,7 @@ namespace {
 
 using namespace paint;
 
-constexpr float PLUG_S = 0.95f, UNPLUG_S = 0.7f, FULL_S = 1.75f;
+constexpr float PLUG_S = 0.95f, UNPLUG_S = 0.7f, FULL_S = 1.75f, BUMP_S = 0.4f;
 constexpr float TAIL_S = 0.15f;  // moving() stays true this long after, for the face's last frame at rest
 struct Strike {
     float at;
@@ -37,7 +38,14 @@ ui::Charge s_kind = ui::Charge::Plug;
 uint32_t s_at = 0;
 float s_t = 0;  // the moment's time in its last tick: every strip of the screen drawn till the next is of that time
 float secs() { return lv_tick_elaps(s_at) / 1000.0f; }
-float length() { return s_kind == ui::Charge::Plug ? PLUG_S : s_kind == ui::Charge::Unplug ? UNPLUG_S : FULL_S; }
+float length() {
+    switch (s_kind) {
+        case ui::Charge::Plug: return PLUG_S;
+        case ui::Charge::Unplug: return UNPLUG_S;
+        case ui::Charge::Bump: return BUMP_S;
+        default: return FULL_S;
+    }
+}
 float rad(float deg) { return deg * PI / 180; }
 
 // A small random of its own (mulberry32), so a bolt's shape is the same in every strip of one frame.
@@ -115,8 +123,9 @@ void bolt(Painter& p, float x0, float y0, float x1, float y1, uint32_t seed, flo
     }
 }
 
-// How much the screen flashes now (0..1): each strike's, dying away.
+// How much the screen flashes now (0..1): each strike's, dying away; a bump's, at once.
 float flash(float t) {
+    if (s_kind == ui::Charge::Bump) return std::exp(-t / DECAY_S);
     float f = 0;
     for (const Strike& s : STRIKES)
         if (t >= s.at) f = std::max(f, std::exp(-(t - s.at) / DECAY_S));
@@ -129,11 +138,12 @@ void draw_cb(lv_event_t* e) {
     const float t = s_t;
     const ui::Spot a = ui::avatar_spot();
     const uint32_t frame = (uint32_t)(t * 30);
-    if (s_kind == ui::Charge::Plug) {
+    if (s_kind == ui::Charge::Plug || s_kind == ui::Charge::Bump) {
         if (const float f = flash(t); f > 0.02f) {
             p.fill(a.color, (int)(30 * f));  // the dark lit a moment in the face's colour (the face lights itself: fx)
             p.ring(CX, CY, 226, 14, a.color, (int)(80 * f));
         }
+        if (s_kind == ui::Charge::Bump) return;
         for (int k = 0; k < (int)(sizeof STRIKES / sizeof STRIKES[0]); k++) {
             const Strike& s = STRIKES[k];
             const float l = (t - s.at) / STRIKE_S;
@@ -158,7 +168,8 @@ void draw_cb(lv_event_t* e) {
 
 // Whether the object has anything to draw at t.
 bool drawing(float t) {
-    return (s_kind == ui::Charge::Plug && t < PLUG_S) || (s_kind == ui::Charge::Unplug && t < 0.35f);
+    return (s_kind == ui::Charge::Plug && t < PLUG_S) || (s_kind == ui::Charge::Unplug && t < 0.35f) ||
+           (s_kind == ui::Charge::Bump && t < 0.3f);
 }
 
 void show(bool on) {
@@ -209,6 +220,10 @@ Fx fx() {
             f.grow += 0.04f * e;
         }
         f.lit = 0.6f * flash(t);  // each strike lights the face from inside
+    } else if (s_kind == ui::Charge::Bump) {
+        const float e = std::exp(-t / DECAY_S);
+        f.dx = std::sin(t * 95) * 4 * e, f.dy = std::cos(t * 81) * 3 * e;
+        f.lit = 0.6f * e;
     } else if (s_kind == ui::Charge::Unplug) {
         const float d = std::sin(PI * seg(t, 0.05f, 0.6f));
         f.dy = 8 * d;
@@ -248,6 +263,7 @@ void charge(Charge c) {
 bool charge_playing() { return s_on; }
 
 void charge_light(lv_layer_t* layer, float cx, float cy, float r, float lit, float fill) {
+    avatar_at(cx, cy, r);
     if (lit < 0.01f || r < 1) return;
     Painter p{layer};
     const lv_area_t old = p.clip(0, cy + r - fill * 2 * r, W, H);

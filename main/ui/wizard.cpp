@@ -62,6 +62,10 @@ const Def DEFS[] = {
     {ui::Setting::Words, "Show words", Icon::Words, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Interrupt, "Interrupt by voice", Icon::Mic, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Sounds, "Sounds", Icon::Note, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    // An extension's own on/off settings (their names and glyphs supplied in SettingsView::toggles).
+    {ui::Setting::Toggle1, "", Icon::Spark, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    {ui::Setting::Toggle2, "", Icon::Spark, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
+    {ui::Setting::Toggle3, "", Icon::Spark, Kind::Toggle, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::Voice, "Voice", Icon::Voice, Kind::List, VIOLET, 0, 0, 0, nullptr},
     {ui::Setting::SetupPage, "Setup page", Icon::Qr, Kind::Action, VIOLET, 0, 0, 0, "Show QR"},
     // Optional extension action page (labels supplied in SettingsView::extra_*).
@@ -108,6 +112,25 @@ constexpr uint32_t HOLD_MS = 800, FILL_MS = 700;
 
 lv_obj_t* s_obj = nullptr;
 ui::SettingsView s_v;
+// An extension's own on/off setting (ui::Setting::Toggle1..3): which of SettingsView::toggles; -1: not one.
+int toggle_of(ui::Setting s) {
+    const int i = (int)s - (int)ui::Setting::Toggle1;
+    return i >= 0 && i < 3 ? i : -1;
+}
+// A setting's name and glyph: its own, or the extension's for the ones it supplies.
+const char* title_of(const Def& d) {
+    if (const int i = toggle_of(d.id); i >= 0) return s_v.toggles[i].title.c_str();
+    return d.id == ui::Setting::Extra ? s_v.extra_title.c_str() : d.title;
+}
+Icon icon_of(const Def& d) {
+    const int i = toggle_of(d.id);
+    if (i < 0) return d.ic;
+    switch (s_v.toggles[i].icon) {
+        case ui::ToggleIcon::Note: return Icon::Note;
+        case ui::ToggleIcon::Speed: return Icon::Speed;
+        default: return Icon::Spark;
+    }
+}
 const Def* s_pages[MAX_PAGES];  // the settings there are
 int s_n = 0;
 std::vector<std::string> s_names;  // their names: the list's choices
@@ -205,6 +228,9 @@ int get(ui::Setting s) {
         case ui::Setting::Words: return s_v.words;
         case ui::Setting::Interrupt: return s_v.interrupt;
         case ui::Setting::Sounds: return s_v.sounds;
+        case ui::Setting::Toggle1:
+        case ui::Setting::Toggle2:
+        case ui::Setting::Toggle3: return s_v.toggles[toggle_of(s)].on;
         default: return 0;
     }
 }
@@ -221,6 +247,9 @@ void put(ui::SettingsView& v, ui::Setting s, int x) {
         case ui::Setting::Words: v.words = x != 0; break;
         case ui::Setting::Interrupt: v.interrupt = x != 0; break;
         case ui::Setting::Sounds: v.sounds = x != 0; break;
+        case ui::Setting::Toggle1:
+        case ui::Setting::Toggle2:
+        case ui::Setting::Toggle3: v.toggles[toggle_of(s)].on = x != 0; break;
         default: break;
     }
 }
@@ -431,7 +460,7 @@ void drum_content(Painter& p, const Def& d) {
             const ui::Wifi wf = status::levels().wifi;
             p.wifi(CX, TOP_Y, 28, status::fan(wf == ui::Wifi::None ? ui::Wifi::Lost : wf), G1, 255, status::fan_t());
         } else {
-            icon(p, d.ic, CX, TOP_Y, 28, G1);
+            icon(p, icon_of(d), CX, TOP_Y, 28, G1);
         }
     }
     if (asking(d)) return drum_ask(p, d);
@@ -532,8 +561,7 @@ void drum_content(Painter& p, const Def& d) {
 // A setting's name along the bottom (the list's: Settings), off screens from the middle.
 void drum_title(Painter& p, const Def& d, float off) {
     const float o = 1 - std::fabs(off);
-    const bool own = &d != &LIST && (s_one || d.id == ui::Setting::Extra);  // the chooser's, the extension's
-    const char* t = !own ? d.title : s_one ? s_one_title.c_str() : s_v.extra_title.c_str();
+    const char* t = &d != &LIST && s_one ? s_one_title.c_str() : title_of(d);  // the chooser's; the extension's
     if (o > 0) {
         const std::string lbl = fit(p, t, 2.0f * chord(TITLE_Y + text_line_h() / 2.0f, 16));
         p.text(CX + off * W, TITLE_Y, lbl.c_str(), G1, text_font(), (int)(255 * o));
@@ -868,7 +896,7 @@ void show(bool on) {
 void build_names() {
     s_names.clear();
     for (int i = 0; i < s_n; i++)
-        s_names.push_back(s_pages[i]->id == ui::Setting::Extra ? s_v.extra_title : s_pages[i]->title);
+        s_names.push_back(title_of(*s_pages[i]));
 }
 
 // The settings there are, keeping the one chosen where it can. One whose page was open and is no more: the list.

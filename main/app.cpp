@@ -302,6 +302,13 @@ void sound(audio::Earcon e) {
     audio::earcon(e);
 }
 
+// --------------------------------------------------------- the screen's rest ---
+// On the cable an extension may keep the screen dim for a while instead of dark (ext::rest_dim_begin).
+constexpr int REST_DIM_BRIGHTNESS = 10;
+bool s_rest_dim = false;
+uint32_t s_rest_dim_ms = 0;
+int s_shown = 0;  // the page on screen, as on_page last said
+
 // An error, saying what to do about it: until the next touch or ERROR_MS (tick). Two low notes with it.
 void show_error(const std::string& s) {
     set_status(s, ERROR_MS);
@@ -683,6 +690,15 @@ void update_settings_view() {
     if (dev) v.pages.push_back(S::Interrupt);
     v.sounds = st.sounds;
     if (dev) v.pages.push_back(S::Sounds);
+    if (dev) {  // an extension's own on/off settings
+        ext::Toggle own[ext::TOGGLES_MAX];
+        ext::toggles(own);
+        for (int i = 0; i < ext::TOGGLES_MAX; i++) {
+            if (!own[i].title || !*own[i].title) continue;
+            v.toggles[i] = {own[i].title, own[i].icon, own[i].on};
+            v.pages.push_back((S)((int)S::Toggle1 + i));
+        }
+    }
     // The provider's voice, as its setup-page field offers it.
     if (voice_choices(&v.voices, &v.voice)) v.pages.push_back(S::Voice);
     if (dev) {
@@ -822,7 +838,7 @@ void to_think() {
 }
 
 void use_assistant(provider::Provider& p);
-bool wake_screen();
+bool wake_screen(bool glance = true);
 
 // ---------------------------------------------- the setup page's QR ---
 
@@ -997,7 +1013,7 @@ void refresh_notice() {
     }
 }
 
-bool wake_screen();
+bool wake_screen(bool glance);
 void on_busy_notice(bool on, const std::string& title, const std::string& body) {
     if (on) {
         s_notice = Notice::Busy;
@@ -1216,7 +1232,7 @@ void set_standby(bool on) {
 
 void go_idle();
 void set_status(const std::string& s, uint32_t hide_after_ms);
-bool wake_screen();
+bool wake_screen(bool glance);
 
 bool lock_enabled() {
     return ext::has_device_controls() && screenlock::on();  // hosted in another app: that device's own lock
@@ -1438,8 +1454,9 @@ void dim_screen() {
     if (s_phase == Phase::Idle && !s_call_open.load() && !audio::playing()) audio::pause();
 }
 
-bool wake_screen() {
+bool wake_screen(bool glance) {
     s_last_touch = now_ms();
+    s_rest_dim = false;
     set_standby(false);
     s_standby_dark_at = 0;
     if (s_dim == 0) return false;
@@ -1448,7 +1465,7 @@ bool wake_screen() {
     if (ext::has_sleep()) doze_exit();
     s_dim = 0;
     board::set_brightness(screen_brightness());
-    with_ui([] { ui::woke(); });  // a glance at the levels
+    with_ui([glance] { ui::woke(glance); });  // a glance at the levels, unless an extension woke it (wake_quietly)
     return true;
 }
 
@@ -1839,6 +1856,13 @@ void on_setting(ui::Setting which, int v) {
         case ui::Setting::Words: cJSON_AddBoolToObject(o, "show_words", v != 0); break;
         case ui::Setting::Interrupt: cJSON_AddBoolToObject(o, "talk_over", v != 0); break;
         case ui::Setting::Sounds: cJSON_AddBoolToObject(o, "sounds", v != 0); break;
+        case ui::Setting::Toggle1:
+        case ui::Setting::Toggle2:
+        case ui::Setting::Toggle3:  // an extension's own: it keeps it
+            cJSON_Delete(o);
+            ext::set_toggle((int)which - (int)ui::Setting::Toggle1, v != 0);
+            update_settings_view();
+            return;
         case ui::Setting::Sleep:
             if (v >= 0 && v < (int)s_sleep_mins.size()) cJSON_AddNumberToObject(o, "light_sleep_min", s_sleep_mins[v]);
             break;
@@ -1868,6 +1892,7 @@ void on_setting(ui::Setting which, int v) {
 
 void on_page(int idx) {
     wake_screen();
+    s_shown = idx;
     if (idx < 0 || idx >= (int)s_home.size()) return;
     stop_turn();
     s_phase = Phase::Idle;
@@ -2448,12 +2473,23 @@ void tick() {
     if (s_phase != Phase::Idle) s_last_touch = sleep_now;
     const uint32_t inactive = sleep_now - s_last_touch;
     const Settings& st = settings::get();
-    const uint32_t off_ms = (ext::has_sleep() && st.light_sleep_min > 0) ? (uint32_t)st.light_sleep_min * 60000u : OFF_MS;
+    uint32_t off_ms = (ext::has_sleep() && st.light_sleep_min > 0) ? (uint32_t)st.light_sleep_min * 60000u : OFF_MS;
+    off_ms = ext::screen_off_ms(off_ms);
     if (s_dim == 0 && inactive > std::min(DIM_MS, off_ms)) dim_screen();
+    // On the cable, with only the home screen on it, an extension may keep it dim for a while instead of dark.
+    const bool may_rest_dim = board::on_cable() && !lock_enabled() && s_phase == Phase::Idle &&
+                              s_notice == Notice::None && !s_standby;
     if (s_dim == 1 && inactive > off_ms) {
         s_dim = 2;
         s_off_at = sleep_now;
-        board::set_brightness(0);
+        s_rest_dim_ms = 0;
+        s_rest_dim = may_rest_dim && ext::rest_dim_begin(&s_rest_dim_ms);
+        board::set_brightness(s_rest_dim ? std::min(REST_DIM_BRIGHTNESS, st.brightness) : 0);
+    }
+    if (s_rest_dim && (sleep_now - s_off_at > s_rest_dim_ms || !may_rest_dim || s_dim != 2 || !ext::rest_dim_wanted())) {
+        s_rest_dim = false;
+        ext::rest_dim_end();
+        if (s_dim == 2) board::set_brightness(0);
     }
     if (s_standby_dark_at && sleep_now >= s_standby_dark_at) standby_dark();
     if (s_dim == 2) lock_if_due();
@@ -3182,6 +3218,26 @@ void post_ext(int code) {
     e->i = code;
     post(e);
 }
+
+std::vector<std::string> home_pages() {
+    std::vector<std::string> ids;
+    ids.reserve(s_home.size());
+    for (const HomeEntry& e : s_home) ids.push_back(e.spec.scene == ui::Scene::Bots ? e.spec.id : std::string());
+    return ids;
+}
+
+int home_page() { return s_shown; }
+
+bool wake_quietly() {
+    if (!s_dim || s_phase != Phase::Idle || s_notice != Notice::None || s_standby) return false;
+    return wake_screen(false);
+}
+
+bool may_chime() { return settings::get().sounds && s_phase == Phase::Idle && !audio::capturing() && !s_dozing; }
+
+bool dozing() { return s_dozing; }
+
+void refresh_settings_view() { update_settings_view(); }
 
 bool start_external_login(ExternalSignIn flow, std::string* err) {
     std::string local_err;

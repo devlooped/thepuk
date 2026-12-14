@@ -415,6 +415,7 @@ std::string to_json(bool include_secrets) {
     cJSON_AddBoolToObject(o, "talk_over", s.talk_over);
     cJSON_AddBoolToObject(o, "call_buttons", s.call_buttons);
     cJSON_AddBoolToObject(o, "sounds", s.sounds);
+    ext::settings_to_json(o);  // an extension's own
     cJSON_AddNumberToObject(o, "light_sleep_min", s.light_sleep_min);
     cJSON_AddNumberToObject(o, "deep_sleep_min", s.deep_sleep_min);
     cJSON_AddStringToObject(o, "provider", provider::active().id());
@@ -533,6 +534,7 @@ bool apply_json(const char* json, bool* wifi_added, bool* wifi_changed, bool* ke
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "call_buttons"); cJSON_IsBool(b))
         s.call_buttons = cJSON_IsTrue(b);
     if (const cJSON* b = cJSON_GetObjectItemCaseSensitive(o, "sounds"); cJSON_IsBool(b)) s.sounds = cJSON_IsTrue(b);
+    ext::settings_from_json(o);  // an extension's own
     if (jnum(o, "light_sleep_min", &d)) s.light_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if (jnum(o, "deep_sleep_min", &d)) s.deep_sleep_min = std::clamp((int)d, 0, 24 * 60);
     if ((v = jstr(o, "provider"))) {  // a provider in this build
@@ -614,6 +616,22 @@ void set_value(const char* key, const std::string& v, bool erase_empty, bool per
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
     if (present) nvs_set_str(h, key, v.c_str());
     else nvs_erase_key(h, key);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+int load_int(const char* key, int def) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return def;
+    const int v = get_int(h, key, def);
+    nvs_close(h);
+    return v;
+}
+
+void save_int(const char* key, int v) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_i32(h, key, v);
     nvs_commit(h);
     nvs_close(h);
 }

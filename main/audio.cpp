@@ -385,16 +385,6 @@ float out_level() { return s_out_level.load(); }
 std::atomic<uint32_t> s_earcons{0};
 
 void earcon(Earcon e) {
-    if (s_paused.load()) resume();
-    // Each a note or a few: from f0 to f1 Hz over ms, then gap ms of silence. env: Lin rises over its first tenth and
-    // falls to the end; Bell rises in 4% and dies away; Click (the tick) dies away at once; Crackle is noise that dies
-    // away, the cable's spark.
-    enum class Env : uint8_t { Lin, Bell, Click, Crackle };
-    struct Note {
-        float f0, f1;
-        int ms, gap;
-        Env env;
-    };
     static const Note start[] = {{660, 990, 120, 0, Env::Lin}}, end[] = {{880, 587, 120, 0, Env::Lin}},
                       error[] = {{330, 330, 110, 40, Env::Lin}, {220, 220, 150, 0, Env::Lin}},
                       tick[] = {{1600, 1600, 18, 0, Env::Click}},
@@ -406,13 +396,17 @@ void earcon(Earcon e) {
         int n;
     };
     const Tune tunes[] = {{start, 1}, {end, 1}, {error, 2}, {tick, 1}, {plug, 3}, {unplug, 2}, {full, 3}};
-    const Tune& tune = tunes[(int)e];
+    tune(tunes[(int)e].notes, tunes[(int)e].n);
+}
+
+void tune(const Note* notes, int n, float gain) {
+    if (s_paused.load()) resume();
     constexpr size_t MAX = RATE * 45 / 100;  // 450 ms, the longest (Full's)
     EXT_RAM_BSS_ATTR static int16_t tone[MAX];  // in PSRAM where the build allows it (internal RAM is scarce)
     size_t len = 0;
     uint32_t noise = 12345;
-    for (int k = 0; k < tune.n; k++) {
-        const Note& nt = tune.notes[k];
+    for (int k = 0; k < n; k++) {
+        const Note& nt = notes[k];
         const size_t N = std::min((size_t)(RATE * nt.ms / 1000), MAX - len);
         float phase = 0;
         for (size_t i = 0; i < N; i++) {
@@ -420,16 +414,17 @@ void earcon(Earcon e) {
             if (nt.env == Env::Crackle) {
                 noise = noise * 1103515245u + 12345u;
                 const float v = (float)(int16_t)(noise >> 16) / 32768.0f;
-                tone[len++] = (int16_t)(v * std::exp(-6.0f * t) * 6000.0f);
+                tone[len++] = (int16_t)(v * std::exp(-6.0f * t) * 6000.0f * gain);
                 continue;
             }
             const float f = nt.f0 + (nt.f1 - nt.f0) * t;
             phase += 2.0f * (float)M_PI * f / RATE;
             const float env = nt.env == Env::Click  ? std::exp(-5.0f * t)
                               : nt.env == Env::Bell ? (t < 0.04f ? t / 0.04f : std::exp(-4.2f * (t - 0.04f)))
+                              : nt.env == Env::Soft ? std::sin((float)M_PI * t)
                               : t < 0.1f        ? t / 0.1f
                                                 : (1.0f - t) / 0.9f;
-            tone[len++] = (int16_t)(std::sin(phase) * env * 5000.0f);
+            tone[len++] = (int16_t)(std::sin(phase) * env * 5000.0f * gain);
         }
         for (size_t i = 0; i < (size_t)(RATE * nt.gap / 1000) && len < MAX; i++) tone[len++] = 0;
     }

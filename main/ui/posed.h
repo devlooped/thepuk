@@ -21,6 +21,13 @@ namespace posed {
 const lv_image_dsc_t* get(uint32_t slot, const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy,
                           int* ox, int* oy, bool opaque_on_black = false);
 
+// The same resampling into a buffer the caller keeps, for a picture with a cache of its own: *buf and *cap (0 at
+// first) grow as needed (PSRAM; free *buf with heap_caps_free), *img is the pose (RGB565A8), and *ox, *oy where its
+// top-left corner goes from the pivot's place on screen. The pivot may be outside the picture. False: none (no
+// memory, an empty picture, or a pose too big), and *img is not to be drawn.
+bool pose_into(const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy, uint8_t** buf, size_t* cap,
+               lv_image_dsc_t* img, int* ox, int* oy);
+
 // True if `slot` already has a cached pose for `src` (and refreshes its idle timestamp so it stays warm).
 bool warm(uint32_t slot, const lv_image_dsc_t* src, bool opaque_on_black = false);
 

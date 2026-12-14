@@ -17,6 +17,7 @@
 namespace provider {
 class Provider;
 }
+struct cJSON;
 
 namespace ext {
 
@@ -108,6 +109,35 @@ bool steps_wanted(ui::Steps* out);
 // The first minutes' tutorial (ui::start_tutorial) waits while this is true: the extension's own setup is under way.
 bool hold_tutorial();
 
+// ---- Optional settings of the extension's own ----
+// Up to 3 on/off settings on the puck's settings, after Sounds (ui::Setting::Toggle1..3): the extension fills the
+// ones there are now (out[0..TOGGLES_MAX-1]), each with its name, its glyph and whether it is on; one left without a
+// name isn't shown. Asked on the app task whenever the settings are built. Default: none.
+struct Toggle {
+    const char* title = "";
+    ui::ToggleIcon icon = ui::ToggleIcon::Spark;
+    bool on = false;
+};
+constexpr int TOGGLES_MAX = 3;
+void toggles(Toggle* out);
+void set_toggle(int i, bool on);  // one was switched on the puck; app task. Keeping it is the extension's.
+// The same settings for the setup page, which reads and saves them with the puck's own: added to the JSON it reads,
+// and taken from what it saved. Keeping them is the extension's (settings::load_int, settings::save_int).
+void settings_to_json(cJSON* o);
+void settings_from_json(const cJSON* o);
+
+// ---- Optional: the screen's rest ----
+// The time untouched after which the screen goes dark, ms: an extension may shorten it. Default: as given.
+uint32_t screen_off_ms(uint32_t ms);
+// The screen is about to go dark on the cable, with nothing on it but the home screen (no conversation, no notice,
+// no lock, not standby): an extension may keep it dim instead for a while. rest_dim_begin: true to keep it dim for
+// up to *ms; rest_dim_wanted: asked each tick while it lasts, false ends it; rest_dim_end: it is over (its time, or
+// something else took the screen), and dark now. A wake ends it without that call (HomeBot::woke). App task.
+// Default: dark at once.
+bool rest_dim_begin(uint32_t* ms);
+bool rest_dim_wanted();
+void rest_dim_end();
+
 // ---- Optional remote setup QR ----
 bool setup_qr_show(const std::string& title, const std::string& body, const std::string& url,
                    const std::string& reveal);
@@ -164,10 +194,70 @@ struct PageRenderer {
     bool (*shape_from_key)(const char* key, Shape* out) = nullptr;
     const char* (*shape_key)(Shape) = nullptr;
     uint32_t (*shape_colour)(Shape) = nullptr;
+    // For what an extension puts on an avatar (Wear), fitted to it:
+    // What it stays off: the avatar's eyes and what it wears on them, as up to 4 discs (x, y, r each, in the pose's
+    // size from its middle, y down) written to xyr. Returns how many; -1: nothing is put on it (it has its own on its
+    // head). nullptr: none.
+    int (*eyes)(Shape, float* xyr) = nullptr;
+    // Its picture's coverage, the outline a thing is seated on: n x n bytes, one a pixel (over 128: the avatar), a
+    // pixel 1/n of the pose's size, row mid at the pose's middle. nullptr: a round head of the pose's size.
+    const uint8_t* (*mask)(Shape, int* n, float* mid) = nullptr;
 };
 
 const PageRenderer* custom_page_renderer();
 bool custom_shape_from_str(const char* s, Shape* out);
 const char* custom_shape_to_str(Shape s);
+
+// ---- Optional: the home screen's bot, moved and dressed by the extension ----
+// What an extension makes the bot on the home screen do by itself. All on the UI task, under its lock (board::LvLock);
+// any may be nullptr.
+struct HomeBot {
+    // Once, after the core's own layers over the home screens (the tab, the cable's moment) and before its panels:
+    // for an object of its own over the home screens.
+    void (*init)(lv_obj_t* screen) = nullptr;
+    void (*tick)() = nullptr;             // every home tick (33 ms)
+    ui::FaceFx (*fx)() = nullptr;         // what the face of the page on screen does now
+    bool (*moving)() = nullptr;           // something of it plays: the face is drawn every frame, dimmed or not
+    void (*pressed)() = nullptr;          // a finger came down on the home screen, awake
+    bool (*tapped)() = nullptr;           // that touch, as a tap: true when it took it (no conversation opens)
+    void (*settled)(int page) = nullptr;  // the pages settled on this one
+    void (*woke)(bool touch) = nullptr;   // the screen came on: a touch woke it, or the extension did (app::wake_quietly)
+    void (*dimmed)() = nullptr;           // the screen dimmed or went off
+};
+const HomeBot* home_bot();  // nullptr (the default): none
+
+// A face the home screen draws, for what an extension puts on it (Wear): a bot page's one face (not a group's, not a
+// picture, not while it is the thinking dots), or a scene's (ui::avatar_at).
+struct WornFace {
+    uint32_t slot = 0;                        // which: a bot page's index * 2, a scene's 0x10000 + its page
+    bool here = false;                        // the page on screen, not one next to it
+    Shape shape = Shape::Circle;              // a page's avatar,
+    uint32_t color = 0;                       // its colour,
+    const PageRenderer* renderer = nullptr;   // and its own renderer (eyes, mask); nullptr: one of the core's shapes
+    const ui::CustomScene* scene = nullptr;   // a scene's round face (size: its diameter); nullptr: a page's
+    float cx = 0, cy = 0, size = 0, rot = 0;  // as it is drawn now: its middle, its size, turned by rot degrees
+    // Where it rests, for a place on it that stays as it moves and grows: its middle and its size standing in the
+    // middle of the page (a scene's: only these two and rest_cy, its largest size being the scene's to say), raised
+    // over a status line, and how far it is raised now (0 .. 1).
+    float rest_cx = 0, rest_cy = 0, rest_size = 0;
+    float raised_cy = 0, raised_size = 0, raised = 0;
+};
+// Something the extension puts on the faces. All on the UI task, while it draws or between frames; any may be
+// nullptr.
+struct Wear {
+    void (*next_frame)() = nullptr;  // once before each frame: what it keeps for a frame may be remade from here
+    // A number that changes when what is worn looks different (it came or went, or moved); 0: nothing is
+    // worn now, and nothing else is asked.
+    uint32_t (*look)() = nullptr;
+    // What it covers on the screen on this face, for drawing it again; false: nothing on this one.
+    bool (*area)(const WornFace& f, lv_area_t* a) = nullptr;
+    // Drawn over the face the core has just drawn, in the same strip of the screen.
+    void (*draw)(lv_layer_t* layer, const WornFace& f) = nullptr;
+    // A page next to the one on screen, while they rest: what a swipe to it will need, made now, one thing a call.
+    // True: it made something (no more is made in this tick).
+    bool (*ready)(const WornFace& f) = nullptr;
+    void (*clear)() = nullptr;  // other pages now: what it kept for the faces goes
+};
+const Wear* wear();  // nullptr (the default): none
 
 }  // namespace ext

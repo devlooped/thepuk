@@ -255,6 +255,19 @@ void clear() {
     for (Entry& e : s_e) drop(e);
 }
 
+bool pose_into(const lv_image_dsc_t* src, float sx, float sy, float rot, int pvx, int pvy, uint8_t** buf, size_t* cap,
+               lv_image_dsc_t* img, int* ox, int* oy) {
+    if (!src || sx <= 0.01f || sy <= 0.01f) return false;
+    if (src->header.cf != LV_COLOR_FORMAT_RGB565A8 && src->header.cf != LV_COLOR_FORMAT_ARGB8888) return false;
+    Entry e;
+    e.buf = *buf, e.cap = *cap;
+    const bool ok = pose(e, src, sx, sy, rot, pvx, pvy, false);
+    *buf = e.buf, *cap = e.cap;  // grown, or gone with no memory for it
+    if (!ok) return false;
+    *img = e.img, *ox = e.ox, *oy = e.oy;
+    return true;
+}
+
 bool warm(uint32_t slot, const lv_image_dsc_t* src, bool opaque_on_black) {
     if (!src) return true;
     for (Entry& c : s_e) {

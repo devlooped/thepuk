@@ -20,6 +20,19 @@ void run_on_app(const std::function<void()>& fn);
 // Posts an extension event code to the app task (delivered to ext::on_app_event).
 void post_ext(int code);
 
+// For an extension that makes the puck do something by itself. All on the app task.
+// The home screen's pages in order, each bot's page by its bot's id ("": not a bot's page); and the one on screen.
+std::vector<std::string> home_pages();
+int home_page();
+// Turns a dimmed or dark screen on as a touch would, without the glance at the levels: only with nothing going on
+// (no conversation, no notice, not in standby). False: it didn't.
+bool wake_quietly();
+// A sound of the extension's own may play now: Sounds on, no conversation, the microphone closed, not asleep.
+bool may_chime();
+bool dozing();  // in light sleep (ext::has_sleep): the screen off, the puck doing as little as it can between ticks
+// The settings' pages and the quick panel as they are now (after one of ext::toggles changed).
+void refresh_settings_view();
+
 // External sign-in flow driven through the same polling machinery as providers, for the setup page (external_link_status).
 struct ExternalSignIn {
     std::string id, name;

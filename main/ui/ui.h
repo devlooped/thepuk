@@ -38,8 +38,10 @@ enum class Action {
 
 // The settings (ui/wizard.cpp), in the order their list has them; the app says which there are (SettingsView).
 // Tutorial plays the tutorial's lessons again (Action::Tutorial).
-// Extra is an optional extension action page (Action::Extra). About only shows what the puk runs (SettingsView::about).
-enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Voice, SetupPage, Extra, Tutorial, About, Restart };
+// Toggle1..3 are on/off settings of an extension's own (SettingsView::toggles). Extra is an optional extension action
+// page (Action::Extra). About only shows what the puk runs (SettingsView::about).
+enum class ToggleIcon { Spark, Note, Speed };  // an extension's on/off setting: its glyph in the list
+enum class Setting { Volume, Brightness, TextSize, Speed, Assistant, Wifi, Sleep, Words, Interrupt, Sounds, Toggle1, Toggle2, Toggle3, Voice, SetupPage, Extra, Tutorial, About, Restart };
 
 struct Callbacks {
     void (*on_page)(int index);    // settled on a new bot page
@@ -65,6 +67,17 @@ struct Callbacks {
     void (*on_pin_key)();  // a digit typed (the app's tick)
     void (*on_pin)(const std::string& pin);
     void (*on_answer)(bool yes);  // a question's No or Yes was tapped (show_question)
+};
+
+// What an extension makes the face on the home screen do now, added to its pose (ext::HomeBot::fx): moved (dx, dy)
+// px, grown by grow (times its size), turned by tilt degrees; its gaze toward (lx, ly) by look (0 its own .. 1 the
+// extension's); its eyes at least shut closed (0 open .. 1 closed); grey by grey (0 its colour .. 1 grey) above the
+// line its colour has come back to, colour of the way up it (0 its bottom). All 0: as it is.
+struct FaceFx {
+    float dx = 0, dy = 0, grow = 0, tilt = 0;
+    float lx = 0, ly = 0, look = 0;
+    float shut = 0;
+    float grey = 0, colour = 0;
 };
 
 void init(const Callbacks& cb);
@@ -142,6 +155,9 @@ struct CustomScene {
     // avatar_r round (avatar_x, avatar_y), in its colour (accent). avatar_r 0: round the disc (disc_r), else the
     // screen's middle; accent 0: the core's violet.
     int avatar_x = 233, avatar_y = 233, avatar_r = 0;
+    // The largest its face gets (ui::avatar_at's r), for where on it an extension puts what it wears (ext::Wear): it
+    // is placed once for that size, and keeps that place as the face grows or shrinks. 0: the largest drawn so far.
+    int face_r = 0;
     uint32_t accent = 0;
 };
 // For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
@@ -206,12 +222,16 @@ void pulse();
 // went in, lightning in the bot's colour strikes its face or middle four times in 0.6 s, lighting it and a little the
 // screen, and it shakes; Unplug, it came out, the face dips a little and a spark fizzles out at the bottom; Full, the
 // battery is full, light rises through the face from the bottom, then it glows once and settles. Nothing written.
-enum class Charge { Plug, Unplug, Full };
+// Bump: no cable, a knock: the screen flashes in its colour and the face lights an instant.
+enum class Charge { Plug, Unplug, Full, Bump };
 void charge(Charge c);
 bool charge_playing();  // the moment is on the screen
 // For a scene round a disc: the cable's light over its face (SceneView lit and fill), a white disc of radius r round
 // (cx, cy), halfway to white at lit 1, below the line fill of the way up it. Nothing when lit is 0.
 void charge_light(lv_layer_t* layer, float cx, float cy, float r, float lit, float fill);
+// For a scene, at each of its draws: where its face is now, a circle of radius r round (cx, cy) in screen pixels, for
+// what an extension puts on it (ext::Wear); r 0: no face to dress (a picture). charge_light says it too.
+void avatar_at(float cx, float cy, float r);
 const std::string& status();  // the app's hint or error, as set_status was last told ("": none)
 void set_user_text(const std::string& text, bool dim); // convo "You" transcript; empty hides
 void pill_show(bool on);
@@ -274,6 +294,14 @@ struct SettingsView {
     std::string about[3];
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
     bool words = false, interrupt = false, sounds = true;
+    // Setting::Toggle1..3: an extension's own on/off settings (ext::toggles), those with a title.
+    struct Toggle {
+        std::string title;
+        ToggleIcon icon = ToggleIcon::Spark;
+        bool on = false;
+        bool operator==(const Toggle&) const = default;
+    };
+    Toggle toggles[3];
     std::string network;  // the Wi-Fi joined; empty: none
     std::vector<std::string> networks;  // the known ones in range, the one joined among them: the Wi-Fi page's list
     bool operator==(const SettingsView&) const = default;
@@ -320,8 +348,8 @@ struct Levels {
 };
 void set_levels(const Levels& l);
 // The screen came back on (from dim, off or light sleep): the levels show for a moment, big, unless a conversation
-// is on.
-void woke();
+// is on, or glance is false (an extension woke it: app::wake_quietly).
+void woke(bool glance = true);
 // The screen dimmed or went off (standby, sleep): the quick panel and the settings close, and until woke() a touch
 // on a home screen only wakes the puck (the app's on_tap), whatever it goes on to be: no swipe down opens the panel
 // and no swipe sideways turns the page.

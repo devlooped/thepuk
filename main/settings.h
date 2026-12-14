@@ -81,6 +81,9 @@ std::string value(const char* key, const char* def = "");
 void set_value(const char* key, const std::string& v, bool erase_empty = false, bool persist = true);
 
 // Generic blobs stored in the same namespace (bot roster).
+// A number of an extension's own, kept with the settings under its own key (15 characters at most).
+int load_int(const char* key, int def);
+void save_int(const char* key, int v);
 std::string load_blob(const char* key);
 bool save_blob(const char* key, const std::string& value);
 void erase_blob(const char* key);

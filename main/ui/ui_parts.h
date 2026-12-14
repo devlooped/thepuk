@@ -27,6 +27,11 @@ bool in_conversation();  // a conversation is on (set_call_buttons): the setting
 // "setup", "settings", "wifi", "x"), a question's "no" or "yes"; "" for nothing.
 std::string pressed();
 const Callbacks& callbacks();
+// The home screen's bot pages with nothing over them, no conversation and nothing held still, whether the screen is
+// dimmed or not; and whether it is.
+bool home_quiet();
+bool screen_dimmed();
+bool pages_moving();  // a swipe between the pages is on, or they are still settling from one
 void panel_changed();  // the quick panel showed or went: what shares the screen with it follows
 void clear_overlays(); // the pull, the quick panel, the settings, the chooser and the tutorial (unseen) go at once
 std::string hud_letters(const std::string& s);  // in the HUD's letters: capitals, digits, space and % ' - . ?
@@ -80,6 +85,11 @@ bool news_shown();   // not over the glance, nor in a conversation (where the tr
 
 // Normal mode: a finger at the top edge stretches the tab by px (the start of a swipe down); 0 lets it go.
 void tab_pull(float px);
+// The tab knocked (dx, dy) px out of place, its Wi-Fi showing `bars` lit (1..3; -1: its own level), for an extension
+// that plays with it. All 0 and -1 lets it be.
+void tab_bump(float dx, float dy, int bars);
+// Where the tab's Wi-Fi icon is drawn now: its middle; false when the tab shows none.
+bool wifi_spot(float* x, float* y);
 
 }  // namespace status
 
