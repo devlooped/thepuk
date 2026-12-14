@@ -44,6 +44,14 @@ bool boot_woke();           // a BOOT button press since doze(true); clears it
 void set_wake_cb(void (*cb)());  // called from ISR on touch or BOOT button wake while dozing
 void boost_cpu(bool on);    // hold CPU at max frequency during active bursts (calls, input)
 void render_boost(bool on); // reference-counted CPU frequency boost during active rendering passes
+struct TeStats {
+    uint32_t frames = 0;         // multi-strip TE-synced frames completed
+    uint32_t overruns = 0;       // frames whose final strip finished after scan #2 reached the top strip
+    uint32_t max_frame_us = 0;   // longest TE-edge to last-strip-done duration (microseconds)
+    int32_t worst_margin_us = 0; // smallest (deadline - elapsed) across frames (negative = tore)
+};
+TeStats te_stats();
+void reset_te_stats();
 void audio_power(bool on);  // speaker and mic chips off (amplifier off, I2S stopped) or back on; audio::pause() calls it
 // Deep sleep: everything off but the wake-up circuit; a tap (if touch_wakes) or the BOOT button starts the puck again
 // from scratch.

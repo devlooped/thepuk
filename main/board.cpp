@@ -144,13 +144,41 @@ bool s_lit = false;  // the display is on (the first frame reached the panel)
 
 uint32_t lv_tick_cb() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+SemaphoreHandle_t s_te_sem = nullptr;
+bool s_wait_te = false;  // set on LV_EVENT_RENDER_START; first flush_cb of the frame syncs to TE
+
+// TE-synced multi-strip frame timing (kept in internal DRAM; updated on final strip DMA completion).
+portMUX_TYPE s_te_mux = portMUX_INITIALIZER_UNLOCKED;
+int64_t s_te_edge_us = 0;
+int s_te_min_y1 = board::LCD_H;
+bool s_te_last_inflight = false;
+board::TeStats s_te_stats{};
+bool s_te_has_margin = false;
+
 bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx) {
+    if (s_te_last_inflight) {
+        s_te_last_inflight = false;
+        const int64_t edge = s_te_edge_us;
+        const int y_top = s_te_min_y1;
+        if (edge > 0 && y_top < board::LCD_H) {
+            const int64_t elapsed = esp_timer_get_time() - edge;
+            // Scan #2 starts 16.67 ms after TE at y=465 and moves upward at ~28 lines/ms (~35 us/line conservative).
+            const int64_t deadline = 16667 + (int64_t)(board::LCD_H - 1 - y_top) * 35;
+            const int32_t margin = (int32_t)(deadline - elapsed);
+            portENTER_CRITICAL_ISR(&s_te_mux);
+            s_te_stats.frames++;
+            if (elapsed > (int64_t)s_te_stats.max_frame_us) s_te_stats.max_frame_us = (uint32_t)elapsed;
+            if (!s_te_has_margin || margin < s_te_stats.worst_margin_us) {
+                s_te_stats.worst_margin_us = margin;
+                s_te_has_margin = true;
+            }
+            if (margin < 0) s_te_stats.overruns++;
+            portEXIT_CRITICAL_ISR(&s_te_mux);
+        }
+    }
     lv_display_flush_ready((lv_display_t*)ctx);
     return false;
 }
-
-SemaphoreHandle_t s_te_sem = nullptr;
-bool s_wait_te = false;  // set on LV_EVENT_RENDER_START; first flush_cb of the frame syncs to TE
 
 void IRAM_ATTR te_isr(void*) {
     gpio_intr_disable(PIN_LCD_TE);
@@ -168,6 +196,7 @@ void wait_for_te(const lv_area_t* area, bool single_strip) {
     gpio_intr_disable(PIN_LCD_TE);
     gpio_set_intr_type(PIN_LCD_TE, GPIO_INTR_DISABLE);
     if (!got || single_strip) return;
+    s_te_edge_us = esp_timer_get_time();
     // The panel is mounted rotated 180° (MADCTL 0xC0), so its physical 60 Hz scan runs bottom-to-top (y = 465 -> 0)
     // at ~28 lines/ms while our 40 MHz QSPI flushes chase bottom-to-top behind it at ~21 lines/ms. Wait just until
     // scan #1 clears strip 0 (area->y1..y2) so the whole frame finishes cleanly before scan #2 catches up.
@@ -228,12 +257,18 @@ void flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
         wait_for_te(area, lv_display_flush_is_last(disp));
         board::render_boost(true);
     }
+    if (s_te_edge_us > 0) {
+        const int y1 = std::clamp<int>(area->y1, 0, board::LCD_H - 1);
+        if (y1 < s_te_min_y1) s_te_min_y1 = y1;
+        if (lv_display_flush_is_last(disp)) s_te_last_inflight = true;
+    }
     const esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
     if (!s_lit && lv_display_flush_is_last(disp)) {  // waits for this strip to reach the panel first
         s_lit = true;
         esp_lcd_panel_disp_on_off(s_panel, true);
     }
     if (err != ESP_OK) {
+        s_te_last_inflight = false;
         // No transfer means no on_color_trans_done: without this LVGL waits for the flush forever (seen on the
         // board: lvgl spinning in wait_for_flushing, the UI frozen, taps ignored).
         static int logged = 0;
@@ -258,6 +293,9 @@ void rounder_cb(lv_event_t* e) {
 void render_start_cb(lv_event_t* e) {
     board::render_boost(true);
     order_strips_bottom_up((lv_display_t*)lv_event_get_target(e));
+    s_te_edge_us = 0;
+    s_te_min_y1 = board::LCD_H;
+    s_te_last_inflight = false;
     s_wait_te = true;
 }
 void render_ready_cb(lv_event_t*) {
@@ -1059,21 +1097,18 @@ void set_ui_task_priority(int priority) {
 
 bool boot_button_down() { return gpio_get_level(PIN_BOOT) == 0; }
 
+TeStats te_stats() {
+    portENTER_CRITICAL(&s_te_mux);
+    const TeStats out = s_te_stats;
+    portEXIT_CRITICAL(&s_te_mux);
+    return out;
+}
+
+void reset_te_stats() {
+    portENTER_CRITICAL(&s_te_mux);
+    s_te_stats = TeStats{};
+    s_te_has_margin = false;
+    portEXIT_CRITICAL(&s_te_mux);
+}
+
 }  // namespace board
-
-// LVGL's software draw threads (LV_DRAW_SW_DRAW_UNIT_CNT x LV_DRAW_THREAD_STACK_SIZE, 16 KB) only rasterize pixels
-// and never map flash, so their stacks can live in PSRAM (thepuk_lv_task_hooks in thepuk_sources.cmake).
-extern "C" BaseType_t thepuk_lv_task_create(TaskFunction_t fn, const char* name, configSTACK_DEPTH_TYPE stack, void* arg,
-                                            UBaseType_t priority, TaskHandle_t* task, BaseType_t core) {
-    if (xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, priority, task, core,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
-        return pdPASS;
-    return xTaskCreatePinnedToCore(fn, name, stack, arg, priority, task, core);
-}
-
-extern "C" void thepuk_lv_task_delete(TaskHandle_t task) {
-    StackType_t* stack;
-    StaticTask_t* tcb;
-    if (xTaskGetStaticBuffers(task, &stack, &tcb) == pdTRUE) vTaskDeleteWithCaps(task);
-    else vTaskDelete(task);
-}

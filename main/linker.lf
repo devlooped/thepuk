@@ -11,10 +11,14 @@ archive: libmain.a
 entries:
     if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
         * (thepuk_extram_bss)
-        # Keep files with ISR-touched or panic-path static state in internal DRAM.
+        # Keep files with ISR-touched, panic-path, or per-strip render hot-path static state in internal DRAM.
         board (default)
         app (default)
         crash (default)
+        ui (default)
+        posed (default)
+        shapes (default)
+        paint (default)
 
 [mapping:thepuk_mdns_extram_bss]
 archive: libespressif__mdns.a
