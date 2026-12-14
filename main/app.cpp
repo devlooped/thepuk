@@ -1891,7 +1891,9 @@ void on_setting(ui::Setting which, int v) {
 }
 
 void on_page(int idx) {
-    wake_screen();
+    // A swipe's pages can come to rest after the top button's press: the page is taken, but standby stays (only the
+    // button wakes it).
+    if (!s_standby) wake_screen();
     s_shown = idx;
     if (idx < 0 || idx >= (int)s_home.size()) return;
     stop_turn();
