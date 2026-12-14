@@ -844,8 +844,16 @@ void start(bool setup, const Callbacks& cb) {
     snprintf(name, sizeof(name), "thepuk-%02X%02X", mac[4], mac[5]);
     s_ap_ssid = name;
 
+    constexpr uint32_t INT_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    constexpr uint32_t DMA_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+    ESP_LOGI(TAG, "mem [before wifi_init]: internal free %u B (largest %u B), dma free %u B (largest %u B)",
+             (unsigned)heap_caps_get_free_size(INT_CAPS), (unsigned)heap_caps_get_largest_free_block(INT_CAPS),
+             (unsigned)heap_caps_get_free_size(DMA_CAPS), (unsigned)heap_caps_get_largest_free_block(DMA_CAPS));
     wifi_init_config_t wcfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&wcfg));
+    ESP_LOGI(TAG, "mem [after wifi_init]: internal free %u B (largest %u B), dma free %u B (largest %u B)",
+             (unsigned)heap_caps_get_free_size(INT_CAPS), (unsigned)heap_caps_get_largest_free_block(INT_CAPS),
+             (unsigned)heap_caps_get_free_size(DMA_CAPS), (unsigned)heap_caps_get_largest_free_block(DMA_CAPS));
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, nullptr);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, nullptr);

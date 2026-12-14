@@ -45,3 +45,12 @@ function(thepuk_ws_task_hooks)
         vTaskDelete=thepuk_ws_task_delete
         esp_transport_read=thepuk_ws_transport_read)
 endfunction()
+
+# Compiles LVGL's FreeRTOS OSAL with board.cpp's task hooks so the software draw worker threads take their stacks
+# from PSRAM instead of internal RAM (16 KB saved).
+function(thepuk_lv_task_hooks)
+    idf_component_get_property(_lv lvgl__lvgl COMPONENT_LIB)
+    target_compile_definitions(${_lv} PRIVATE
+        xTaskCreatePinnedToCore=thepuk_lv_task_create
+        vTaskDelete=thepuk_lv_task_delete)
+endfunction()

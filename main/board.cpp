@@ -1020,12 +1020,14 @@ esp_err_t init_audio(int mic_gain_db) {
     fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1);
     fs.sample_rate = AUDIO_RATE;
     s_mic_fs = fs;
-    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_mic, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "mic open");
-    esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)mic_gain_db);
     fs.channel = 1;
     fs.channel_mask = 0;
     s_spk_fs = fs;
-    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "spk open");
+    // Open the speaker before the mic (same order as audio_power()) so the speaker's I2S channel isn't reconfigured
+    // to 4 slots and back (which temporarily allocates an extra 11 KB DMA buffer in internal RAM).
+    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_spk, &s_spk_fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "spk open");
+    ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_mic, &s_mic_fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "mic open");
+    esp_codec_dev_set_in_channel_gain(s_mic, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)mic_gain_db);
     s_audio_on = true;
     return ESP_OK;
 }
@@ -1058,3 +1060,20 @@ void set_ui_task_priority(int priority) {
 bool boot_button_down() { return gpio_get_level(PIN_BOOT) == 0; }
 
 }  // namespace board
+
+// LVGL's software draw threads (LV_DRAW_SW_DRAW_UNIT_CNT x LV_DRAW_THREAD_STACK_SIZE, 16 KB) only rasterize pixels
+// and never map flash, so their stacks can live in PSRAM (thepuk_lv_task_hooks in thepuk_sources.cmake).
+extern "C" BaseType_t thepuk_lv_task_create(TaskFunction_t fn, const char* name, configSTACK_DEPTH_TYPE stack, void* arg,
+                                            UBaseType_t priority, TaskHandle_t* task, BaseType_t core) {
+    if (xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, priority, task, core,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS)
+        return pdPASS;
+    return xTaskCreatePinnedToCore(fn, name, stack, arg, priority, task, core);
+}
+
+extern "C" void thepuk_lv_task_delete(TaskHandle_t task) {
+    StackType_t* stack;
+    StaticTask_t* tcb;
+    if (xTaskGetStaticBuffers(task, &stack, &tcb) == pdTRUE) vTaskDeleteWithCaps(task);
+    else vTaskDelete(task);
+}

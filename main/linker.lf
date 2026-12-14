@@ -1,0 +1,24 @@
+# Place non-ISR .bss/.common of the firmware and mDNS send/receive scratch buffers in PSRAM
+# (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y) so internal DRAM stays available for Wi-Fi, DMA, and stacks.
+
+[scheme:thepuk_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:thepuk_core_extram_bss]
+archive: libmain.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (thepuk_extram_bss)
+        # Keep files with ISR-touched or panic-path static state in internal DRAM.
+        board (default)
+        app (default)
+        crash (default)
+
+[mapping:thepuk_mdns_extram_bss]
+archive: libespressif__mdns.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        mdns_send (thepuk_extram_bss)
+        mdns_receive (thepuk_extram_bss)

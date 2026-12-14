@@ -2608,7 +2608,22 @@ uint32_t doze_wait_ms() {
 }
 
 void app_task(void*) {
+#ifdef ESP_PLATFORM
+    bool idle_mem_logged = false;
+    const uint32_t idle_mem_at = now_ms() + 2000;
+#endif
     while (true) {
+#ifdef ESP_PLATFORM
+        if (!idle_mem_logged && (int32_t)(now_ms() - idle_mem_at) >= 0) {
+            idle_mem_logged = true;
+            constexpr uint32_t INT_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+            constexpr uint32_t DMA_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+            ESP_LOGI(TAG, "mem [idle]: internal free %u B (largest %u B, min %u B), dma free %u B (largest %u B)",
+                     (unsigned)heap_caps_get_free_size(INT_CAPS), (unsigned)heap_caps_get_largest_free_block(INT_CAPS),
+                     (unsigned)heap_caps_get_minimum_free_size(INT_CAPS), (unsigned)heap_caps_get_free_size(DMA_CAPS),
+                     (unsigned)heap_caps_get_largest_free_block(DMA_CAPS));
+        }
+#endif
         Ev* e = nullptr;
         // Light sleep: wait until an event (touch/BOOT ISR, bot, net, portal) or the next timed deadline (up to 60 s).
         const uint32_t wait_ms = (s_dozing && !s_boot_down_at) ? doze_wait_ms() : 20;

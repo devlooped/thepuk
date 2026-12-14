@@ -28,6 +28,7 @@ idf_component_register(
     SRCS ${GP_SRCS} ${GP_PROV_SRCS}
     INCLUDE_DIRS ${THEPUK_CORE_INC_DIRS} ${GP_PROV_DIRS}
     EMBED_TXTFILES "web/portal.html"
+    LDFRAGMENTS "linker.lf"
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)
@@ -35,6 +36,7 @@ if(THEPUK_CORE_DEFS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE ${THEPUK_CORE_DEFS})
 endif()
 thepuk_ws_task_hooks()
+thepuk_lv_task_hooks()
 
 # Size over speed for app/network/portal logic; -O2 for UI rendering, audio, echo canceller and display flush.
 if(NOT CMAKE_SCRIPT_MODE_FILE AND NOT THEPUK_APP_O2)
