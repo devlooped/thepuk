@@ -23,6 +23,7 @@
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "esp_pm.h"
+#include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #ifdef THEPUK_PROFILE
 #include "profile.h"
@@ -152,14 +153,18 @@ portMUX_TYPE s_te_mux = portMUX_INITIALIZER_UNLOCKED;
 int64_t s_te_edge_us = 0;
 int s_te_min_y1 = board::LCD_H;
 bool s_te_last_inflight = false;
+bool s_te_scrolling = false;
+bool s_te_frame_scrolling = false;
 board::TeStats s_te_stats{};
 bool s_te_has_margin = false;
+bool s_te_swipe_has_margin = false;
 
 bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx) {
     if (s_te_last_inflight) {
         s_te_last_inflight = false;
         const int64_t edge = s_te_edge_us;
         const int y_top = s_te_min_y1;
+        const bool scrolling = s_te_frame_scrolling;
         if (edge > 0 && y_top < board::LCD_H) {
             const int64_t elapsed = esp_timer_get_time() - edge;
             // Scan #2 starts 16.67 ms after TE at y=465 and moves upward at ~28 lines/ms (~35 us/line conservative).
@@ -173,6 +178,15 @@ bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_e
                 s_te_has_margin = true;
             }
             if (margin < 0) s_te_stats.overruns++;
+            if (scrolling) {
+                s_te_stats.swipe_frames++;
+                if (elapsed > (int64_t)s_te_stats.swipe_max_frame_us) s_te_stats.swipe_max_frame_us = (uint32_t)elapsed;
+                if (!s_te_swipe_has_margin || margin < s_te_stats.swipe_worst_margin_us) {
+                    s_te_stats.swipe_worst_margin_us = margin;
+                    s_te_swipe_has_margin = true;
+                }
+                if (margin < 0) s_te_stats.swipe_overruns++;
+            }
             portEXIT_CRITICAL_ISR(&s_te_mux);
         }
     }
@@ -201,8 +215,11 @@ void wait_for_te(const lv_area_t* area, bool single_strip) {
     // at ~28 lines/ms while our 40 MHz QSPI flushes chase bottom-to-top behind it at ~21 lines/ms. Wait just until
     // scan #1 clears strip 0 (area->y1..y2) so the whole frame finishes cleanly before scan #2 catches up.
     const int y1 = std::clamp<int>(area->y1, 0, board::LCD_H - 1);
-    const uint32_t chase_ms = std::min<uint32_t>(2 + (uint32_t)((board::LCD_H - 1 - y1) * 36) / 1000, 14);
-    vTaskDelay(pdMS_TO_TICKS(chase_ms));
+    const int64_t chase_us = std::min<int64_t>(500 + (int64_t)(board::LCD_H - 1 - y1) * 35, 13000);
+    const int64_t target_us = s_te_edge_us + chase_us;
+    if (chase_us > 1500) vTaskDelay(pdMS_TO_TICKS((uint32_t)((chase_us - 1000) / 1000)));
+    const int64_t rem = target_us - esp_timer_get_time();
+    if (rem > 0) esp_rom_delay_us((uint32_t)rem);
 }
 
 // Split LVGL's invalidated areas into buffer-sized strips ordered bottom-to-top so flushes follow the panel's
@@ -295,6 +312,7 @@ void render_start_cb(lv_event_t* e) {
     order_strips_bottom_up((lv_display_t*)lv_event_get_target(e));
     s_te_edge_us = 0;
     s_te_min_y1 = board::LCD_H;
+    s_te_frame_scrolling = s_te_scrolling;
     s_te_last_inflight = false;
     s_wait_te = true;
 }
@@ -603,7 +621,7 @@ esp_err_t init_lvgl() {
     lv_indev_set_read_cb(indev, touch_read_cb);
     lv_indev_set_display(indev, s_disp);
 
-    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 10 * 1024, nullptr, 4, &s_lv_task, 1);
+    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 12 * 1024, nullptr, 4, &s_lv_task, 1);
 #ifdef THEPUK_PROFILE
     profile::start();
 #endif
@@ -1097,6 +1115,8 @@ void set_ui_task_priority(int priority) {
 
 bool boot_button_down() { return gpio_get_level(PIN_BOOT) == 0; }
 
+void set_scrolling(bool on) { s_te_scrolling = on; }
+
 TeStats te_stats() {
     portENTER_CRITICAL(&s_te_mux);
     const TeStats out = s_te_stats;
@@ -1108,6 +1128,7 @@ void reset_te_stats() {
     portENTER_CRITICAL(&s_te_mux);
     s_te_stats = TeStats{};
     s_te_has_margin = false;
+    s_te_swipe_has_margin = false;
     portEXIT_CRITICAL(&s_te_mux);
 }
 

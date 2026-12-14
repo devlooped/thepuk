@@ -22,6 +22,7 @@
 #include "provider.h"
 #include "shapes.h"
 #include "src/core/lv_obj_event_private.h"  // lv_cover_check_info_t (set_covered)
+#include "src/display/lv_display_private.h"  // disp->inv_areas (clip pre-SCROLL_BEGIN press invalidation)
 #include "src/misc/lv_area_private.h"       // lv_area_intersect
 #include "posed.h"
 #include "ui_parts.h"
@@ -501,7 +502,8 @@ lv_area_t avatar_bounds(int idx, const Pose& p) {
         if (lv_area_t h; worn_area(idx, p, &h)) add_area(&a, h);  // and what it wears
         return a;
     }
-    float r = p.size * 0.85f;
+    const bool tight = s_face == ui::Face::Idle && p.level < 0.01f && p.lay < 0.01f && p.think <= 0.001f;
+    float r = tight ? (p.size * 0.62f + 2.0f) : (p.size * 0.85f);
     lv_area_t a;
     a.x1 = (int32_t)(p.cx - r) - 2;
     a.x2 = (int32_t)(p.cx + r) + 2;
@@ -2616,12 +2618,8 @@ void scroll_band() {
     if (s_dirty_valid) s_band_was.add(s_dirty_prev.y1, s_dirty_prev.y2);
     s_tops_now = s_tops_was = tops_at(s_band_x);
 }
-void scroll_band_cb(lv_event_t* e) {
-    if (s_building) return;
-    if (!s_scrolling || s_notice || shade::shown() || wizard::shown() || tutorial::shown()) return;
-    if (ext::full_swipe_repaint()) return;
-    lv_area_t* a = (lv_area_t*)lv_event_get_param(e);
-    if (a->y1 > 0 || a->y2 < H - 1) return;  // not the whole height: as asked
+void clip_full_swipe_area(lv_area_t* a) {
+    if (!a || a->y1 > 0 || a->y2 < H - 1) return;  // not the whole height: as asked
     const int x = lv_obj_get_scroll_x(s_tv);
     if (x != s_band_x) {
         s_band_was = s_band_now;
@@ -2644,6 +2642,12 @@ void scroll_band_cb(lv_event_t* e) {
             h.y1 = std::max<int32_t>(h.y1 - 2, 0) & ~1, h.y2 = std::min<int32_t>(h.y2, top - 1);
             if (h.x2 > h.x1 && h.y2 > h.y1) lv_obj_invalidate_area(s_tv, &h);
         }
+}
+void scroll_band_cb(lv_event_t* e) {
+    if (s_building) return;
+    if (!s_scrolling || s_notice || shade::shown() || wizard::shown() || tutorial::shown()) return;
+    if (ext::full_swipe_repaint()) return;
+    clip_full_swipe_area((lv_area_t*)lv_event_get_param(e));
 }
 
 // Only the bodies of the page on screen and of the AROUND ones on each side stay (shape and colour, as the pages
@@ -2764,7 +2768,12 @@ void ready_neighbours() {
 void pages_settled() {
     anim_tick();  // the clock goes on from now
     s_scrolling = false;
-    lv_obj_invalidate(lv_screen_active());  // once, whole (scroll_band_cb)
+    board::set_scrolling(false);
+    // On normal bot pages, scroll_band_cb only clipped s_tv repaints; status::tick(), show_page_hint(), and
+    // apply_visibility() repaint their own bands without forcing a 24-strip full-screen frame.
+    if (cur_scene() != ui::Scene::Bots || s_notice || shade::shown() || wizard::shown() || tutorial::shown())
+        lv_obj_invalidate(lv_screen_active());
+    else invalidate_avatar();
     lv_obj_t* t = lv_tileview_get_tile_active(s_tv);
     const int col = t ? (int)(intptr_t)lv_obj_get_user_data(t) : tile_col(s_page);
     const int idx = col_to_page(col);
@@ -2842,6 +2851,17 @@ void tv_event_cb(lv_event_t* e) {
         }
         scroll_band();
         s_scrolling = true;
+        board::set_scrolling(true);
+        // LVGL removes LV_STATE_PRESSED from the active tile right before firing LV_EVENT_SCROLL_BEGIN, which
+        // queues a full-height (0..H-1) invalidation while s_scrolling is still false. Clip any pending full-height
+        // area now so the first frame of a swipe stays inside the scroll band.
+        if (!s_notice && !shade::shown() && !wizard::shown() && !tutorial::shown() && !ext::full_swipe_repaint()) {
+            if (lv_display_t* d = lv_display_get_default()) {
+                for (uint32_t i = 0; i < d->inv_p; i++) {
+                    if (!d->inv_area_joined[i]) clip_full_swipe_area(&d->inv_areas[i]);
+                }
+            }
+        }
         apply_visibility();
     } else if (code == LV_EVENT_SCROLL_END) {
         pages_settled();

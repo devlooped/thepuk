@@ -217,13 +217,26 @@ void tick() {
     const bool bright = lv_display_get_inactive_time(nullptr) < BRIGHT_MS || since_wake() < BRIGHT_MS;
     const float step = (float)dt / FADE_MS;
     s_bright = bright ? std::min(1.0f, s_bright + step) : std::max(0.0f, s_bright - step);
+    // Defer tab repaints while pages are swiping (unless pulling the tab down) so LVGL does not merge the top tab
+    // into the swipe band and push the frame past the panel's 60 Hz scan.
+    if (ui::pages_moving() && s_pull <= 0) return;
 
     const TabKey tk{s_lv, (int)(s_bright * 255), (int)(tab_in() * 255), s_glancing ? (int)since_wake() / 33 : -1,
                     status::fan_step(), (int)s_pull, paint::text_size(), (int)s_bump_dx, (int)s_bump_dy, s_bump_bars,
                     tab_shown(), conversation(), ui::mic_off()};
     if (!(tk == s_tab_drawn)) {
         s_tab_drawn = tk;
-        lv_obj_invalidate(s_tab);
+        static bool s_was_tall = true;
+        const bool tall = s_pull > 0 || status::battery_low() || s_bump_dy > 0;
+        if (tall || s_was_tall) {
+            lv_obj_invalidate(s_tab);
+        } else {
+            lv_area_t a;
+            lv_obj_get_coords(s_tab, &a);
+            a.y2 = std::min<int32_t>(a.y2, a.y1 + 84);
+            lv_obj_invalidate_area(s_tab, &a);
+        }
+        s_was_tall = tall;
     }
 }
 

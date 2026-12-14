@@ -45,11 +45,16 @@ void set_wake_cb(void (*cb)());  // called from ISR on touch or BOOT button wake
 void boost_cpu(bool on);    // hold CPU at max frequency during active bursts (calls, input)
 void render_boost(bool on); // reference-counted CPU frequency boost during active rendering passes
 struct TeStats {
-    uint32_t frames = 0;         // multi-strip TE-synced frames completed
-    uint32_t overruns = 0;       // frames whose final strip finished after scan #2 reached the top strip
-    uint32_t max_frame_us = 0;   // longest TE-edge to last-strip-done duration (microseconds)
-    int32_t worst_margin_us = 0; // smallest (deadline - elapsed) across frames (negative = tore)
+    uint32_t frames = 0;               // multi-strip TE-synced frames completed
+    uint32_t overruns = 0;             // frames whose final strip finished after scan #2 reached the top strip
+    uint32_t max_frame_us = 0;         // longest TE-edge to last-strip-done duration (microseconds)
+    int32_t worst_margin_us = 0;       // smallest (deadline - elapsed) across frames (negative = tore)
+    uint32_t swipe_frames = 0;         // subset of frames rendered while pages were actively scrolling
+    uint32_t swipe_overruns = 0;       // active-scroll frames that overran scan #2
+    uint32_t swipe_max_frame_us = 0;   // longest active-scroll frame duration (microseconds)
+    int32_t swipe_worst_margin_us = 0; // smallest margin across active-scroll frames
 };
+void set_scrolling(bool on);  // UI notifies board while horizontal page scrolling is active
 TeStats te_stats();
 void reset_te_stats();
 void audio_power(bool on);  // speaker and mic chips off (amplifier off, I2S stopped) or back on; audio::pause() calls it
