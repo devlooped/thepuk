@@ -159,6 +159,9 @@ struct CustomScene {
     // is placed once for that size, and keeps that place as the face grows or shrinks. 0: the largest drawn so far.
     int face_r = 0;
     uint32_t accent = 0;
+    // A scene on black can restrict sideways swipes to this many rows either side of the screen centre.
+    // Include all motion (even the cable's jolt). Zero keeps the full screen for scenes with a backdrop.
+    int swipe_half_height = 0;
 };
 // For a scene's cover check: LVGL draws what is under an object unless the object says it hides that area. An event
 // callback can only weaken the base class's answer (lv_event_set_cover_res), so this writes it. Only for an object

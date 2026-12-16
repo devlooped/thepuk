@@ -2560,6 +2560,13 @@ int s_band_x = 0;  // the tileview's scroll the band is for
 
 void page_rows(int i, Rows* r) {
     if (i < 0 || i >= (int)s_pages.size()) return;
+    const Page& pg = s_pages[i];
+    if (pg.scene != ui::Scene::Bots) {
+        const int half = pg.custom ? pg.custom->swipe_half_height : 0;
+        if (half > 0) r->add(H / 2 - half, H / 2 + half - 1);
+        else r->add(0, H - 1);
+        return;
+    }
     const Pose p = pose_for(i);
     if (!page_renderer(i) && is_group(i)) r->add(p.cy - p.size * 0.56f - 8, p.cy + p.size * 0.62f + 34);  // two, and the name
     else r->add(p.cy - p.size * 0.62f - 8, p.cy + p.size * 0.62f + 8);
@@ -2577,10 +2584,6 @@ Rows rows_at(int x) {
     const int col = x <= 0 ? 0 : std::min(x / W, tc - 1);
     const int a = col_to_page(col);
     const int b = x > col * W && col + 1 < tc ? col_to_page(col + 1) : -1;
-    if (s_pages[a].scene != ui::Scene::Bots || (b >= 0 && s_pages[b].scene != ui::Scene::Bots)) {
-        r.add(0, H - 1);
-        return r;
-    }
     page_rows(a, &r);
     if (b >= 0) page_rows(b, &r);
     return r;
@@ -2602,11 +2605,18 @@ Tops tops_at(int x) {
     for (int c = col; c <= col + 1 && c < tc; c++) {
         if (c > col && x <= col * W) break;
         const int i = col_to_page(c);
-        if (i < 0 || i >= (int)s_pages.size() || s_pages[i].scene != ui::Scene::Bots) continue;
+        if (i < 0 || i >= (int)s_pages.size()) continue;
+        const Page& pg = s_pages[i];
         lv_area_t a;
-        const Pose p = pose_for(i);
-        if (!worn_area(i, p, &a)) continue;
-        lv_area_move(&a, c * W - x, 0);
+        if (pg.scene == ui::Scene::Bots) {
+            if (!worn_area(i, pose_for(i), &a)) continue;
+            lv_area_move(&a, c * W - x, 0);
+        } else {
+            // Before scrolling hides what the scene wore, clear its last position above the band.
+            // Unlike a bot pose, avatar_at already gave us screen coordinates.
+            if (s_scrolling || i != s_page || !pg.custom || !pg.custom->swipe_half_height || s_face_now.r <= 0 ||
+                !s_wear || !s_wear->area || !worn_look() || !s_wear->area(scene_face(i, pg.av, s_face_now), &a)) continue;
+        }
         h.a[h.n++] = a;
     }
     return h;
@@ -2834,10 +2844,9 @@ void tv_event_cb(lv_event_t* e) {
         s_pressing = false;
         s_press_from = 0;
         s_press_at = 0;
-        if (s_page_hint_on) {
-            s_page_hint_on = false;
-            update_page_hint();  // hide and invalidate its bottom band before scroll_band_cb clips repaints
-        }
+        // apply_visibility hides the hint after clipping below. Otherwise LVGL can discard its bottom
+        // band as already covered by the pending full-height repaint, which we then shrink.
+        s_page_hint_on = false;
         if (tile_count() >= 2) {
             const int cur_col = tile_col(s_page);
             if (cur_col > 0) prime_custom(col_to_page(cur_col - 1), col_av(cur_col - 1));
@@ -2855,7 +2864,13 @@ void tv_event_cb(lv_event_t* e) {
         // LVGL removes LV_STATE_PRESSED from the active tile right before firing LV_EVENT_SCROLL_BEGIN, which
         // queues a full-height (0..H-1) invalidation while s_scrolling is still false. Clip any pending full-height
         // area now so the first frame of a swipe stays inside the scroll band.
-        if (!s_notice && !shade::shown() && !wizard::shown() && !tutorial::shown() && !ext::full_swipe_repaint()) {
+        if (s_hold_drawn >= 0) {
+            // A hold became a swipe. Erase the ring out to the bezel once and restore the tab now.
+            hold_tick();
+            const int r = (int)(paint::HOLD_RING_R + paint::HOLD_RING_W / 2) + 1;
+            const lv_area_t ring = {W / 2 - r, H / 2 - r, W / 2 + r, H / 2 + r};
+            lv_obj_invalidate_area(s_tv, &ring);
+        } else if (!s_notice && !shade::shown() && !wizard::shown() && !tutorial::shown() && !ext::full_swipe_repaint()) {
             if (lv_display_t* d = lv_display_get_default()) {
                 for (uint32_t i = 0; i < d->inv_p; i++) {
                     if (!d->inv_area_joined[i]) clip_full_swipe_area(&d->inv_areas[i]);
