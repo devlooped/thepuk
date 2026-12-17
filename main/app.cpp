@@ -642,6 +642,7 @@ void about_lines(std::string* out) {
     out[0] = ext::product_name();
     out[1] = release.empty() ? "Dev build" : "Version " + release;
     out[2] = sha.empty() ? day_s : sha + " \xC2\xB7 " + day_s;
+    out[3] = ext::about_device();
 }
 
 // The pages there are and what they hold, as the setup page offers them: the same settings, the same choices.

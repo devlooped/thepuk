@@ -31,6 +31,8 @@ bool force_linked(const char* provider_id);
 bool full_swipe_repaint();
 // The build's name, as the settings' About page shows it over the firmware's version.
 const char* product_name();
+// Optional device-identity line shown below the commit/date on the About page. Default: empty.
+std::string about_device();
 
 // ---- Lifecycle ----
 void on_early_boot();

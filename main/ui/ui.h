@@ -293,8 +293,8 @@ struct SettingsView {
     std::vector<AssistantState> assistants_state;        // Active: plain; Available: gear; Unavailable: cart+
     std::string extra_title, extra_button, extra_subtitle;  // Setting::Extra page labels
     // Setting::About's lines: the build's name ("Open Puk"), its version ("Version 1.4.2"), its commit and the day it
-    // was built ("bb11393 · 2026-12-09").
-    std::string about[3];
+    // was built ("bb11393 · 2026-12-09"), and an optional device-identity line from ext::about_device().
+    std::string about[4];
     int assistant = 0, voice = 0, sleep_at = 0;          // the one chosen in each
     bool words = false, interrupt = false, sounds = true;
     // Setting::Toggle1..3: an extension's own on/off settings (ext::toggles), those with a title.

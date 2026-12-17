@@ -482,12 +482,15 @@ void drum_content(Painter& p, const Def& d) {
             p.text(CX, CY + 84, fit(p, s_v.extra_subtitle, 300).c_str(), G1);
         return;
     }
-    if (d.kind == Kind::Info) {  // About: the build's name, its version, and its commit and day, centred
+    if (d.kind == Kind::Info) {  // About: the build's name, its version, commit/day, and optional device line, centred
         const float lh = (float)text_line_h(), big_h = (float)text_line_h(&font_rsvp_38);
-        const float top = CY - (big_h + 12 + 2 * lh) / 2;
+        const bool has_dev = !s_v.about[3].empty();
+        const float lines_h = has_dev ? (3 * lh + 8) : (2 * lh);
+        const float top = CY - (big_h + 12 + lines_h) / 2;
         p.text(CX, top + big_h / 2, fit(p, s_v.about[0], 330, &font_rsvp_38).c_str(), WHITE, &font_rsvp_38);
         p.text(CX, top + big_h + 12 + lh / 2, fit(p, s_v.about[1], 340).c_str(), WHITE);
         p.text(CX, top + big_h + 12 + lh * 1.5f, fit(p, s_v.about[2], 340).c_str(), G1);
+        if (has_dev) p.text(CX, top + big_h + 20 + lh * 2.5f, fit(p, s_v.about[3], 340).c_str(), G1);
         return;
     }
     // Levels in the 96 px digits (higher above, lower below, with + / - marks), lists and on/off as a drum of words.
