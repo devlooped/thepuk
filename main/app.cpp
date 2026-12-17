@@ -143,7 +143,13 @@ bool s_boot_long = false;
 // shows cancels and does nothing else; a shorter press is Back / Mute / standby (boot_press).
 constexpr uint32_t BOOT_HOLD_SHOWN_MS = 300, BOOT_HANG_MS = 1000;
 constexpr uint32_t BOOT_SETUP_SHOWN_MS = 600, BOOT_SETUP_MS = 5000;
+// A quick second press in a conversation hangs up instead of toggling mute; a single press mutes once this window passes.
+constexpr uint32_t BOOT_DBLCLICK_MS = 350;
 bool s_boot_in_call = false, s_boot_hung = false;
+uint32_t s_boot_mute_at = 0;  // pending single-click mute deadline; 0 = none
+// Set when the top button wakes the screen: a subsequent press on the idle home screen calls the last agent used.
+bool s_woke_by_boot = false;
+std::string s_last_agent_prov, s_last_agent_bot;
 // Standby: the top (BOOT) button put it to sleep. Touches do nothing until the button wakes it again, so a hand in a
 // pocket can't wake it or start a conversation (set_standby). Dimming after a while untouched is not standby: a tap
 // still wakes it from that. Two black screens that wake differently: on the way in, the screen says so for
@@ -762,6 +768,7 @@ void stop_turn() {
 }
 
 void go_idle() {
+    s_boot_mute_at = 0;
     audio::set_capture(false);
     stop_turn();
     // The conversation is over: hang up an open call.
@@ -1173,8 +1180,28 @@ void convo_close() {
                                           : ext::Conversation::Quiet);
 }
 
+void load_last_agent() {
+    const std::string v = settings::value("last_agent");
+    const size_t tab = v.find('\t');
+    if (tab != std::string::npos && tab > 0 && tab + 1 < v.size()) {
+        s_last_agent_prov = v.substr(0, tab);
+        s_last_agent_bot = v.substr(tab + 1);
+    }
+}
+
+void save_last_agent() {
+    if (!have_bot()) return;
+    const std::string prov = provider::active().id();
+    if (prov == s_last_agent_prov && s_bot.remote_id == s_last_agent_bot) return;
+    s_last_agent_prov = prov;
+    s_last_agent_bot = s_bot.remote_id;
+    settings::set_value("last_agent", prov + "\t" + s_bot.remote_id);
+}
+
 void convo_open() {
     convo_close();
+    s_woke_by_boot = false;
+    save_last_agent();
     s_convo = true;
     s_convo_replied = s_convo_failed = false;
     ext::on_conversation(ext::Conversation::Started);
@@ -1449,6 +1476,7 @@ void on_pin(const std::string& pin) {
 
 // Two minutes without a touch: the screen dims, and what was over the home screen goes.
 void dim_screen() {
+    s_woke_by_boot = false;
     s_dim = 1;
     board::set_brightness(std::min(15, settings::get().brightness));
     with_ui([] { ui::dimmed(); });
@@ -1475,15 +1503,63 @@ bool wake_screen(bool glance) {
 void go_to_sleep();
 void on_action(ui::Action a);
 
+bool first_wifi_setup();
 bool close_notice();
 
-// The top button's short press: wakes the screen; then it is Back, or Close where there is nowhere to go back to,
-// for whatever is over the home screen (and does nothing else): a PIN's keypad given up, a question answered No, a
-// notice a tap would close, the settings (ui::back(): a page to their list, the list out), the tutorial, the quick
-// panel. With nothing over the home screen: in a conversation, the microphone off or back on (as the pill's Mute: a
-// hold hangs up, app tick); otherwise standby. Locked, standby alone: nothing under the keypad is closed.
+// Start a call with the last agent used (if any, and still on the home carousel). True if it was found.
+bool call_last_agent() {
+    if (s_last_agent_bot.empty()) return false;
+    int match = -1;
+    for (int i = 0; i < (int)s_home.size(); i++) {
+        if (s_home[i].prov && s_home[i].prov->id() == s_last_agent_prov &&
+            s_home[i].bot.remote_id == s_last_agent_bot) {
+            match = i;
+            break;
+        }
+    }
+    if (match < 0) return false;
+    provider::Provider* to = s_home[match].prov;
+    if (match != s_shown || s_bot.remote_id != s_last_agent_bot || (to && to != &provider::active())) {
+        if (to && to != &provider::active()) {
+            botlink::hang_up();
+            Settings& st = settings::get();
+            st.provider = to->id();
+            settings::save();
+            s_shown_provider = st.provider;
+            s_shown_view = all_views_key();
+            bots::use(to->roster_key());
+            load_home_photos(match);
+            if (s_synced_providers.find(to->id()) == s_synced_providers.end()) s_sync_started = false;
+        }
+        with_ui([&] { ui::go_to(match, false); });
+        s_shown = match;
+        select_bot(match);
+        reset_view();
+        update_quick();
+        update_settings_view();
+    }
+    ESP_LOGI(TAG, "BOOT: call %s", s_bot.name.c_str());
+    if (first_wifi_setup()) return true;
+    if (preflight()) {
+        convo_open();
+        start_listen(true);
+    }
+    return true;
+}
+
+// The top button's short press: wakes the screen (a subsequent press on the idle home screen calls the last agent
+// used, if any); then it is Back, or Close where there is nowhere to go back to, for whatever is over the home screen
+// (and does nothing else): a PIN's keypad given up, a question answered No, a notice a tap would close, the settings
+// (ui::back(): a page to their list, the list out), the tutorial, the quick panel. With nothing over the home screen:
+// in a conversation, a single press mutes/unmutes and a quick double-click hangs up (a 1 s hold also hangs up, app
+// tick); otherwise standby. Locked, standby alone: nothing under the keypad is closed.
 void boot_press() {
-    if (wake_screen()) return;
+    if (wake_screen()) {
+        s_woke_by_boot = true;
+        return;
+    }
+    const bool woke_by_boot = s_woke_by_boot;
+    s_woke_by_boot = false;
     if (s_confirming) {  // the PIN set on the setup page isn't wanted
         screenlock::cancel_pending();
         end_confirm(false);
@@ -1508,14 +1584,26 @@ void boot_press() {
         if (ui::notice_visible()) back = close_notice();
         else with_ui([&] { back = ui::back(); });
     }
-    if (back) ESP_LOGI(TAG, "BOOT: back");
-    else if (s_phase != Phase::Idle) {
-        ESP_LOGI(TAG, "BOOT: mute");
-        on_action(ui::Action::Mute);
+    if (back) {
+        s_boot_mute_at = 0;
+        ESP_LOGI(TAG, "BOOT: back");
+    } else if (s_phase != Phase::Idle) {
+        if (s_boot_mute_at) {
+            s_boot_mute_at = 0;
+            ESP_LOGI(TAG, "BOOT: double-click hang up");
+            on_action(ui::Action::HangUp);
+        } else {
+            s_boot_mute_at = now_ms() + BOOT_DBLCLICK_MS;
+            if (!s_boot_mute_at) s_boot_mute_at = 1;
+        }
+    } else if (woke_by_boot && !keypad_up() && call_last_agent()) {
+        return;
     } else go_to_sleep();
 }
 
 void go_to_sleep() {
+    s_woke_by_boot = false;
+    s_boot_mute_at = 0;
     ESP_LOGI(TAG, "sleep (standby: only the top button wakes it)");
     if (s_phase != Phase::Idle) {
         go_idle();
@@ -1612,6 +1700,7 @@ void on_tap() {
     if (keypad_up()) return;                    // only the keypad (a scripted tap too)
     if (now_ms() < s_ignore_tap_until) return;  // the touch that woke it from light sleep
     if (wake_screen()) return;
+    s_woke_by_boot = false;
     if (first_wifi_setup()) return;
     if (ui::notice_visible()) {
         close_notice();
@@ -1655,6 +1744,7 @@ void open_settings();
 void on_long_press() {
     if (keypad_up()) return;
     if (wake_screen()) return;
+    s_woke_by_boot = false;
     if (s_phase != Phase::Idle || guest()) return;
     if (ext::on_long_press()) return;
     open_settings();  // as the quick panel's Settings
@@ -1760,8 +1850,10 @@ std::string tutorial_hello() {
 // A control of the quick panel.
 void on_action(ui::Action a) {
     s_last_touch = now_ms();
+    s_woke_by_boot = false;
     switch (a) {
         case ui::Action::Mute:
+            s_boot_mute_at = 0;
             s_muted = !s_muted;
             ESP_LOGI(TAG, "microphone %s", s_muted ? "off" : "on");
             if (!s_muted) sound(audio::Earcon::Tick);  // before the mic opens again (below)
@@ -1786,6 +1878,7 @@ void on_action(ui::Action a) {
             update_quick();
             break;
         case ui::Action::HangUp:
+            s_boot_mute_at = 0;
             ESP_LOGI(TAG, "hang up");
             if (s_phase != Phase::Idle) {
                 go_idle();
@@ -1894,7 +1987,10 @@ void on_setting(ui::Setting which, int v) {
 void on_page(int idx) {
     // A swipe's pages can come to rest after the top button's press: the page is taken, but standby stays (only the
     // button wakes it).
-    if (!s_standby) wake_screen();
+    if (!s_standby) {
+        wake_screen();
+        s_woke_by_boot = false;
+    }
     s_shown = idx;
     if (idx < 0 || idx >= (int)s_home.size()) return;
     stop_turn();
@@ -2526,6 +2622,7 @@ void tick() {
                 if (touched) s_ignore_tap_until = sleep_now + 800;
                 ESP_LOGI(TAG, "light sleep: woken by %s", touched ? "a tap" : quick_boot ? "BOOT" : "the bot");
                 wake_screen();
+                if (quick_boot) s_woke_by_boot = true;
             } else if (board::on_cable()) {
                 ESP_LOGI(TAG, "light sleep: cable connected");
                 doze_exit();
@@ -2539,10 +2636,19 @@ void tick() {
             deep_sleep();
     }
 
+    if (s_boot_mute_at && !s_boot_down_at && (int32_t)(now - s_boot_mute_at) >= 0) {
+        s_boot_mute_at = 0;
+        if (s_phase != Phase::Idle) {
+            ESP_LOGI(TAG, "BOOT: mute");
+            on_action(ui::Action::Mute);
+        }
+    }
+
     // BOOT button, held 5 s: the way to the setup page (from 600 ms, "Keep holding for setup" and the hold ring;
     // letting go cancels without sleeping). On Wi-Fi, its QR (as the quick panel's Setup); offline, setup mode with
-    // the hotspot QR. A short press sleeps or wakes the puck. In a conversation, a short press mutes and a 1 s hold
-    // hangs up (from 300 ms, the pill's red half / red circle fills as it's held).
+    // the hotspot QR. A short press wakes (a subsequent press on the idle home screen calls the last agent used, if
+    // any) or sleeps the puck. In a conversation, a short press mutes/unmutes, a quick double-click hangs up, and a
+    // 1 s hold also hangs up (from 300 ms, the pill's red half / red circle fills as it's held).
     if (board::boot_button_down()) {
         if (!s_boot_down_at) {
             s_boot_down_at = now;
@@ -2585,8 +2691,10 @@ void tick() {
         if (s_boot_in_call) with_ui([] { ui::set_call_hold(-1); });
         else with_ui([] { ui::set_boot_hold(-1); });
         const bool gave_up = s_boot_in_call ? held >= BOOT_HOLD_SHOWN_MS : held >= BOOT_SETUP_SHOWN_MS;
-        if (gave_up && !s_boot_long && !s_boot_hung)
+        if (gave_up && !s_boot_long && !s_boot_hung) {
+            if (s_boot_in_call) s_boot_mute_at = 0;
             ESP_LOGI(TAG, "BOOT: let go before %s", s_boot_in_call ? "hanging up" : "setup");
+        }
         if (!s_boot_long && !s_boot_hung && !gave_up && (held > 30 || s_dozing)) boot_press();  // short press
         s_boot_down_at = 0;
         s_boot_long = s_boot_in_call = s_boot_hung = false;
@@ -3087,8 +3195,12 @@ void start(bool setup_mode) {
     s_shown_view = all_views_key();
     s_shown_provider = settings::get().provider;
     bots::use(provider::active().roster_key());  // the active provider's roster (bots::load read the default's)
+    load_last_agent();
     s_last_touch = now_ms();
-    if (ext::has_sleep() && *board::woke_by()) ESP_LOGI(TAG, "woke from deep sleep (%s)", board::woke_by());
+    if (ext::has_sleep() && *board::woke_by()) {
+        ESP_LOGI(TAG, "woke from deep sleep (%s)", board::woke_by());
+        if (strcmp(board::woke_by(), "button") == 0) s_woke_by_boot = true;
+    }
 
     ui::Callbacks cb{};
     cb.on_page = [](int i) {
