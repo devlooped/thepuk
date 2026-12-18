@@ -26,7 +26,7 @@ namespace grokbot {
 namespace {
 
 constexpr const char* API = "https://api2.cursor.sh";
-constexpr const char* CLIENT_VERSION = "1.11.3";  // the desktop app this client matches (requests, headers)
+constexpr const char* CLIENT_VERSION = "1.13.1";  // the desktop app this client matches (requests, headers)
 constexpr size_t MAX_FRAME = 1024 * 1024;
 
 // Turn timing (same rules as the desktop-app reference flow).
@@ -331,6 +331,8 @@ struct Turn {
         else ESP_LOGI(TAG, "sent to %s", agent.c_str());
     }
 
+    // Only a backup to the watch stream, which carries the same state: the app no longer calls ListGrokBotAgentStatuses
+    // (gone by 1.13.1), and once the service stops answering it a failed poll changes nothing.
     void poll_status() {
         cJSON* b = cJSON_CreateObject();
         cJSON* ids = cJSON_AddArrayToObject(b, "agentIds");
@@ -859,6 +861,19 @@ Err refresh_sidebar() {
                 cJSON_AddItemToArray(hid, cJSON_CreateString(("gb:" + id).c_str()));
         }
         cJSON_Delete(res);
+    } else {
+        // The app no longer calls ListGrokBotAgentStatuses (gone by 1.13.1); once the service stops answering it, each
+        // bot in the agent list says whether it's hidden (GrokBotAgent.hidden_from_sidebar).
+        cJSON* b = cJSON_CreateObject();
+        cJSON_AddBoolToObject(b, "includeTeamAgents", true);
+        if (rpc(c, "GrokBotService", "ListGrokBotAgents", b, &res, 15000) == Err::Ok) {
+            const cJSON* a;
+            cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(res, "agents")) {
+                const std::string id = jstr(a, "agentId");
+                if (!id.empty() && jbool(a, "hiddenFromSidebar")) cJSON_AddItemToArray(hid, cJSON_CreateString(("gb:" + id).c_str()));
+            }
+            cJSON_Delete(res);
+        }
     }
     char* txt = cJSON_PrintUnformatted(out);
     const std::string js = txt ? txt : "null";
