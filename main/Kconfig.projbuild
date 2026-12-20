@@ -1,5 +1,7 @@
 menu "thepuk"
 
+    rsource "Kconfig.board"
+
     config THEPUK_DEFAULT_WIFI_SSID
         string "Default Wi-Fi SSID"
         default ""

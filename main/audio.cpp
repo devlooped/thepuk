@@ -227,6 +227,7 @@ void mic_task(void*) {
             puck_mic(raw, mic, ref, chime, &out);
         } else {
             if (chime) memset(raw, 0, raw_bytes);
+            ext::on_mic_frame(raw, nullptr, MIC_CHUNK, 1.0f, s_active.load());
             out.assign(raw, raw + MIC_CHUNK);
         }
         if (out.empty()) continue;  // the echo canceller is still filling a frame

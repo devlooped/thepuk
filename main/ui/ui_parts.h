@@ -71,6 +71,7 @@ constexpr int TAB_TOP = 18, TAB_H = 44, TAB_W = 124;
 int tab_width();  // the capsule's drawn width right now, for the tap area
 
 const ui::Levels& levels();
+bool levels_set();  // the app has told them (ui::set_levels) since the start
 // For 2 s after ui::woke() while no conversation is on: the levels show big (the glance over the tab; Jarvis: PWR
 // and the percent under the state word).
 bool glance();

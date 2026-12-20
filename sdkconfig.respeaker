@@ -1,0 +1,10 @@
+# The reSpeaker XVF3800 with a XIAO ESP32S3 (main/board_respeaker.cpp), over sdkconfig.defaults:
+#   idf.py -B build-respeaker -D SDKCONFIG=build-respeaker/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;firmware/sdkconfig.respeaker" build
+# CONFIG_THEPUK_BOARD_WAVESHARE_AMOLED_143C is not set
+CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800=y
+# The console on the USB port alone: UART0's pins (GPIO43/44) are the XVF3800's audio data lines, and the XVF3800
+# drives GPIO43.
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG is not set
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

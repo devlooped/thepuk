@@ -241,6 +241,7 @@ void tick() {
 }
 
 const ui::Levels& levels() { return s_lv; }
+bool levels_set() { return s_set; }
 bool glance() { return s_glancing; }
 bool battery_low() { return s_lv.battery_low(); }
 

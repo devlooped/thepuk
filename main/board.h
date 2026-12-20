@@ -4,16 +4,34 @@
 #include "esp_err.h"
 #include "esp_codec_dev.h"
 #include "lvgl.h"
+#include "sdkconfig.h"
 
-// Waveshare ESP32-S3-Touch-AMOLED-1.43C
+// The hardware, one implementation per board (Kconfig.board): board.cpp for the Waveshare ESP32-S3-Touch-AMOLED-1.43C,
+// board_respeaker.cpp for the reSpeaker XVF3800 with a XIAO ESP32S3.
 namespace board {
 
+// The UI's canvas. A board without a screen keeps it: the UI runs as on the round screen, and nothing is drawn.
 constexpr int LCD_W = 466;
 constexpr int LCD_H = 466;
+
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+constexpr bool HAS_SCREEN = false;   // no screen and no touch: the button is the only way in
+constexpr bool HAS_BATTERY = false;  // on USB power: it never sleeps (ext::has_sleep)
+#else
+constexpr bool HAS_SCREEN = true;
+constexpr bool HAS_BATTERY = true;
+#endif
 
 esp_err_t init();                 // power rails, I2C, display, touch, LVGL task, battery ADC
 esp_err_t init_audio(int mic_gain_db);
 void set_mic_gain(int db);        // live; 0..42 dB
+// The mics off in the hardware itself, where a board has that (the reSpeaker: the XVF3800's X0D30, which also lights
+// its red LED): kept as asked until asked otherwise, off at start. Nothing on a board without one.
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+void set_mic_mute(bool on);
+#else
+inline void set_mic_mute(bool) {}
+#endif
 
 void set_brightness(int percent); // 0..100
 int brightness();
@@ -21,7 +39,8 @@ int brightness();
 esp_codec_dev_handle_t speaker();
 esp_codec_dev_handle_t mic();
 // Number of interleaved 16-bit slots per sample read from mic(). On the Waveshare board this is 2:
-// slot 0 is the mic and slot 1 is the ES7210 speaker reference used by the echo canceller.
+// slot 0 is the mic and slot 1 is the ES7210 speaker reference used by the echo canceller. On the reSpeaker it is 1:
+// the XVF3800 cancels the echo itself.
 int mic_slots();
 bool duplex();                    // true when hardware provides an echo-cancelled / full-duplex mic path
 void set_ref_gain(int db);        // the reference slot's own gain; 0..36 dB
@@ -31,8 +50,21 @@ int battery_mv_now();   // a reading now (a burst of 16, a few ms), 0 if none
 int battery_percent();  // 0..100, -1 without a battery (main/battery.h)
 bool charging();        // the charger's status pin: true while it charges, false on battery and once full
 bool on_cable();        // the cable is in: charging, or the battery full with the charger stopped (battery::Level)
-bool boot_button_down();
+bool boot_button_down();  // the button the app calls BOOT: the Waveshare's BOOT, the reSpeaker's mute button
 void set_ui_task_priority(int priority);
+
+// Boards with an addressable LED ring instead of a screen (e.g. the reSpeaker's 12 LEDs), what ui/ring.h draws:
+// rgb[0] is the LED nearest the button, the others clockwise from it, 0x00RRGGBB each, at full brightness; the board
+// scales them by the brightness setting, keeping a lit LED visible at the lowest. No-op elsewhere.
+constexpr int LED_COUNT = 12;
+// The ring's own index of the LED nearest the button, where rgb[0] goes. The reSpeaker's count clockwise, and its LED 9
+// is by the button (measured on the bench).
+constexpr int LED_HOME = 9;
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+void set_leds(const uint32_t* rgb, int count);
+#else
+inline void set_leds(const uint32_t*, int) {}
+#endif
 
 // Sleep (app.cpp decides when). Light sleep: the display controller sleeps and nothing is drawn, and
 // the processor sleeps between Wi-Fi beacons (still joined). The speaker and mic chips go off first, with audio::pause().

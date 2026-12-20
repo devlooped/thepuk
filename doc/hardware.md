@@ -1,6 +1,8 @@
 # Hardware
 
-thepuk runs on one off-the-shelf board. No soldering, no extra parts beyond a USB-C data cable.
+thepuk runs on an off-the-shelf board. No soldering, no extra parts beyond a USB-C data cable. Its home is the Waveshare
+ESP32-S3-Touch-AMOLED-1.43C; it also runs, with no screen, on the [reSpeaker XVF3800](#without-a-screen-respeaker-xvf3800-with-xiao-esp32s3).
+The board is a build option (`main/Kconfig.board`), each with its own `main/board*.cpp`.
 
 ## The board: Waveshare ESP32-S3-Touch-AMOLED-1.43C
 
@@ -65,3 +67,51 @@ Two kits exist:
 | 5 | LED marked CHG (unused) |
 
 The partition table is in `partitions.csv`: NVS (`nvs`), `phy_init`, a single 6 MB `factory` app partition, and a `photos` partition for cached bot avatars.
+
+## Without a screen: reSpeaker XVF3800 with XIAO ESP32S3
+
+Seeed's 4-mic array with a XIAO ESP32S3 plugged into it (`main/board_respeaker.cpp`). The XMOS XVF3800 does the
+beamforming and the echo cancelling and gives the ESP one clean channel; there is no screen, no touch and no battery.
+The UI runs as on the round screen, undrawn, and the puk never sleeps.
+
+| | |
+|---|---|
+| SoC | ESP32-S3 (XIAO ESP32S3): 8 MB flash, 8 MB PSRAM, the same partition table |
+| Audio | XVF3800 with Seeed's I2S firmware: the ESP drives the clocks at 16 kHz, 32-bit stereo, both channels the processed mic; the board converts to and from the puk's 24 kHz. AIC3104 codec: 3.5 mm jack and a speaker header (the volume is its DAC's) |
+| Button | One, **mute** (the XVF3800's X1D09), read over I²C every 20 ms |
+| LEDs | A ring of 12 WS2812, written over I²C through the XVF3800 (`board::set_leds`); `board::LED_HOME` is the index of the one nearest the button |
+| Power | USB-C |
+
+The button works as the Waveshare's **BOOT**, but with nothing to wake: on the idle home a press calls the last agent
+used, or else the bot shown; in a conversation a press mutes or unmutes, a quick double press or a 1 s hold hangs up.
+The ring shows what the puk is doing in place of the screen: what each look means is in
+[usage.md](usage.md#without-a-screen).
+
+The app's mute is the board's too (`board::set_mic_mute`): while the mic is off, X0D30 is on, so the four mics are off
+in the chip and its red LED beside the button is lit, in a call and between calls. The XVF3800 also flips X0D30 by
+itself at each press (firmware before 1.0.9); the board puts it back to what the app asked within 40 ms, and turns it
+off as it starts.
+
+Build it with `sdkconfig.respeaker` over the defaults, in a build folder of its own:
+
+```
+idf.py -B build-respeaker -D SDKCONFIG=build-respeaker/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.respeaker" build
+```
+
+> [!WARNING]
+> Its console is on the USB port only. UART0's default pins, GPIO43 and 44, are the XVF3800's audio data lines here, and
+> the XVF3800 drives GPIO43: a firmware built for the Waveshare logs on them and fights it.
+
+| GPIO | Use |
+|---|---|
+| 5, 6 | I²C SDA, SCL: XVF3800 (0x2C), AIC3104 (0x18) |
+| 7, 8 | I²S WS, BCLK (driven by the ESP) |
+| 43 | I²S data from the XVF3800 (the mic) |
+| 44 | I²S data to the XVF3800 (the speaker, and the echo canceller's reference) |
+
+The XVF3800's control over I²C: write `{resource, command | 0x80, length + 1}`, then read `{status, bytes}`. The
+button is resource 36, command 6 (bit 0, low while pressed); its outputs are resource 20, command 0 to read (X0D11,
+X0D30, X0D31, X0D33, X0D39) and 1 to write `{pin, value}`; X0D30 mutes the mics and lights the red LED, and survives
+the ESP's restarts. The ring is resource 20 too: X0D33 powers it, command 12 set to 5 hands its LEDs to the host, and
+command 19 (18 before the XVF3800's firmware 1.0.8) writes them, 4 bytes each (blue, green, red, 0). The ring keeps its
+last colours while the ESP restarts or is flashed.

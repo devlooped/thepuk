@@ -1,0 +1,26 @@
+# The board the firmware runs on (main/board.h): one implementation of board.h is built for it. Sourced by this
+# component's Kconfig.projbuild and by an extender's own.
+
+choice THEPUK_BOARD
+    prompt "Board"
+    default THEPUK_BOARD_WAVESHARE_AMOLED_143C
+
+    config THEPUK_BOARD_WAVESHARE_AMOLED_143C
+        bool "Waveshare ESP32-S3-Touch-AMOLED-1.43C"
+        help
+            The round 466x466 AMOLED with touch, ES8311/ES7210 audio and a battery (main/board.cpp).
+
+    config THEPUK_BOARD_RESPEAKER_XVF3800
+        bool "Seeed reSpeaker XVF3800 with XIAO ESP32S3 (no screen)"
+        help
+            The XMOS XVF3800 4-mic array with its echo canceller, the AIC3104 speaker codec and one button, on
+            USB power (main/board_respeaker.cpp). No screen and no battery: the UI runs undrawn and the puk never
+            sleeps. Its console has to be on USB (sdkconfig.respeaker): UART0's pins are its audio data lines.
+endchoice
+
+config THEPUK_BOARD_ID
+    string
+    default "respeaker-xvf3800" if THEPUK_BOARD_RESPEAKER_XVF3800
+    default "waveshare-1.43c"
+    help
+        The board's name in a release's manifest: an update for another board is refused.

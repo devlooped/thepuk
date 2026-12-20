@@ -1,6 +1,7 @@
 #include "ext.h"
 
 #include <cstdio>
+#include "board.h"
 #include "portal.h"
 #include "provider.h"
 #include "util.h"
@@ -10,7 +11,7 @@ extern const char portal_html_end[] asm("_binary_portal_html_end");
 
 namespace ext {
 
-bool has_sleep() { return true; }
+bool has_sleep() { return board::HAS_BATTERY; }  // on USB power alone, it stays awake
 bool has_device_controls() { return true; }
 bool can_sleep() { return true; }
 int wifi_signal_override() { return -1; }

@@ -25,6 +25,7 @@
 #include "src/display/lv_display_private.h"  // disp->inv_areas (clip pre-SCROLL_BEGIN press invalidation)
 #include "src/misc/lv_area_private.h"       // lv_area_intersect
 #include "posed.h"
+#include "ring.h"
 #include "ui_parts.h"
 #include "charge.h"
 
@@ -2333,8 +2334,13 @@ void pull_tick() {
 }
 
 void ready_neighbours();
+void ring_leds_tick();
 
 void tick_cb(lv_timer_t*) {
+    if constexpr (!board::HAS_SCREEN) {
+        ring_leds_tick();
+        return;
+    }
 #ifdef THEPUK_PROFILE
     profile::Scope prof_scope(7);
 #endif
@@ -3069,6 +3075,74 @@ void steps_deleted(lv_event_t*) {
     s_steps_timer = nullptr;
 }
 
+// ---- the LED ring of a board without a screen (ring.h): what ui holds, as ring::State, on board::set_leds ----
+ring::Dot s_ring_dot = ring::Dot::Ready;  // set_ring_dot
+ring::Blink s_ring_blink = ring::Blink::None;
+uint32_t s_ring_blink_at = 0;
+bool s_ring_connecting = false;                         // set_ring_connecting
+bool s_ring_starting = true;                            // until the app first tells the levels, or anything shows
+bool s_ring_talking = false;                            // a conversation was on at the last frame
+uint32_t s_ring_ended_at = 0;                           // the last one ended then (0: long ago)
+ui::Wifi s_ring_wifi = ui::Wifi::None;                  // the levels' Wi-Fi at the last frame
+ring::Notice s_notice_kind = ring::Notice::None;        // what the notice up is, for its look
+bool s_ring_forced = false;                             // ring_force
+ring::State s_ring_force;
+bool s_ring_raw = false;                                // ring_force_leds
+uint32_t s_ring_raw_leds[board::LED_COUNT] = {};
+
+uint32_t ring_now() {
+    const uint32_t t = lv_tick_get();
+    return t ? t : 1;  // 0 is "never" in ring::State
+}
+
+void ring_leds_tick() {
+    if constexpr (board::HAS_SCREEN) return;
+    const uint32_t now = ring_now();
+    uint32_t leds[board::LED_COUNT];
+    if (s_ring_raw) return board::set_leds(s_ring_raw_leds, board::LED_COUNT);
+    if (s_ring_forced) {
+        ring::frame(s_ring_force, now, leds, board::LED_COUNT);
+        board::set_leds(leds, board::LED_COUNT);
+        return;
+    }
+    // The moments ui sees for itself: Wi-Fi joined after joining or losing it (two green blinks), a conversation's end.
+    const ui::Wifi wifi = status::levels().wifi;
+    const bool joined = wifi == ui::Wifi::Weak || wifi == ui::Wifi::Fair || wifi == ui::Wifi::Good;
+    if (joined && (s_ring_wifi == ui::Wifi::Connecting || s_ring_wifi == ui::Wifi::Lost)) {
+        s_ring_blink = ring::Blink::Ok;
+        s_ring_blink_at = now;
+    }
+    s_ring_wifi = wifi;
+    const bool talking = s_call_live || s_ring_connecting || s_face != ui::Face::Idle;
+    if (s_ring_talking && !talking) s_ring_ended_at = now;
+    s_ring_talking = talking;
+    if (s_ring_starting && (status::levels_set() || s_notice || talking)) s_ring_starting = false;
+    // Long over: forgotten, so the clock's wrap never brings them back.
+    if (s_ring_blink != ring::Blink::None && now - s_ring_blink_at > 2000) s_ring_blink = ring::Blink::None;
+    if (s_ring_ended_at && now - s_ring_ended_at > 2000) s_ring_ended_at = 0;
+
+    ring::State s;
+    s.face = s_face;
+    s.call = s_call_live;
+    s.connecting = s_ring_connecting;
+    s.muted = s_mic_off;
+    s.send = sending() ? s_send : -1;
+    s.mic = audio::capturing() ? audio::mic_level() : -1;
+    s.out = audio::out_level();
+    s.ended_at = s_ring_ended_at;
+    s.hang_hold = s_call_hold;
+    s.setup_hold = s_boot_hold_p;
+    s.starting = s_ring_starting;
+    s.notice = s_notice ? s_notice_kind : ring::Notice::None;
+    s.steps = s_notice && s_steps_timer ? &s_steps : nullptr;
+    s.wifi = wifi;
+    s.dot = s_ring_dot;
+    s.blink = s_ring_blink;
+    s.blink_at = s_ring_blink_at;
+    ring::frame(s, now, leds, board::LED_COUNT);
+    board::set_leds(leds, board::LED_COUNT);
+}
+
 }  // namespace
 
 namespace ui {
@@ -3559,6 +3633,7 @@ void set_call_buttons(bool on, bool muted, bool pill) {
     refresh_call();
     refresh_boot_hold();
     update_page_hint();
+    ring_leds_tick();
 }
 
 void set_call_hold(float p) {
@@ -3567,6 +3642,7 @@ void set_call_hold(float p) {
     s_call_hold = p;
     if ((p >= 0) != held) refresh_call();  // without the pill, it shows while held
     else lv_obj_invalidate(s_call_btn[1]);
+    ring_leds_tick();
 }
 
 void set_boot_hold(float p) {
@@ -3574,6 +3650,7 @@ void set_boot_hold(float p) {
     if (p >= 0 && s_boot_hold_p < 0) s_boot_hold_at = lv_tick_get();
     s_boot_hold_p = p;
     refresh_boot_hold();
+    ring_leds_tick();
 }
 
 void set_layout(Layout l) {
@@ -3585,6 +3662,7 @@ Layout layout() { return s_layout; }
 
 void set_sending(float progress) {
     s_send = progress < 0 ? -1 : std::clamp(progress, 0.0f, 1.0f);
+    ring_leds_tick();
 }
 
 void set_face(Face f) {
@@ -3596,6 +3674,7 @@ void set_face(Face f) {
     s_a.next_look = 0;
     std::fill(std::begin(s_bars), std::end(s_bars), 0.0f);  // the old voice's wave doesn't trail into the new state
     lv_obj_invalidate(s_wave);
+    ring_leds_tick();
 }
 
 void set_status(const std::string& text) {
@@ -3699,6 +3778,7 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     if (s_notice) lv_obj_delete(s_notice);
     s_notice_text = body;
     s_notice_reveal = reveal;
+    s_notice_kind = over_lock ? ring::Notice::Busy : ring::Notice::Setup;  // a firmware update's asks nothing
     s_notice = lv_obj_create(lv_layer_top());
     if (!over_lock) lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
@@ -3776,6 +3856,7 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     }
     notice_fit();
     refresh_reply_stop();
+    ring_leds_tick();
 }
 
 void hide_notice() {
@@ -3785,6 +3866,7 @@ void hide_notice() {
         s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
         s_notice_reveal.clear();
         refresh_reply_stop();
+        ring_leds_tick();
     }
 }
 
@@ -3795,6 +3877,7 @@ void show_question(const std::string& title, const std::string& body) {
     s_notice_text.clear();
     s_notice_reveal.clear();
     s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
+    s_notice_kind = ring::Notice::Question;
     s_notice = lv_obj_create(lv_layer_top());
     lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
@@ -3829,6 +3912,7 @@ void show_question(const std::string& title, const std::string& body) {
         lv_obj_add_event_cb(s_notice, answers_touch, c, row);
     notice_fit();
     refresh_reply_stop();
+    ring_leds_tick();
 }
 
 void show_steps(const Steps& s) {
@@ -3840,6 +3924,7 @@ void show_steps(const Steps& s) {
             // One step: its segment is the whole ring, and the count's line says the percentage.
             if (s.total > 1) steps_invalidate_current();
             else lv_obj_invalidate(s_notice);
+            ring_leds_tick();
             return;
         }
     }
@@ -3847,6 +3932,7 @@ void show_steps(const Steps& s) {
     s_notice_text.clear();
     s_notice_reveal.clear();
     s_notice_title = s_notice_body = s_notice_hint = s_notice_mark = nullptr;
+    s_notice_kind = ring::Notice::Setup;
     s_steps = s;
     s_steps_opa = steps_breath();
     s_notice = lv_obj_create(lv_layer_top());
@@ -3861,6 +3947,39 @@ void show_steps(const Steps& s) {
     lv_obj_add_event_cb(s_notice, steps_deleted, LV_EVENT_DELETE, nullptr);
     s_steps_timer = lv_timer_create(steps_breathe, 50, nullptr);
     refresh_reply_stop();
+    ring_leds_tick();
+}
+
+void set_ring_dot(ring::Dot d) {
+    if (d == s_ring_dot) return;
+    s_ring_dot = d;
+    ring_leds_tick();
+}
+
+void ring_blink(ring::Blink b) {
+    s_ring_blink = b;
+    s_ring_blink_at = ring_now();
+    ring_leds_tick();
+}
+
+void set_ring_connecting(bool on) {
+    if (on == s_ring_connecting) return;
+    s_ring_connecting = on;
+    ring_leds_tick();
+}
+
+void ring_force(const ring::State* s) {
+    s_ring_forced = s != nullptr;
+    s_ring_raw = false;
+    if (s) s_ring_force = *s;
+    ring_leds_tick();
+}
+
+void ring_force_leds(const uint32_t* leds) {
+    s_ring_raw = leds != nullptr;
+    s_ring_forced = false;
+    if (leds) std::copy(leds, leds + board::LED_COUNT, s_ring_raw_leds);
+    ring_leds_tick();
 }
 
 void set_text_size(int size) {

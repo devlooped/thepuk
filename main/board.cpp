@@ -1,5 +1,8 @@
 #include "board.h"
 
+// The Waveshare ESP32-S3-Touch-AMOLED-1.43C (Kconfig.board); board_respeaker.cpp is the other board.
+#ifdef CONFIG_THEPUK_BOARD_WAVESHARE_AMOLED_143C
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1133,3 +1136,5 @@ void reset_te_stats() {
 }
 
 }  // namespace board
+
+#endif  // CONFIG_THEPUK_BOARD_WAVESHARE_AMOLED_143C

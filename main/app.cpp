@@ -21,6 +21,7 @@
 #include "crash.h"
 #ifdef ESP_PLATFORM
 #include "esp_app_desc.h"
+#include "esp_system.h"
 #endif
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -33,6 +34,7 @@
 #include "net.h"
 #include "photos.h"
 #include "provider.h"
+#include "ring.h"
 #include "screenlock.h"
 #include "settings.h"
 #include "settingslock.h"
@@ -315,11 +317,45 @@ bool s_rest_dim = false;
 uint32_t s_rest_dim_ms = 0;
 int s_shown = 0;  // the page on screen, as on_page last said
 
-// An error, saying what to do about it: until the next touch or ERROR_MS (tick). Two low notes with it.
+// Without a screen the ring says what the screen would (ui::set_ring_dot and the rest): a moment's result, two
+// blinks (ui::ring_blink).
+void ring_blink(ring::Blink b) {
+    if (!board::HAS_SCREEN) with_ui([b] { ui::ring_blink(b); });
+}
+
+// The call being connected, from the press that starts it until it can hear you, fails or ends (tick): the ring's
+// blue dot runs meanwhile.
+bool s_ring_connecting = false;
+void ring_connecting(bool on) {
+    if (board::HAS_SCREEN || on == s_ring_connecting) return;
+    s_ring_connecting = on;
+    with_ui([on] { ui::set_ring_connecting(on); });
+}
+
+// After a power-on, not a restart (an update, a crash, the setup page's): the puk says it's ready once.
+bool powered_on() {
+#ifdef ESP_PLATFORM
+    return esp_reset_reason() == ESP_RST_POWERON;
+#else
+    return true;
+#endif
+}
+
+// An error, saying what to do about it: until the next touch or ERROR_MS (tick). Two low notes with it, and without
+// a screen two red blinks of the ring.
 void show_error(const std::string& s) {
     set_status(s, ERROR_MS);
     s_error_at = now_ms();
     sound(audio::Earcon::Error);
+    ring_blink(ring::Blink::Refused);
+}
+
+// A press that can't work yet, which a screen only answers with a hint ("Connecting to Wi-Fi…"): without one, the
+// ring and the speaker say no as for an error, and the dot keeps saying why.
+void refuse_unseen() {
+    if (board::HAS_SCREEN) return;
+    sound(audio::Earcon::Error);
+    ring_blink(ring::Blink::Refused);
 }
 
 std::vector<std::string> s_news;  // bots with a task answer waiting (botlink::news), refreshed by tick()
@@ -370,6 +406,27 @@ std::string idle_hint() {
     if (!allowed(p)) return ext::gate_idle_hint();
     if (p.linked()) return "No bots yet";
     return choose_first() ? std::string("Tap to choose your assistant") : std::string("Tap to set up ") + p.name();
+}
+
+// Without a screen, the ring's dot when nothing else shows (ui::set_ring_dot): stopped after a crash; set me up or
+// sign in, where the screen would show a hint while idle; else ready. (No Wi-Fi the ring knows from the levels.)
+void update_ring_dot() {
+    if (board::HAS_SCREEN) return;
+    static int shown = -1;
+    const ring::Dot d = crash::safe_mode()       ? ring::Dot::Fault
+                        : idle_hint().empty()    ? ring::Dot::Ready
+                                                 : ring::Dot::NeedsSetup;
+    if ((int)d == shown) return;
+    shown = (int)d;
+    with_ui([d] { ui::set_ring_dot(d); });
+}
+
+// Without a screen, the first time the puk is online after a power-on: three rising notes, with the setting Sounds.
+void ready_notes() {
+    static bool done = false;
+    if (board::HAS_SCREEN || done) return;
+    done = true;
+    if (powered_on()) sound(audio::Earcon::Full);
 }
 
 // Signed in to provider p, for switching assistants.
@@ -787,6 +844,7 @@ void go_idle() {
 
 void reset_view() {
     s_layout_reset_at = s_status_hide_at = s_error_at = 0;
+    update_ring_dot();
     const std::string hint = idle_hint();
     with_ui([&] {
         ui::set_layout(ui::Layout::Brief);
@@ -894,6 +952,7 @@ bool preflight() {
     if (!net::connected()) {
         if (net::setup_mode()) show_error("Finish Wi-Fi setup first");
         else set_status("Connecting to Wi-Fi…", 3000);
+        if (!net::setup_mode()) refuse_unseen();
         return false;
     }
     if (provider::Provider* other = in_place_of(provider::active())) use_assistant(*other);
@@ -1506,6 +1565,8 @@ void on_action(ui::Action a);
 bool first_wifi_setup();
 bool close_notice();
 
+void call_shown();
+
 // Start a call with the last agent used (if any, and still on the home carousel). True if it was found.
 bool call_last_agent() {
     if (s_last_agent_bot.empty()) return false;
@@ -1538,13 +1599,19 @@ bool call_last_agent() {
         update_quick();
         update_settings_view();
     }
+    call_shown();
+    return true;
+}
+
+// Start a call with the bot on the home screen, as the top button does.
+void call_shown() {
     ESP_LOGI(TAG, "BOOT: call %s", s_bot.name.c_str());
-    if (first_wifi_setup()) return true;
+    if (first_wifi_setup()) return;
     if (preflight()) {
+        ring_connecting(true);  // at once, from the press: the call's dot runs until it can hear (tick)
         convo_open();
         start_listen(true);
     }
-    return true;
 }
 
 // The top button's short press: wakes the screen (a subsequent press on the idle home screen calls the last agent
@@ -1552,9 +1619,10 @@ bool call_last_agent() {
 // (and does nothing else): a PIN's keypad given up, a question answered No, a notice a tap would close, the settings
 // (ui::back(): a page to their list, the list out), the tutorial, the quick panel. With nothing over the home screen:
 // in a conversation, a single press mutes/unmutes and a quick double-click hangs up (a 1 s hold also hangs up, app
-// tick); otherwise standby. Locked, standby alone: nothing under the keypad is closed.
+// tick); otherwise standby. Locked, standby alone: nothing under the keypad is closed. Without a screen there is
+// nothing to wake and no standby: a press on the idle home calls the last agent used, or else the bot shown.
 void boot_press() {
-    if (wake_screen()) {
+    if (wake_screen() && board::HAS_SCREEN) {
         s_woke_by_boot = true;
         return;
     }
@@ -1596,8 +1664,10 @@ void boot_press() {
             s_boot_mute_at = now_ms() + BOOT_DBLCLICK_MS;
             if (!s_boot_mute_at) s_boot_mute_at = 1;
         }
-    } else if (woke_by_boot && !keypad_up() && call_last_agent()) {
+    } else if ((woke_by_boot || !board::HAS_SCREEN) && !keypad_up() && call_last_agent()) {
         return;
+    } else if (!board::HAS_SCREEN) {
+        if (!keypad_up() && s_shown >= 0 && s_shown < (int)s_home.size()) call_shown();
     } else go_to_sleep();
 }
 
@@ -2371,7 +2441,10 @@ void handle(Ev* e) {
             refresh_notice();
             if (const bool on = net::connected(); on != s_net_was) {
                 s_net_was = on;
-                if (on) ext::gate_on_net_connected();
+                if (on) {
+                    ext::gate_on_net_connected();
+                    ready_notes();
+                }
             }
             first_wifi_setup();
             break;
@@ -2415,6 +2488,11 @@ void first_minutes() {
     Settings& st = settings::get();
     if (first_wifi_setup()) return;
     if (s_phase != Phase::Idle || s_notice != Notice::None || s_standby || s_dim || guest()) return;
+    if (!(st.seen & settings::SEEN_TUTORIAL) && !board::HAS_SCREEN) {  // its lessons are the screen's gestures
+        st.seen |= settings::SEEN_TUTORIAL;
+        settings::save();
+        return;
+    }
     if (!(st.seen & settings::SEEN_TUTORIAL) && have_bot() && linked(provider::active()) && !ext::hold_tutorial()) {
         const std::string name = tutorial_hello();
         with_ui([&] { ui::start_tutorial(name); });  // seen when it ends (Ev::Tutorial)
@@ -2461,6 +2539,7 @@ void tick() {
         if (s_dim == 0 && idle < now - s_last_touch) s_last_touch = now - idle;
         update_steps();
         first_minutes();
+        update_ring_dot();
     }
 
     // Jarvis HUD: ONLINE while the voice call is open, READY once it has hung up (told to the UI on change only).
@@ -2492,6 +2571,9 @@ void tick() {
         pill_shown = pill;
         with_ui([] { ui::set_call_buttons(buttons_shown, muted_shown, pill_shown); });
     }
+    // The board's own mute, where it has one (off in the chip, and its LED): it follows the app's, whatever set it,
+    // between conversations too.
+    board::set_mic_mute(s_muted);
 
     // Turn completion: the bot is done and the speaker has drained.
     if ((s_phase == Phase::Speak || s_phase == Phase::Think) && s_turn && s_turn_done && !audio::playing()) {
@@ -2531,8 +2613,9 @@ void tick() {
     ext::gate_tick(s_phase == Phase::Idle, s_call_open.load(), net::connected());
     // The window counts from when the voice call is up and set up: on a slow link setup took longer than the
     // window, the puck stopped listening before the call could hear anything, and nothing was ever sent.
-    if (s_phase == Phase::Listen && !s_heard && botlink::voice_call() && !botlink::call_ready())
-        s_listen_deadline = now + s_listen_window;
+    const bool call_setting_up = s_phase == Phase::Listen && !s_heard && botlink::voice_call() && !botlink::call_ready();
+    if (call_setting_up) s_listen_deadline = now + s_listen_window;
+    if (s_ring_connecting && !call_setting_up) ring_connecting(false);  // it can hear, or it failed or ended
     // Sending: the puck heard you stop and what you said is still going up (a weak link). The face shows three dots
     // filling as it does, so you know it's on its way; the server's end of speech then turns them into Think. And
     // the puck doesn't stop listening while your words are still on their way.
@@ -2675,6 +2758,7 @@ void tick() {
         if (!s_boot_long && held >= BOOT_SETUP_MS) {
             s_boot_long = true;
             with_ui([] { ui::set_boot_hold(-1); });
+            if (!board::HAS_SCREEN) sound(audio::Earcon::Tick);  // the ring's arc got there: let go
             wake_screen();
             if (keypad_up()) {
                 ESP_LOGI(TAG, "BOOT held 5 s: locked, no setup page");
@@ -2985,6 +3069,7 @@ void login_task(void* arg) {
                 set_login(who.id, "idle");
                 who.done(job->link);
                 set_status(who.name + " linked", 4000);
+                ring_blink(ring::Blink::Ok);
             } else {
                 set_login(who.id, r == provider::LinkResult::Denied ? "denied" : "failed");
                 show_error(who.name + " sign-in failed");
@@ -3062,6 +3147,7 @@ bool link_action(provider::Provider& p, const std::string& action, std::string* 
             start_sync(&p);  // its bots, in use or not (its page in the setup portal shows them)
             sync_signed_in_with(were_out);
             set_status(std::string(p.name()) + " linked", 4000);
+            ring_blink(ring::Blink::Ok);
         });
         return true;
     }
@@ -3416,8 +3502,12 @@ bool show_setup_qr(SetupFor what, const std::string& provider_id, const std::str
     ::run_on_app([&] {
         if (only_if_awake && (s_standby || s_dim || s_phase != Phase::Idle)) return;
         if (!net::connected()) {  // asked for: say why not
-            if (!only_if_awake && net::setup_mode()) show_error("Finish Wi-Fi setup first");
-            else if (!only_if_awake) set_status("Connecting to Wi-Fi…", 3000);
+            if (!only_if_awake && net::setup_mode()) {
+                show_error("Finish Wi-Fi setup first");
+            } else if (!only_if_awake) {
+                set_status("Connecting to Wi-Fi…", 3000);
+                refuse_unseen();
+            }
             return;
         }
         wake_screen();

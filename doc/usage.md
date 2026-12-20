@@ -108,6 +108,61 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 | **Back/Sleep hold 5 s** | Outside a conversation, shows **Keep holding for setup** with a filling ring from 0.6 s (letting go before 5 s cancels instead of sleeping). At 5 s: show setup page QR (online) or enter hotspot setup mode (offline) |
 | **Back/Sleep held at power-on** | Boot directly into hotspot setup mode |
 
+## Without a screen
+
+A puk without a screen ([the reSpeaker XVF3800](hardware.md#without-a-screen-respeaker-xvf3800-with-xiao-esp32s3))
+shows what it is doing on its ring of 12 LEDs, in one language: **colour is the subject, motion is whose turn it is**.
+Blue is the conversation with the bot, red is stop, amber the network, violet the puk itself, and green is done
+(always a short blink). Breathing: it waits for you; a dot running round: wait for it; an arc that grows: progress,
+and one that runs out: ending; two blinks: a result; steady: it stays so until you change it. "The dot" is the LED
+nearest the button, and arcs start there and run clockwise.
+
+> - **One dim dot:** ready. Press to talk.
+> - **Blue:** talking with the bot. Breathing: it listens. A dot running: it thinks. Moving with the voice: it speaks.
+> - **Red:** stop. Steady: the mic is off. Running out: hanging up. Two blinks: that didn't work.
+> - **Amber:** the network. A growing fan: joining Wi-Fi. A blinking dot: no Wi-Fi.
+> - **Violet:** the puk itself. Dotted and breathing: set me up. Two dots running: starting or updating, leave it plugged in.
+> - **Green, two blinks:** done.
+
+| State | The ring | Sound |
+|---|---|---|
+| **Ready** | The dot, dim white | Three rising notes once, after a power-on only |
+| Connecting the call | One blue dot runs round (1.1 s a turn) | |
+| Listening | Whole ring breathes blue (2.8 s); brighter while it hears you | Rising chime as it starts |
+| Sending (weak link) | Blue arc grows from the dot | |
+| Thinking | One blue dot runs round | |
+| Speaking | Whole ring blue, its brightness follows the voice | The voice |
+| Call ended | The ring fades to the dot | Falling chime |
+| **Mic off** | Whole ring steady red, dim, whatever the bot does; the board's own red mute LED with it, in a call or not | Tick |
+| Hanging up (button held) | Full red ring runs out clockwise, 0.3 s to 1 s | Falling chime at the end |
+| Didn't work (any error, a press that can't work) | Two red blinks, then the dot says why | Two low notes |
+| **Joining Wi-Fi** | Amber arc grows from the dot to both sides, again and again | |
+| No Wi-Fi | The dot blinks amber, slowly | |
+| Wi-Fi joined, a sign-in linked | Two green blinks | |
+| **Starting** | Two violet dots, opposite, running | |
+| Set me up (no Wi-Fi saved, a question, the setup page open) | Every other LED, breathing violet | |
+| Setup steps | The ring in as many segments as steps: done green, current breathing violet (amber if its network fails), to do dark | |
+| Holding for setup (5 s) | Violet arc grows from the dot, from 0.6 s | Tick when it gets there |
+| Updating | Two violet dots running; a violet arc instead when the progress is known | |
+| Assistant not set up, sign-in needed | The dot breathes violet | |
+| Stopped after a crash (safe mode) | The dot blinks red | |
+
+When several apply, the first of these wins: the button held, a blink, starting or updating, the conversation (mic
+off over its other looks), setup, the network, the dot. A standing trouble only colours the dot, so a puk on all day
+stays quiet, and sounds go with moments only, never with a standing state; they follow the setting **Sounds**, but for
+the chime that starts listening. The brightness setting dims the ring, and the dot and mic off never go out.
+
+The button's gestures are Back/Sleep's above, with nothing to wake:
+
+| When | Press | Double press | Hold |
+|---|---|---|---|
+| Ready | Calls the last agent used, or the bot shown | | 5 s: setup |
+| In a call | Mic off, or back on | Hangs up | 1 s: hangs up |
+| Set me up, a notice | Closes it | | |
+| No Wi-Fi, not set up | Two red blinks and two low notes; the dot keeps saying why | | 5 s: setup |
+
+Mic off lasts from one call to the next, until it is turned back on or the puk restarts.
+
 ## Sleep and power
 
 Screen dims after 2 minutes idle. Default timers (configurable on the **Device** tab):

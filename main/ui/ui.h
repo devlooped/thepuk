@@ -14,6 +14,11 @@ typedef struct _lv_layer_t lv_layer_t;
 namespace ext {
 struct PageRenderer;
 }
+namespace ring {  // ring.h
+enum class Dot : uint8_t;
+enum class Blink : uint8_t;
+struct State;
+}
 
 // All functions must be called with the LVGL lock held (board::LvLock),
 // except from inside LVGL callbacks where it is already held.
@@ -400,6 +405,18 @@ struct Steps {
     bool operator==(const Steps&) const = default;
 };
 void show_steps(const Steps& s);
+
+// A board without a screen (board::HAS_SCREEN false) shows the puk's state on its LED ring instead (ring.h), from what
+// the calls above say and these, which no screen object says. Nothing on a board with a screen.
+void set_ring_dot(ring::Dot d);         // the dot when nothing else shows: ready, or the standing trouble
+void ring_blink(ring::Blink b);         // two blinks now: Ok (done: Wi-Fi joined, a sign-in linked), Refused (an error)
+void set_ring_connecting(bool on);      // the call is being connected: a blue dot runs
+// A demo: the ring shows this state (copied; its steps, if any, must outlive it) whatever the puk does; nullptr gives
+// the ring back.
+void ring_force(const ring::State* s);
+// The same with the LEDs' colours themselves, leds[board::LED_COUNT] as board::set_leds takes them (copied), for a
+// test that lights one LED; nullptr gives the ring back.
+void ring_force_leds(const uint32_t* leds);
 
 // The screen lock (ui/lockscreen.cpp; doc/screen-lock.md): the PIN's keypad over everything, the notices too (but
 // over_lock's). The last digit goes to on_pin; the app checks it, then hides it or says it was wrong. wait_ms: tries

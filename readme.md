@@ -45,6 +45,8 @@ One board, nothing to solder:
 
 Make sure you get the **1.43C** (the "C" variant: CO5300 panel, CST820 touch, ES8311/ES7210 audio). Other Waveshare 1.43″ boards use different chips and won't work as-is. Details, pinout notes, and buying tips: [doc/hardware.md](doc/hardware.md).
 
+Without a screen, it also runs on Seeed's **reSpeaker XVF3800 with XIAO ESP32S3**, a 4-mic array with its own echo canceller and one button: [doc/hardware.md](doc/hardware.md#without-a-screen-respeaker-xvf3800-with-xiao-esp32s3).
+
 You also need a **2.4 GHz Wi-Fi network** (or a phone hotspot) and a **Grok Bot account** with at least one bot.
 
 ## Quick start
