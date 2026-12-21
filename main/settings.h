@@ -24,7 +24,7 @@ struct Settings {
     float speed = 1.0f;         // speech speed 0.7..1.5 for bots without their own voice speed
     bool show_words = false;    // normal mode: the bot's words flash in a pill while it speaks
     bool talk_over = true;      // talking over the bot interrupts it, where the mic has an echo canceller (audio.h)
-    bool call_buttons = true;   // the call's Mute | Hang up pill on screen; off: only the top button (press mutes, hold hangs up)
+    bool call_buttons = true;   // the call's Mute | Hang up pill on screen; off: mute from the quick panel
     // Short sounds (audio::Earcon): a conversation's end, an error, the microphone off or on, a PIN key. The chime that
     // starts a conversation plays either way: it says the puck listens.
     bool sounds = true;

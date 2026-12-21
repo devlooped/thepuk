@@ -312,7 +312,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radiu
     <h2>Conversation</h2>
     <div class="list">
     <div class="item hsrow"><span class="who"><span class="name" id="toLabel">Interrupt by voice</span><span class="role" id="toHint">Talk over the bot to interrupt it, or tap</span></span><button type="button" class="switch" role="switch" id="talk_over" aria-checked="true" aria-labelledby="toLabel"></button></div>
-    <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
+    <div class="item hsrow"><span class="who"><span class="name" id="cbLabel">Call buttons on screen</span><span class="role" id="cbHint">Tap Mute or Hang up on screen.</span></span><button type="button" class="switch" role="switch" id="call_buttons" aria-checked="true" aria-labelledby="cbLabel"></button></div>
     </div>
    </div>
    <div class="group puck-only">
@@ -683,7 +683,7 @@ $("text_size").onchange=e=>saveSetting({text_size:e.target.value});
 function toHint(on){$("toHint").textContent=on?"Talk over the bot to interrupt it, or tap":"Tap to interrupt the bot and say something else"}
 $("talk_over").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);toHint(on);saveSetting({talk_over:on})};
 // The call's Mute | Hang up pill; off, only the top button does both.
-function cbHint(on){$("cbHint").textContent=on?"Mute and Hang up at the bottom. The top button works too: press to mute, hold to hang up":"Hidden: in a conversation, press the top button to mute, hold it to hang up"}
+function cbHint(on){$("cbHint").textContent=on?"Tap Mute or Hang up on screen. The top button ends the call and turns off the screen.":"Swipe down to mute or unmute. The top button ends the call and turns off the screen."}
 $("call_buttons").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);cbHint(on);saveSetting({call_buttons:on})};
 function snHint(on){$("snHint").textContent=on?"A short sound when a conversation ends, for an error, for Mute and for each PIN key":"Off: only the chime that says the puk is listening"}
 $("sounds").onclick=e=>{const on=e.currentTarget.getAttribute("aria-checked")!=="true";e.currentTarget.setAttribute("aria-checked",on);snHint(on);saveSetting({sounds:on})};

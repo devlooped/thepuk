@@ -12,8 +12,7 @@
 // Join, Switch, Set up, On your phone (a purchase), Add or Restart. During a conversation, joining a network or
 // switching to another assistant ends it, and the question says so ("End call and join Office?").
 // A sideways swipe, either way, goes back (go_back()): from a page to the list, from the list out of the settings.
-// The chevron at the left edge says so, and a tap on it does the same, as does the top button's short press (ui.h
-// back()). A finger held still leaves them from anywhere (the top says "Hold to close" and a ring fills round the
+// The chevron at the left edge says so, and a tap on it does the same. A finger held still leaves them from anywhere (the top says "Hold to close" and a ring fills round the
 // bezel); a minute without a touch and the screen dimming leave too. The top is the setting's icon alone (the
 // list's: the gear); its name sits straight along the bottom. The drum uses 96 px digits for levels, the same over
 // every home screen, whatever the assistant or the mode: black over all of it. The first time ever, a ghost finger
@@ -1088,15 +1087,6 @@ bool close() {
     return true;
 }
 
-bool back() {
-    if (!shown()) return false;
-    end_roll();
-    s_axis = s_pressed ? Axis::Spent : Axis::None;  // a finger still down does nothing more
-    s_demo_at = 0;
-    if (s_busy_at) forget_pick();  // what was asked of the app goes on, without the page waiting for it
-    go_back();
-    return true;
-}
 
 void open_one(const std::string& title) {
     open(false);

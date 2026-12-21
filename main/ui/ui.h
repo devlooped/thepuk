@@ -318,24 +318,17 @@ void set_settings(const SettingsView& v);
 void set_text_size(int size);  // 0 Smaller (24 px), 1 Normal (30 px), 2 Larger (32 px); redraws at once
 // Opens them on their list; first: the first time ever, a ghost finger shows its roll and its tap once.
 void show_settings(bool first);
-// Leaves them for the home screen; false when they weren't open. A sideways swipe on the list (or the top button's
-// short press: back()), a minute without a touch and the screen dimming (dimmed()) leave them too.
+// Leaves them for the home screen; false when they weren't open. A sideways swipe on the list, a minute without a touch and the screen dimming (dimmed()) leave them too.
 bool close_settings();
 bool settings_shown();
 
-// The top button's short press, for what is over the home screen: one step back, or closed when there is nowhere to
-// go back to. In the settings, as a sideways swipe: a page to their list (a question on it answered No), the list or
-// a page alone out. Else the tutorial: its lessons skipped to their end, a moment or the end closed. Else
-// the quick panel closed. False when none of them showed: the button is the app's (mute, standby).
-bool back();
 
 // The first minutes (ui/tutorial.cpp), each once: the app says when (Settings::seen). Both return false, showing
 // nothing, while the screen has something else up (the quick panel, the settings, the assistant chooser, a notice,
 // the tutorial itself); the app tries again later.
 // The first bot (or assistant) arrived after the sign-in: it lands, the others at the edges, then the lessons, each
-// waiting for its gesture (tap, swipe sideways with two bots or more, swipe down, hold, then BOOT, the Back/Sleep
-// button, over the settings the hold opened; Jarvis and a provider's own screen: no swipe sideways). The gestures do
-// the tutorial's, not the app's: a tap starts no conversation. Skip, or BOOT's short press (back()), ends
+// waiting for its gesture (tap, swipe sideways with two bots or more, swipe down, hold, then a sideways swipe, over the settings the hold opened; Jarvis and a provider's own screen: no swipe sideways). The gestures do
+// the tutorial's, not the app's: a tap starts no conversation. Skip ends
 // them; the end says where to see them again (Setting::Tutorial). on_tutorial when it ends. A notice over them pauses
 // them.
 bool start_tutorial(const std::string& assistant);

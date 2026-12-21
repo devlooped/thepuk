@@ -1622,7 +1622,7 @@ void hud_tick() {
 // CALL_TOP): the two objects take every touch there, so none reaches the home screen under them; a finger that slides
 // away (a swipe) presses neither. The pill is live CALL_LIVE_MS after it shows: a second tap low on the screen, right
 // after the one that began the conversation, neither mutes nor ends it. The top (BOOT) button does the same in a
-// call (app.cpp boot_press): a press mutes, a hold hangs up, filling the red half as it goes (set_call_hold).
+// call (app.cpp boot_press): a press enters standby, a hold hangs up, filling the red half as it goes (set_call_hold).
 constexpr int CALL_W = 216, CALL_H = 76, CALL_Y = 396, CALL_EXT = 10, CALL_GAP = 12, HANG_PAD = 14;
 constexpr int CALL_SLIDE = 24;  // a finger moved further than this from where it pressed is a swipe, not a tap
 constexpr uint32_t CALL_LIVE_MS = 400;
@@ -3713,13 +3713,6 @@ void pill_word(const std::string& word) { set_word(word); }
 void set_quick(const Quick& q) { shade::set(q); }
 void close_panel() { shade::close(false); }
 
-bool back() {
-    if (wizard::back()) return true;  // first: the tutorial's hold opens them over its lessons
-    if (tutorial::skip()) return true;
-    if (!shade::shown()) return false;
-    shade::close(true);
-    return true;
-}
 
 void woke(bool glance) {
     s_dimmed = false;

@@ -38,7 +38,7 @@ Two kits exist:
 | Button | Where | Does |
 |---|---|---|
 | **PWR** | nearer the USB-C port | Short press: on (does nothing while on). Hold ~5 s: off (hardware power controller). Plugging in USB-C also turns it on. |
-| **BOOT** | farther from the USB-C port | Hold 5 s: setup-page QR (on Wi-Fi) or setup mode (offline). Held while powering on: start in setup mode. In a conversation: short press mutes/unmutes, quick double-click or 1 s hold hangs up. Otherwise short press: wake (a subsequent press on the idle home screen calls the last agent used, if any) or standby (screen off, call hung up, light sleep; touches ignored until pressed again). |
+| **BOOT** | farther from the USB-C port | Hold 5 s: setup-page QR (on Wi-Fi) or setup mode (offline). Held while powering on: start in setup mode. When the screen is off, press once to wake it or double-click to wake it and call the last assistant. When the screen is on, press once to end any call and enter standby. Hold for 1 s during a call to hang up and stay awake. |
 
 **Flashing doesn't connect?** Hold **BOOT**, press **PWR**, release BOOT, and flash again.
 
@@ -82,8 +82,7 @@ The UI runs as on the round screen, undrawn, and the puk never sleeps.
 | LEDs | A ring of 12 WS2812, written over I²C through the XVF3800 (`board::set_leds`); `board::LED_HOME` is the index of the one nearest the button |
 | Power | USB-C |
 
-The button works as the Waveshare's **BOOT**, but with nothing to wake: on the idle home a press calls the last agent
-used, or else the bot shown; in a conversation a press mutes or unmutes, a quick double press or a 1 s hold hangs up.
+Press once to toggle hardware mute, even while idle. Double-click to call the last agent or hang up an active call.
 The ring shows what the puk is doing in place of the screen: what each look means is in
 [usage.md](usage.md#without-a-screen).
 

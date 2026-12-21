@@ -106,8 +106,6 @@ const char* caption();        // the lesson's words for the status line (nullptr
 bool own_caption();           // it draws the words itself (the bot pages): the status label stays hidden
 void over_settings(paint::Painter& p);  // drawn last by the settings: the Back/Sleep lesson's words, while it waits
 void end();                   // ui::clear_overlays(): what shows goes, the lessons not as seen
-bool skip();                  // ui::back(): the lessons skipped to their end, a moment or the end closed;
-                              // false when none showed
 
 }  // namespace tutorial
 
@@ -160,7 +158,6 @@ void refresh();  // drawn again whole (what tutorial::over_settings puts over it
 void refresh_area(int x0, int y0, int x1, int y1);  // that part of it drawn again (what moves over it)
 void open_one(const std::string& title);  // the Assistant page alone: the assistant chooser (ui.h show_assistants)
 bool close_one();  // the chooser, if it is what shows and isn't activating; false otherwise
-bool back();       // ui::back(): as a sideways swipe; false if they weren't open
 bool asking();     // a page asks No or Yes ("Switch to ...?", "Restart the puk?")
 std::string failed();  // what a join or a switch that didn't happen says over the drum ("": nothing)
 int pressed();         // a question's button shown pressed: 0 No, 1 Yes, -1 none

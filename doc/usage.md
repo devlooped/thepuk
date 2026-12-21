@@ -3,7 +3,7 @@
 ## The screen
 
 ```
-        ╭──( ((·)) ▭ )──────╮   ← status tab: Wi-Fi and battery
+        ╭──( ((·)) ▭)──────╮   ← status tab: Wi-Fi and battery
        ╱  ┃   weather   ┃    ╲   ← word pill (when Show words is on)
       │                       │
       │  ╭───╮                │
@@ -34,13 +34,13 @@ Pick the Jarvis voice (`Zenith`, `Rigel`, `Orion`, or `Perseus`) in the setup pa
 
 ### Quick panel
 
-Swipe down from the top (or tap the status tab) on any home screen, even mid-conversation. Tap the **X** in the centre, swipe up, or press **Back/Sleep** to close it; it also closes automatically after 15 seconds untouched.
+Swipe down from the top (or tap the status tab) on any home screen, even mid-conversation. Tap the **X** in the centre, swipe up, to close it; it also closes automatically after 15 seconds untouched.
 
 - **Status row:** Battery and percent at the top (inert), and the network name below it: tap the network name to open the Wi-Fi page when allowed (it no longer closes the panel).
 - **Left bezel arc:** Volume (labelled **Volume** the first time the panel opens). Drag along it; a touch alone changes nothing (take the knob, or drag from anywhere on that half and the level moves by as much as the finger). While dragging, the speaker icon and percentage (`%`) show in the centre.
 - **Right bezel arc:** Brightness (labelled **Brightness** the first time), the same way, showing the sun icon and percentage while dragging.
 - **Button names:** A dial button (and the **X**) lights while pressed, and shows its name under the battery; sliding off cancels the tap.
-- **Mute:** Mutes/unmutes the microphone until you turn it back on: the same mute as the call's Mute and Back/Sleep's press in a conversation, so it stays off from one conversation to the next. A mic while it's on, struck through on amber while it's off; muted, the home screen shows an amber mic-off glyph in the status tab (**MIC OFF** in Jarvis mode). A restart turns it back on.
+- **Mute:** Mutes/unmutes the microphone until you turn it back on: the same mute as the call's Mute, so it stays off from one conversation to the next. A mic while it's on, struck through on amber while it's off; muted, the home screen shows an amber mic-off glyph in the status tab (**MIC OFF** in Jarvis mode). A restart turns it back on.
 - **Sleep / Hang up:** Outside a conversation, enters standby (same as short-pressing Back/Sleep with nothing open). During a conversation, turns into a red **Hang up** handset that ends the call and closes the panel without entering standby.
 - **Assistant:** When more than one provider is built into the firmware, opens the chooser list (as on the Settings' **Assistant** page) so it always asks before switching.
 - **Setup:** Shows the setup page QR (or starts hotspot setup mode when offline).
@@ -55,7 +55,7 @@ Open from the quick panel (**Settings**) or by pressing and holding the home scr
 
 Each question has **Cancel** and a button that says what it does: **Switch**, **Join**, **Set up**, **Add**, **Restart**. During a conversation, switching assistant or joining a network ends it, and the question says so (**End call and join Office?**).
 
-Short-pressing **Back/Sleep** goes back as the swipe does: from a page to the list, and from the list out of Settings. Holding still on the screen closes Settings from anywhere.
+Holding still on the screen closes Settings from anywhere.
 
 ### Screen lock
 
@@ -101,10 +101,10 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 | **Tap** (idle) | Start listening. The face squeezes a little under the finger and springs back when it lifts or becomes a swipe or a pull. A press that moves 16 px or more is a swipe, not a tap |
 | **Tap** (listening) | Send immediately. With nothing to send (nothing heard yet, or an assistant that hears the pause itself and keeps the conversation open) the face pulses once and listening goes on |
 | **Tap** (thinking / speaking) | Interrupt bot and start listening |
-| **Mute / Hang up** | The pill at the bottom during a call: mute the mic (amber while it's off; the quick panel's Mute too, so the next call starts muted until you turn it back on) or end the call. Mute takes a tap anywhere in the lower left; Hang up only on its half of the pill and 14 px round it, and not in the pill's first 0.4 s. Back/Sleep does both too: a single press mutes/unmutes, and a quick double-click or a 1 s hold hangs up (from 0.3 s to 1 s the red half fills; let go early and it cancels). With **Call buttons on screen** off (setup page, **Device**) only Back/Sleep does: a small amber mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while Back/Sleep is held |
+| **Mute / Hang up** | The pill at the bottom during a call: mute the mic (amber while it's off; the quick panel's Mute too, so the next call starts muted until you turn it back on) or end the call. Mute takes a tap anywhere in the lower left; Hang up only on its half of the pill and 14 px round it, and not in the pill's first 0.4 s. With **Call buttons on screen** off, swipe down to mute or unmute. a small amber mic-off circle shows while muted (tap it to unmute), and a red circle with a filling ring while Back/Sleep is held |
 | **Press and hold** | Open on-device Settings: a finger held still for 0.7 s, a ring filling round the edge from 0.3 s. Not during a conversation, nor while the settings are locked for guests |
 | **Tap** (on a notice) | Dismiss notice (a QR's line says **Tap to close**). Setup mode's QR stays while the puk is offline: its line says what a hold shows (**Hold for the password**, **Hold for the address**); on Wi-Fi a tap closes it, and the hotspot with it |
-| **Back/Sleep short press** | Back, or close when there is nowhere to go back to: a Settings page returns to the list; the list, the quick panel, a setup QR and the Tutorial close; a question is answered No (Settings': Cancel). With nothing open: in a conversation, a single press mutes/unmutes and a quick double-click hangs up; from sleep or standby, one press wakes the screen and a subsequent press on the idle home screen starts a call with the last agent used (if any); otherwise enter pocket standby (call ended; the screen says **Standby**, **Press Back/Sleep to wake** for under a second, then goes off; light sleep; only Back/Sleep wakes it). Back/Sleep is the side button farther from the USB-C port, the board's BOOT |
+| **Back/Sleep short press** | When the screen is off, press once to wake it or double-click to wake it and call the last assistant. When the screen is on, press once to end any call and enter standby. Hold for 1 s during a call to hang up and stay awake. |
 | **Back/Sleep hold 5 s** | Outside a conversation, shows **Keep holding for setup** with a filling ring from 0.6 s (letting go before 5 s cancels instead of sleeping). At 5 s: show setup page QR (online) or enter hotspot setup mode (offline) |
 | **Back/Sleep held at power-on** | Boot directly into hotspot setup mode |
 
@@ -152,14 +152,12 @@ off over its other looks), setup, the network, the dot. A standing trouble only 
 stays quiet, and sounds go with moments only, never with a standing state; they follow the setting **Sounds**, but for
 the chime that starts listening. The brightness setting dims the ring, and the dot and mic off never go out.
 
-The button's gestures are Back/Sleep's above, with nothing to wake:
+The reSpeaker stays awake.
 
 | When | Press | Double press | Hold |
 |---|---|---|---|
-| Ready | Calls the last agent used, or the bot shown | | 5 s: setup |
+| Idle | Mic off, or back on | Calls the last agent used, or the bot shown | 5 s: setup |
 | In a call | Mic off, or back on | Hangs up | 1 s: hangs up |
-| Set me up, a notice | Closes it | | |
-| No Wi-Fi, not set up | Two red blinks and two low notes; the dot keeps saying why | | 5 s: setup |
 
 Mic off lasts from one call to the next, until it is turned back on or the puk restarts.
 
@@ -177,7 +175,7 @@ for the cable to come out: a puk on its charger with the battery full stays in l
 
 ## First-run tutorial
 
-On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, the Back/Sleep button: in a call, press to mute, hold to end). Tap **Skip** or press **Back/Sleep** to exit early; play the lessons again any time from **Settings → Tutorial**.
+On first setup, after your bots sync, an interactive tutorial walks through each gesture one by one (tap, swipe sideways, swipe down, press and hold, swipe back to leave settings). Tap **Skip** to exit early; play the lessons again any time from **Settings → Tutorial**.
 
 ## Talking, tasks, and interrupting
 

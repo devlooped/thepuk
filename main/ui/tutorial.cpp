@@ -3,13 +3,11 @@
 // line says hello), then the lessons. Each waits for its gesture on the real screen, which does the tutorial's thing,
 // not the app's: a tap starts no conversation (rings spread from the face), a swipe sideways turns the bot page (which
 // stays), the swipe down brings the quick panel down with the finger and lets it go back, the hold opens the settings.
-// The last lesson is over them (over_settings): the side button, Back/Sleep, leaves them (and in a conversation,
-// mutes; held, hangs up); it is done when they are left.
+// The last lesson is over them (over_settings): swipe back to leave settings.
 // Each lesson starts by showing its gesture: a ghost finger does it and the puck plays along. Then it waits; 6 s
 // without the gesture, or a gesture that isn't it, and the ghost shows it again (none for the button, whose place on
 // the rim is marked instead). A done lesson pops a mint check where its words were, its segment on the rim fills, and
-// the next one starts. Skip, whose touch area reaches the lower edge and where no gesture counts, or the button's
-// short press ends them; the end says where to play them again.
+// the next one starts. Skip, whose touch area reaches the lower edge and where no gesture counts ends them; the end says where to play them again.
 // The marks (rings, arcs, chevrons) are thick and drawn over a black keyline in a glow of their colour, so they read
 // on a bot of any colour. On the bot pages the tutorial draws its own words, one line: the gesture and what it's for;
 // elsewhere they are the mode's own status line (ui.cpp show_status), and the status label stays hidden while the
@@ -153,7 +151,7 @@ Accent accent() {
 uint32_t mark_c() { return hud() ? HUD_CYAN : accent().light; }
 
 // What the button does in a conversation, in the last lesson's words.
-constexpr const char* IN_A_CALL = "In a call: mute, or hold to hang up";
+constexpr const char* IN_A_CALL = "Side button: hang up and sleep";
 
 float beat() { return 0.5f - 0.5f * std::cos((float)(lv_tick_get() % BEAT_MS) / BEAT_MS * 2 * PI); }
 float loop(uint32_t every = BEAT_MS) { return (float)(lv_tick_get() % every) / every; }
@@ -168,7 +166,7 @@ const char* caption_of(Lesson l) {
         case Lesson::Swipe: return "Swipe for more bots";
         case Lesson::Down: return bot_pages() ? "Swipe down: quick panel" : "Swipe down";  // one line under a disc too
         case Lesson::Hold: return hud() ? "Hold" : "Hold for Settings";
-        default: return hud() ? "Back" : "Side button: back";
+        default: return "Swipe sideways to go back";
     }
 }
 
@@ -888,17 +886,9 @@ void refresh() {
     if (shown()) redraw();
 }
 
-bool skip() {
-    switch (s_stage) {
-        case Stage::Off: return false;
-        case Stage::Arrival:
-        case Stage::Lesson: finish(); return true;
-        default: show(Stage::Off); return true;
-    }
-}
 
-// The last lesson, over the settings the hold opened (once their own ghost finger is done): the button, Back/Sleep,
-// leaves them; in a conversation a press mutes and a hold hangs up. Its place on the rim is marked, chevrons
+// The last lesson, over the settings the hold opened (once their own ghost finger is done): the side button
+// ends a call and enters standby. Its place on the rim is marked, chevrons
 // pointing to it, the words under them.
 void over_settings(Painter& p) {
     if (s_stage != Stage::Lesson || lesson() != Lesson::Back || s_done_at) return;
