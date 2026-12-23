@@ -77,7 +77,7 @@ The UI runs as on the round screen, undrawn, and the puk never sleeps.
 | | |
 |---|---|
 | SoC | ESP32-S3 (XIAO ESP32S3): 8 MB flash, 8 MB PSRAM, the same partition table |
-| Audio | XVF3800 with Seeed's I2S firmware: the ESP drives the clocks at 16 kHz, 32-bit stereo, both channels the processed mic; the board converts to and from the puk's 24 kHz. AIC3104 codec: 3.5 mm jack and a speaker header (the volume is its DAC's) |
+| Audio | The ESP clocks Seeed's XVF3800 I2S firmware at 16 kHz, 32-bit stereo. The left channel carries the processed voice. The right carries mic 0 after echo cancellation, before noise suppression. The local chime check temporarily switches it to mic 0 before cancellation. The board converts to and from the puk's 24 kHz. The AIC3104 DAC controls volume for the 3.5 mm jack and speaker header. |
 | Button | One, **mute** (the XVF3800's X1D09), read over I²C every 20 ms |
 | LEDs | A ring of 12 WS2812, written over I²C through the XVF3800 (`board::set_leds`); `board::LED_HOME` is the index of the one nearest the button |
 | Power | USB-C |
@@ -90,6 +90,17 @@ The app's mute is the board's too (`board::set_mic_mute`): while the mic is off,
 in the chip and its red LED beside the button is lit, in a call and between calls. The XVF3800 also flips X0D30 by
 itself at each press (firmware before 1.0.9); the board puts it back to what the app asked within 40 ms, and turns it
 off as it starts.
+
+With talk-over enabled, the puk compares both echo-cancelled channels with up to 400 ms of speaker history.
+If it repeatedly hears strong playback at least 200 ms late, it lowers playback by 18 dB over 300 ms.
+The lower level stays through gaps in the reply until capture ends or talk-over is switched off.
+The saved volume stays the same.
+
+During playback the puk buffers 840 ms of mic audio. When the left channel suppresses the start of a word,
+the right can supply it after several frames of sound distinct from playback. On a known delayed path the
+puk subtracts the matching part of the speaker signal from partly masked frames. The ring can show confirmed
+speech up to 320 ms before it leaves the buffer. Muting discards the buffer. The local chime probe is
+excluded from calls. Ordinary listening has no added delay.
 
 Build it with `sdkconfig.respeaker` over the defaults, in a build folder of its own:
 

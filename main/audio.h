@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "sdkconfig.h"
 
 // Mono PCM16 @ 24 kHz in both directions.
 namespace audio {
@@ -19,6 +20,9 @@ void set_mic_sink(MicSink sink, void* ctx);
 void set_capture(bool on);   // forward mic frames to the sink
 bool capturing();
 float mic_level();            // 0..1, smoothed: of what is captured (nothing while capture is off: muted)
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+float pending_mic_rms();  // PCM16 RMS of the confirmed mic frame still in the echo buffer, or zero
+#endif
 // Talk-over: the mic comes with the puck's own voice taken out of it (an echo canceller), so it can stay open while
 // the bot speaks and talking over the bot interrupts it, as in the Grok Bot app (voicecall.h). False where there is
 // no echo canceller: the mic then closes while the bot talks, and a tap interrupts.
@@ -30,6 +34,10 @@ void set_mic_gain(int db);
 
 // Speaker queue. Writer: network task. Reader: speaker task.
 size_t play(const int16_t* pcm, size_t samples, int timeout_ms);
+// Briefly stop consuming the queue during talk-over while capture and I2S continue.
+// A confirmed interruption flushes it. Otherwise playback resumes at the same sample.
+void hold_playback(int ms);
+bool playback_held();
 void flush();                 // drop everything queued
 bool playing();               // queued or in-flight audio
 uint32_t written();           // total samples ever queued

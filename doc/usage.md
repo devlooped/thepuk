@@ -112,26 +112,30 @@ typed there do. Forgot it? Flash the firmware again with the flash erased.
 
 A puk without a screen ([the reSpeaker XVF3800](hardware.md#without-a-screen-respeaker-xvf3800-with-xiao-esp32s3))
 shows what it is doing on its ring of 12 LEDs, in one language: **colour is the subject, motion is whose turn it is**.
-Blue is the conversation with the bot, red is stop, amber the network, violet the puk itself, and green is done
-(always a short blink). Breathing: it waits for you; a dot running round: wait for it; an arc that grows: progress,
+Blue is the bot, green is your voice or a successful result, red is stop, amber the network and violet the puk itself.
+Breathing: it waits for you; a dot running round: wait for it; an arc that grows: progress,
 and one that runs out: ending; two blinks: a result; steady: it stays so until you change it. "The dot" is the LED
 nearest the button, and arcs start there and run clockwise.
 
-> - **One dim dot:** ready. Press to talk.
+> - **One dim dot:** ready. Press twice to talk.
 > - **Blue:** talking with the bot. Breathing: it listens. A dot running: it thinks. Moving with the voice: it speaks.
 > - **Red:** stop. Steady: the mic is off. Running out: hanging up. Two blinks: that didn't work.
 > - **Amber:** the network. A growing fan: joining Wi-Fi. A blinking dot: no Wi-Fi.
 > - **Violet:** the puk itself. Dotted and breathing: set me up. Two dots running: starting or updating, leave it plugged in.
-> - **Green, two blinks:** done.
+> - **Green:** your voice. Two blinks of the whole ring mean done.
+
+Count clockwise from the LED by the button as 1. The odd LEDs follow the bot in blue and the even ones
+follow you in green. With voice interruption on, both pulse as you talk over the bot. When it stops,
+only green pulses while you keep speaking.
 
 | State | The ring | Sound |
 |---|---|---|
 | **Ready** | The dot, dim white | Three rising notes once, after a power-on only |
-| Connecting the call | One blue dot runs round (1.1 s a turn) | |
-| Listening | Whole ring breathes blue (2.8 s); brighter while it hears you | Rising chime as it starts |
-| Sending (weak link) | Blue arc grows from the dot | |
+| Connecting the call | One blue dot runs round (1.1 s a turn). If you start talking, the even LEDs pulse green | |
+| Listening | Whole ring breathes blue (2.8 s) while waiting. Even LEDs pulse green when it hears you | Rising chime as it starts |
+| Sending (weak link) | Blue arc grows from the dot. If you speak again, the even LEDs pulse green | |
 | Thinking | One blue dot runs round | |
-| Speaking | Whole ring blue, its brightness follows the voice | The voice |
+| Speaking | Odd LEDs pulse blue with the bot's voice | The voice |
 | Call ended | The ring fades to the dot | Falling chime |
 | **Mic off** | Whole ring steady red, dim, whatever the bot does; the board's own red mute LED with it, in a call or not | Tick |
 | Hanging up (button held) | Full red ring runs out clockwise, 0.3 s to 1 s | Falling chime at the end |

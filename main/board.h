@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "esp_codec_dev.h"
@@ -42,6 +43,20 @@ esp_codec_dev_handle_t mic();
 // slot 0 is the mic and slot 1 is the ES7210 speaker reference used by the echo canceller. On the reSpeaker it is 1:
 // the XVF3800 cancels the echo itself.
 int mic_slots();
+// Optional local measurement of a microphone before hardware echo cancellation. Samples arrive on the mic task.
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+constexpr bool HAS_ACOUSTIC_PROBE = true;
+#else
+constexpr bool HAS_ACOUSTIC_PROBE = false;
+#endif
+using AcousticProbe = void (*)(const int16_t*, size_t, int sample_rate);
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+void set_acoustic_probe(AcousticProbe probe);
+// Mic task only, valid until its next read. Null during mute and the acoustic probe.
+const int16_t* mic_residual();
+#else
+inline void set_acoustic_probe(AcousticProbe) {}
+#endif
 bool duplex();                    // true when hardware provides an echo-cancelled / full-duplex mic path
 void set_ref_gain(int db);        // the reference slot's own gain; 0..36 dB
 

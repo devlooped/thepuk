@@ -12,7 +12,7 @@ constexpr uint32_t BLUE = 0x1E6CFF;    // the conversation
 constexpr uint32_t RED = 0xFF0A00;     // stop: mic off, hanging up, that didn't work, a fault
 constexpr uint32_t AMBER = 0xFF7800;   // the network
 constexpr uint32_t VIOLET = 0x8C28FF;  // the puk itself: starting, setup, updating
-constexpr uint32_t GREEN = 0x14FF3C;   // done
+constexpr uint32_t GREEN = 0x14FF3C;   // your voice, or two blinks for done
 constexpr uint32_t WHITE = 0xFFFFFF;   // the dot, ready
 
 // Levels, 0..1 of a colour.
@@ -21,8 +21,8 @@ constexpr float HOLD = 0.90f;                      // the button held: the arc
 constexpr float MUTED = 0.45f;                     // mic off: steady, dim
 constexpr float BLINK = 0.90f;
 constexpr float LISTEN_LO = 0.18f, LISTEN_HI = 0.60f;
-constexpr float MIC_FROM = 0.28f, MIC_BOOST = 0.35f;  // listening: brighter by the voice heard above about -40 dBFS
-constexpr float SPEAK_LO = 0.15f;
+constexpr float MIC_FROM = 0.20f;  // ignore room noise below about -44 dBFS
+constexpr float VOICE_LO = 0.15f;
 constexpr float RUN = 0.90f, TAIL = 2.5f;           // a dot running, and its tail, in LEDs
 constexpr float SEND = 0.80f;
 constexpr float SETUP_LO = 0.12f, SETUP_HI = 0.70f;
@@ -104,12 +104,19 @@ bool in_conversation(const ring::State& s) { return s.call || s.connecting || s.
 
 void conversation(const ring::State& s, uint32_t now, uint32_t* leds, int n) {
     if (s.muted) return fill(leds, n, scale(RED, MUTED));
+    // The mic already captures the first question during connection and stays open during upload.
+    const bool speaking = s.face == ui::Face::Speak;
+    const bool hearing = s.mic > MIC_FROM;
+    if (speaking || hearing) {
+        // Count from the button as LED 1. Both voices can be present until the bot stops.
+        const uint32_t bot = speaking ? scale(BLUE, VOICE_LO + (1 - VOICE_LO) * clamp01(s.out * 1.4f)) : 0;
+        const uint32_t you = hearing ? scale(GREEN, 0.50f + (s.mic - MIC_FROM)) : 0;
+        for (int i = 0; i < n; i++) leds[i] = i % 2 ? you : bot;
+        return;
+    }
     if (s.connecting || s.face == ui::Face::Think) return run(leds, n, now, TURN_MS, 1, BLUE);
     if (s.face == ui::Face::Listen && s.send >= 0) return grow(leds, n, s.send, scale(BLUE, SEND), 0);
-    if (s.face == ui::Face::Speak) return fill(leds, n, scale(BLUE, SPEAK_LO + (1 - SPEAK_LO) * clamp01(s.out * 1.4f)));
-    // Listening, or a call open between turns: it waits for you.
-    const float heard = s.mic > MIC_FROM ? std::min(MIC_BOOST, (s.mic - MIC_FROM) * 1.2f) : 0.0f;
-    fill(leds, n, scale(BLUE, breathe(now, LISTEN_BREATH_MS, LISTEN_LO, LISTEN_HI) + heard));
+    fill(leds, n, scale(BLUE, breathe(now, LISTEN_BREATH_MS, LISTEN_LO, LISTEN_HI)));
 }
 
 // The ring in as many segments as steps: done green, the current one violet (amber when its network fails),
@@ -162,6 +169,16 @@ void calm(const ring::State& s, uint32_t now, uint32_t* leds, int n) {
 }  // namespace
 
 namespace ring {
+
+float MicPulse::update(float level, uint32_t now) {
+    if (level > MIC_FROM) {
+        held = level;
+        last = now;
+    } else if (level < 0 || now - last >= 220) {
+        held = 0;
+    }
+    return held > 0 ? held : level;
+}
 
 void frame(const State& s, uint32_t now, uint32_t* leds, int n) {
     if (!leds || n <= 0) return;

@@ -3122,12 +3122,13 @@ void ring_leds_tick() {
     if (s_ring_ended_at && now - s_ring_ended_at > 2000) s_ring_ended_at = 0;
 
     ring::State s;
-    s.face = s_face;
+    s.face = s_face == ui::Face::Speak && audio::playback_held() ? ui::Face::Listen : s_face;
     s.call = s_call_live;
     s.connecting = s_ring_connecting;
     s.muted = s_mic_off;
     s.send = sending() ? s_send : -1;
-    s.mic = audio::capturing() ? audio::mic_level() : -1;
+    static ring::MicPulse pulse;
+    s.mic = pulse.update(talking && !s.muted && audio::capturing() ? audio::mic_level() : -1, now);
     s.out = audio::out_level();
     s.ended_at = s_ring_ended_at;
     s.hang_hold = s_call_hold;

@@ -1,7 +1,7 @@
 #pragma once
 // The LED ring of a board without a screen: what the puk is doing, as one frame of LED colours. One language for
 // every state (doc/usage.md, "Without a screen"): colour is the subject (blue the conversation, red stop, amber the
-// network, violet the puk itself, green done), motion is whose turn it is (breathing: it waits for you; a dot running:
+// network, violet the puk itself, green your voice or done), motion is whose turn it is (breathing: it waits for you; a dot running:
 // wait for it; an arc growing: progress, one running out: ending; two blinks: a result; steady: until you change it).
 // "The dot" is the LED nearest the button; arcs start there.
 
@@ -19,6 +19,14 @@ enum class Notice : uint8_t { None, Setup, Busy, Question };
 enum class Dot : uint8_t { Ready, NoWifi, NeedsSetup, Fault };
 // Two blinks of the whole ring, a moment's result: Ok green (done), Refused red (that didn't work).
 enum class Blink : uint8_t { None, Ok, Refused };
+
+// A syllable can survive echo suppression for just one mic frame. Keep it visible
+// across several refreshes, but clear it immediately when capture stops.
+struct MicPulse {
+    uint32_t last = 0;
+    float held = 0;
+    float update(float level, uint32_t now);
+};
 
 struct State {
     // The conversation: its face, a conversation on, the call being connected, the mic off.

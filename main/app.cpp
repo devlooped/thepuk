@@ -2549,6 +2549,25 @@ void tick() {
     // between conversations too.
     board::set_mic_mute(s_muted);
 
+#if defined(CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800) && defined(THEPUK_TEST_CONSOLE)
+    // XL bench: only counters and levels over USB, no samples.
+    static uint32_t last_meter = 0;
+    static float mic_max = 0, spk_max = 0;
+    if (s_phase != Phase::Idle) {
+        mic_max = std::max(mic_max, audio::mic_level());
+        spk_max = std::max(spk_max, audio::out_level());
+        if (now - last_meter >= 480) {
+            ESP_LOGI(TAG, "XLmeter %s phase=%d voice=%d duplex=%d mute=%d cap=%d feed=%d mic=%d spk=%d vol=%d",
+                     provider::active().id(), (int)s_phase, (int)botlink::voice_call(), (int)audio::duplex(),
+                     (int)s_muted, (int)audio::capturing(), (int)s_mic_open.load(), (int)(100 * mic_max),
+                     (int)(100 * spk_max), audio::volume());
+            last_meter = now;
+            mic_max = spk_max = 0;
+        }
+    } else {
+        mic_max = spk_max = 0;
+    }
+#endif
     // Turn completion: the bot is done and the speaker has drained.
     if ((s_phase == Phase::Speak || s_phase == Phase::Think) && s_turn && s_turn_done && !audio::playing()) {
         if (s_spoke) {

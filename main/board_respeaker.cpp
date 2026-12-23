@@ -1,8 +1,8 @@
 #include "board.h"
 
 // The Seeed reSpeaker XVF3800 with a XIAO ESP32S3 (Kconfig.board): the XMOS XVF3800 takes the four mics, cancels the
-// echo and hands the ESP one processed channel; the ESP sends it what the speaker plays, which the XVF3800 also takes
-// as the echo canceller's reference and passes to the AIC3104 codec. No screen, no touch, no battery, one button.
+// echo and sends processed speech and the echo-cancelled first mic to the ESP. The XVF3800 uses playback from
+// the ESP as the echo reference and passes it to the AIC3104 codec. No screen, no touch, no battery, one button.
 #ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
 
 #include <algorithm>
@@ -11,6 +11,7 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include "audio.h"
 #include "audio_codec_data_if.h"
 #include "audio_codec_if.h"
 #include "driver/i2c_master.h"
@@ -41,7 +42,7 @@ constexpr uint8_t XVF_ADDR = 0x2C;
 constexpr uint8_t AIC_ADDR = 0x18;
 
 // The puk's audio is 24 kHz mono; Seeed's I2S firmware for the XVF3800 runs at 16 kHz, 32-bit stereo, with the ESP
-// driving the clocks (with the XVF3800 driving them, nothing comes), and puts the processed mic on both channels.
+// driving the clocks. Calls use the processed left channel. The acoustic check uses the right channel.
 constexpr int AUDIO_RATE = 24000;
 constexpr int I2S_RATE = 16000;
 constexpr int I2S_FRAMES = I2S_RATE / 100;  // 10 ms
@@ -55,7 +56,8 @@ constexpr uint8_t GPO_LED_PWR = 33;  // X0D33: WS2812 ring power (1 = on)
 constexpr uint8_t RES_PP = 17, CMD_PP_AGCMAXGAIN = 11, CMD_PP_ECHOONOFF = 23, CMD_PP_NLATTENONOFF = 27,
                   CMD_PP_DTSENSITIVE = 31;
 constexpr uint8_t RES_AEC = 33, CMD_AEC_CONVERGED = 3, CMD_AEC_ASROUTONOFF = 35, CMD_SHF_BYPASS = 70;
-constexpr uint8_t RES_AUDIO_MGR = 35, CMD_AUDIO_MGR_OP_L = 15, CMD_AUDIO_MGR_OP_R = 19, CMD_AUDIO_MGR_SYS_DELAY = 26;
+constexpr uint8_t RES_AUDIO_MGR = 35, CMD_AUDIO_MGR_MIC_GAIN = 0, CMD_AUDIO_MGR_OP_L = 15,
+                  CMD_AUDIO_MGR_OP_R = 19, CMD_AUDIO_MGR_SYS_DELAY = 26;
 constexpr uint8_t RES_IO_CONFIG = 36, CMD_GPI_VALUE_ALL = 6;  // inputs: bit 0 is the mute button, low while pressed
 constexpr uint8_t CMD_MUTE_FUNCTION_ENABLE = 8;               // fw >= 1.0.9: 0 lets the host own mute
 constexpr uint8_t RES_DFU = 240, CMD_DFU_VERSION = 88;
@@ -176,6 +178,73 @@ std::vector<int16_t> s_spk16, s_mic24;
 size_t s_mic24_pos = 0;
 int32_t s_i2s_buf[2 * I2S_FRAMES];  // one 10 ms frame, both channels (each direction is one task's)
 int32_t s_i2s_out[2 * I2S_FRAMES];
+std::atomic<board::AcousticProbe> s_probe{nullptr};
+// Category 3 measures the chime locally, before cancellation.
+// Category 7 with ASROUTONOFF=0 measures mic 0 after cancellation, before suppression.
+std::atomic<bool> s_residual{false};
+int16_t s_res16[4 * I2S_FRAMES];
+size_t s_res_count = 0;
+std::atomic<int64_t> s_res_ready_us{0};
+bool route_right(uint8_t category) {
+    const uint8_t route[2] = {category, 0};
+    uint8_t actual[2] = {};
+    return xvf_write(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, route, 2) &&
+           xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, actual, 2) == 0 &&
+           memcmp(route, actual, 2) == 0;
+}
+
+void measure_residual() {
+    const int32_t off = 0;
+    int32_t actual = -1;
+    const bool ok = xvf_write(RES_AEC, CMD_AEC_ASROUTONOFF, (const uint8_t*)&off, sizeof(off)) &&
+                    xvf_read(RES_AEC, CMD_AEC_ASROUTONOFF, (uint8_t*)&actual, sizeof(actual)) == 0 &&
+                    actual == 0 && route_right(7);
+    // Discard I2S data queued while this slot was the local chime probe.
+    s_res_ready_us = esp_timer_get_time() + 200000;
+    s_residual = ok;
+    ESP_LOGI(TAG, "XVF3800 residual R(7,0)=%d asr=%ld", ok, (long)actual);
+}
+
+// Leave headroom for the local speaker at the input of the echo canceller. The output
+// AGC still sets the level of the caller's voice. Never raise a lower hardware setting.
+void set_input_headroom() {
+    constexpr float limit = 16.0f;
+    float gain = 0, actual = 0;
+    if (xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_MIC_GAIN, (uint8_t*)&gain, sizeof(gain)) != 0) {
+        ESP_LOGW(TAG, "XVF3800 mic gain unavailable");
+        return;
+    }
+    if (gain > limit) {
+        if (!xvf_write(RES_AUDIO_MGR, CMD_AUDIO_MGR_MIC_GAIN, (const uint8_t*)&limit, sizeof(limit)) ||
+            xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_MIC_GAIN, (uint8_t*)&actual, sizeof(actual)) != 0 || actual != limit) {
+            ESP_LOGW(TAG, "XVF3800 mic gain change failed");
+            return;
+        }
+    } else actual = gain;
+    ESP_LOGI(TAG, "XVF3800 mic gain %.1f -> %.1f", gain, actual);
+}
+
+#ifdef THEPUK_TEST_CONSOLE
+std::atomic<int> s_play_peak{0};
+#endif
+
+void probe_mic(size_t frames) {
+    // Match the normal mic task's 40 ms analysis window even though I2S reads 10 ms at a time.
+    static int16_t pcm[I2S_RATE * 40 / 1000];
+    static size_t count = 0;
+    const auto probe = s_probe.load();
+    if (!probe || s_mute.load()) {
+        count = 0;
+        return;
+    }
+    for (size_t i = 0; i < frames; ++i) {
+        pcm[count++] = (int16_t)(s_i2s_buf[2 * i + 1] >> 16);
+        if (count == sizeof(pcm) / sizeof(pcm[0])) {
+            probe(pcm, count, I2S_RATE);
+            count = 0;
+        }
+    }
+}
 
 int data_open(const audio_codec_data_if_t*, void*, int) { return ESP_CODEC_DEV_OK; }
 bool data_is_open(const audio_codec_data_if_t*) { return true; }
@@ -194,6 +263,7 @@ int data_set_fmt(const audio_codec_data_if_t*, esp_codec_dev_type_t, esp_codec_d
 // The mic task's read: blocks on I2S, which paces it.
 int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
     int16_t* out = (int16_t*)data;
+    s_res_count = 0;
     const size_t want = size / sizeof(int16_t);
     size_t got = 0;
     while (got < want) {
@@ -208,6 +278,33 @@ int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
         if (i2s_channel_read(s_rx, s_i2s_buf, sizeof(s_i2s_buf), &bytes, 200) != ESP_OK || bytes == 0)
             return ESP_CODEC_DEV_READ_FAIL;
         const size_t frames = bytes / (2 * sizeof(int32_t));
+#ifdef THEPUK_TEST_CONSOLE
+        // Compare the same 40 ms interval on both channels.
+        static int samples = 0;
+        static float before = 0, after = 0;
+        if (s_residual.load() && audio::capturing() && !s_mute.load()) {
+            for (size_t i = 0; i < frames; ++i) {
+                const float residual = s_i2s_buf[2*i+1] >> 16;
+                const float clean = s_i2s_buf[2*i] >> 16;
+                before += residual * residual;
+                after += clean * clean;
+                if (++samples == 4 * I2S_FRAMES) {
+                    ESP_LOGI(TAG, "XLres rms=%d clean=%d play=%d", (int)std::sqrt(before / samples),
+                             (int)std::sqrt(after / samples), s_play_peak.exchange(0));
+                    samples = 0;
+                    before = after = 0;
+                }
+            }
+        } else {
+            samples = 0;
+            before = after = 0;
+            s_play_peak = 0;
+        }
+#endif
+        if (s_residual && audio::capturing() && !s_mute && s_res_count + frames <= 4 * I2S_FRAMES) {
+            for (size_t i = 0; i < frames; ++i) s_res16[s_res_count++] = s_i2s_buf[2 * i + 1] >> 16;
+        }
+        probe_mic(frames);
         int16_t mono[I2S_FRAMES];
         for (size_t i = 0; i < frames; i++) mono[i] = (int16_t)(s_i2s_buf[2 * i] >> 16);  // the left channel's top bits
         s_mic24.clear();
@@ -217,10 +314,16 @@ int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
     return ESP_CODEC_DEV_OK;
 }
 
+
 // The speaker task's write: blocks on I2S, which paces it.
 int data_write(const audio_codec_data_if_t*, uint8_t* data, int size) {
     s_spk16.clear();
     s_down.run((const int16_t*)data, size / sizeof(int16_t), &s_spk16);
+#ifdef THEPUK_TEST_CONSOLE
+    int peak = 0;
+    for (int16_t sample : s_spk16) peak = std::max(peak, std::abs((int)sample));
+    if (peak > s_play_peak.load()) s_play_peak = peak;
+#endif
     for (size_t at = 0; at < s_spk16.size(); at += I2S_FRAMES) {
         const size_t n = std::min<size_t>(I2S_FRAMES, s_spk16.size() - at);
         for (size_t i = 0; i < n; i++) s_i2s_out[2 * i] = s_i2s_out[2 * i + 1] = (int32_t)s_spk16[at + i] << 16;
@@ -282,58 +385,59 @@ esp_err_t init_lvgl() {
     return ESP_OK;
 }
 
+bool init_xvf() {
+    uint8_t ver[3] = {};
+    if (xvf_read(RES_DFU, CMD_DFU_VERSION, ver, 3) != 0) return false;
+    ESP_LOGI(TAG, "XVF3800 firmware %u.%u.%u", ver[0], ver[1], ver[2]);
+    s_xvf_ver = ((uint32_t)ver[0] << 16) | ((uint32_t)ver[1] << 8) | ver[2];
+    uint8_t g[5] = {}, eff = 0xFF, bri = 0xFF, mfe = 0xFF;
+    const int gr = xvf_read(RES_GPO, CMD_GPO_READ, g, 5);
+    const int er = xvf_read(RES_GPO, CMD_LED_EFFECT, &eff, 1);
+    const int br = xvf_read(RES_GPO, CMD_LED_BRIGHTNESS, &bri, 1);
+    const int mr0 = xvf_read(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &mfe, 1);
+    ESP_LOGI(TAG, "XVF3800 init: gpo(%d)=%02x,%02x,%02x,%02x,%02x eff(%d)=%u bri(%d)=%u mfe(%d)=%u",
+             gr, g[0], g[1], g[2], g[3], g[4], er, eff, br, bri, mr0, mfe);
+    if (s_xvf_ver >= 0x010009) {
+        const uint8_t off = 0;
+        const bool wok = xvf_write(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &off, 1);
+        uint8_t mfe2 = 0xFF;
+        const int mr1 = xvf_read(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &mfe2, 1);
+        ESP_LOGI(TAG, "XVF3800 mute_fn=0: write=%d read(%d)=%u", wok, mr1, mfe2);
+    }
+    xvf_set_mute(false);  // the processor keeps its mute through the ESP's restarts
+    return true;
+}
+
+void log_xvf_audio(const uint8_t* op_l, int ra, int32_t asr_on) {
+    uint8_t op_r[2] = {}, shf_bp = 0xFF;
+    int32_t sys_d = 0, conv = -1, echo_on = -1, nl_on = -1, dt = -1;
+    float agc_max = 0;
+    float early = -1, tail = -1, nonlinear = -1;
+    xvf_read(RES_PP, 24, (uint8_t*)&early, sizeof(early));
+    xvf_read(RES_PP, 25, (uint8_t*)&tail, sizeof(tail));
+    xvf_read(RES_PP, 26, (uint8_t*)&nonlinear, sizeof(nonlinear));
+    ESP_LOGI(TAG, "XVF3800 aec gamma early=%.2f tail=%.2f nonlinear=%.2f", early, tail, nonlinear);
+    const int rr = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, op_r, 2);
+    const int rd = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_SYS_DELAY, (uint8_t*)&sys_d, 4);
+    const int rc = xvf_read(RES_AEC, CMD_AEC_CONVERGED, (uint8_t*)&conv, 4);
+    const int rs = xvf_read(RES_AEC, CMD_SHF_BYPASS, &shf_bp, 1);
+    const int re = xvf_read(RES_PP, CMD_PP_ECHOONOFF, (uint8_t*)&echo_on, 4);
+    const int rn = xvf_read(RES_PP, CMD_PP_NLATTENONOFF, (uint8_t*)&nl_on, 4);
+    const int rt = xvf_read(RES_PP, CMD_PP_DTSENSITIVE, (uint8_t*)&dt, 4);
+    const int rg = xvf_read(RES_PP, CMD_PP_AGCMAXGAIN, (uint8_t*)&agc_max, 4);
+    ESP_LOGI(TAG,
+             "XVF3800 aec init: L=(%u,%u) R(%d)=(%u,%u) delay(%d)=%ld asr(%d)=%ld conv(%d)=%ld shf_bp(%d)=%u echo(%d)=%ld nl(%d)=%ld dt(%d)=%ld agc_max(%d)=%.1f",
+             op_l[0], op_l[1], rr, op_r[0], op_r[1], rd, (long)sys_d, ra, (long)asr_on, rc, (long)conv, rs,
+             shf_bp, re, (long)echo_on, rn, (long)nl_on, rt, (long)dt, rg, agc_max);
+}
+
 }  // namespace
 
 namespace board {
 
-esp_err_t init() {
-    ESP_RETURN_ON_ERROR(init_i2c(), TAG, "i2c");
-    // The XVF3800 starts with the ESP and takes a moment to answer.
-    uint8_t ver[3] = {};
-    int r = -1;
-    for (int i = 0; i < 12 && r != 0; i++) {
-        if ((r = xvf_read(RES_DFU, CMD_DFU_VERSION, ver, 3)) != 0) vTaskDelay(pdMS_TO_TICKS(250));
-    }
-    if (r == 0) {
-        ESP_LOGI(TAG, "XVF3800 firmware %u.%u.%u", ver[0], ver[1], ver[2]);
-        s_xvf_ver = ((uint32_t)ver[0] << 16) | ((uint32_t)ver[1] << 8) | ver[2];
-        uint8_t g[5] = {}, eff = 0xFF, bri = 0xFF, mfe = 0xFF;
-        const int gr = xvf_read(RES_GPO, CMD_GPO_READ, g, 5);
-        const int er = xvf_read(RES_GPO, CMD_LED_EFFECT, &eff, 1);
-        const int br = xvf_read(RES_GPO, CMD_LED_BRIGHTNESS, &bri, 1);
-        const int mr0 = xvf_read(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &mfe, 1);
-        ESP_LOGI(TAG, "XVF3800 init: gpo(%d)=%02x,%02x,%02x,%02x,%02x eff(%d)=%u bri(%d)=%u mfe(%d)=%u",
-                 gr, g[0], g[1], g[2], g[3], g[4], er, eff, br, bri, mr0, mfe);
-        if (s_xvf_ver >= 0x010009) {
-            const uint8_t off = 0;
-            const bool wok = xvf_write(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &off, 1);
-            uint8_t mfe2 = 0xFF;
-            const int mr1 = xvf_read(RES_IO_CONFIG, CMD_MUTE_FUNCTION_ENABLE, &mfe2, 1);
-            ESP_LOGI(TAG, "XVF3800 mute_fn=0: write=%d read(%d)=%u", wok, mr1, mfe2);
-        }
-        // Audio routing and AEC/post-processor tuning run in init_audio() once I2S clocks are active.
-    } else {
-        ESP_LOGE(TAG, "no XVF3800 at 0x%02X: no mic, no speaker, no button", XVF_ADDR);
-    }
-    xvf_set_mute(false);  // the processor keeps its mute through the ESP's restarts: a puk never starts deaf
-    if (r == 0) {  // the ring shows the puk starting at once (ring.h), until the UI's first frame
-        ring::State starting;
-        starting.starting = true;
-        uint32_t leds[LED_COUNT];
-        ring::frame(starting, 0, leds, LED_COUNT);
-        set_leds(leds, LED_COUNT);
-    }
-    xTaskCreate(button_task, "button", 3072, nullptr, 5, nullptr);
-
-    // On USB power: always at full speed, never asleep.
-    esp_pm_config_t pm = {};
-    pm.max_freq_mhz = pm.min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
-    if (esp_err_t e = esp_pm_configure(&pm); e != ESP_OK && e != ESP_ERR_NOT_SUPPORTED)
-        ESP_LOGW(TAG, "power management: %s", esp_err_to_name(e));
-    return init_lvgl();
-}
-
-esp_err_t init_audio(int) {
+// The audio processor keeps running when the ESP resets. Restore its clocks
+// before the first control request, including after a long USB flash.
+static esp_err_t start_clocks() {
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = 6;
     chan.dma_frame_num = I2S_FRAMES;
@@ -351,7 +455,40 @@ esp_err_t init_audio(int) {
     ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_rx, &std_cfg), TAG, "i2s rx");
     ESP_RETURN_ON_ERROR(i2s_channel_enable(s_tx), TAG, "i2s tx on");
     ESP_RETURN_ON_ERROR(i2s_channel_enable(s_rx), TAG, "i2s rx on");
+    return ESP_OK;
+}
 
+esp_err_t init() {
+    ESP_RETURN_ON_ERROR(init_i2c(), TAG, "i2c");
+    ESP_RETURN_ON_ERROR(start_clocks(), TAG, "i2s clocks");
+    // Give the button and ring a chance to start before audio.
+    for (int i = 0; i < 12; ++i) {
+        if (init_xvf()) break;
+        // A USB reset can interrupt a control transfer while the XVF keeps
+        // running. Clear the bus once before the button task starts polling.
+        if (i == 3) ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_master_bus_reset(s_i2c));
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    if (!s_xvf_ver) {
+        ESP_LOGW(TAG, "XVF3800 at 0x%02X not ready, retrying during audio setup", XVF_ADDR);
+    } else {  // the ring shows the puk starting at once (ring.h), until the UI's first frame
+        ring::State starting;
+        starting.starting = true;
+        uint32_t leds[LED_COUNT];
+        ring::frame(starting, 0, leds, LED_COUNT);
+        set_leds(leds, LED_COUNT);
+    }
+    xTaskCreate(button_task, "button", 3072, nullptr, 5, nullptr);
+
+    // On USB power: always at full speed, never asleep.
+    esp_pm_config_t pm = {};
+    pm.max_freq_mhz = pm.min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    if (esp_err_t e = esp_pm_configure(&pm); e != ESP_OK && e != ESP_ERR_NOT_SUPPORTED)
+        ESP_LOGW(TAG, "power management: %s", esp_err_to_name(e));
+    return init_lvgl();
+}
+
+esp_err_t init_audio(int) {
     esp_codec_dev_cfg_t dev = {};
     dev.dev_type = ESP_CODEC_DEV_TYPE_OUT;
     dev.codec_if = &s_aic_codec;
@@ -367,47 +504,76 @@ esp_err_t init_audio(int) {
     fs.sample_rate = AUDIO_RATE;
     ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_spk, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "spk open");
     ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_mic, &fs) == ESP_CODEC_DEV_OK ? ESP_OK : ESP_FAIL, TAG, "mic open");
-    s_audio_on = true;
-    if (s_xvf) {
+    // The audio manager can lag behind the version and LED commands. Retry only the chip setup,
+    // keeping the same I2S clocks and codecs running throughout.
+    const int64_t deadline = esp_timer_get_time() + 2'000'000;
+    int attempts = 0;
+    bool logged = false;
+    do {
         vTaskDelay(pdMS_TO_TICKS(100));
-        uint8_t op_l[2] = {}, op_r[2] = {}, shf_bp = 0xFF;
-        int32_t sys_d = 0, asr_on = -1, conv = -1, echo_on = -1, nl_on = -1, dt = -1;
-        float agc_max = 0;
-        const int rl = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_L, op_l, 2);
-        const int rr = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, op_r, 2);
-        const int rd = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_SYS_DELAY, (uint8_t*)&sys_d, 4);
+        ++attempts;
+        if (!s_xvf_ver && !init_xvf()) continue;
+
+        uint8_t op_l[2] = {};
+        if (xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_L, op_l, 2) != 0) continue;
+        int32_t asr_on = -1;
         const int ra = xvf_read(RES_AEC, CMD_AEC_ASROUTONOFF, (uint8_t*)&asr_on, 4);
-        const int rc = xvf_read(RES_AEC, CMD_AEC_CONVERGED, (uint8_t*)&conv, 4);
-        const int rs = xvf_read(RES_AEC, CMD_SHF_BYPASS, &shf_bp, 1);
-        const int re = xvf_read(RES_PP, CMD_PP_ECHOONOFF, (uint8_t*)&echo_on, 4);
-        const int rn = xvf_read(RES_PP, CMD_PP_NLATTENONOFF, (uint8_t*)&nl_on, 4);
-        const int rt = xvf_read(RES_PP, CMD_PP_DTSENSITIVE, (uint8_t*)&dt, 4);
-        const int rg = xvf_read(RES_PP, CMD_PP_AGCMAXGAIN, (uint8_t*)&agc_max, 4);
-        ESP_LOGI(TAG,
-                 "XVF3800 aec init: L(%d)=(%u,%u) R(%d)=(%u,%u) delay(%d)=%ld asr(%d)=%ld conv(%d)=%ld shf_bp(%d)=%u echo(%d)=%ld nl(%d)=%ld dt(%d)=%ld agc_max(%d)=%.1f",
-                 rl, op_l[0], op_l[1], rr, op_r[0], op_r[1], rd, (long)sys_d, ra, (long)asr_on, rc, (long)conv, rs,
-                 shf_bp, re, (long)echo_on, rn, (long)nl_on, rt, (long)dt, rg, agc_max);
-        // Route both I2S outputs to comms (8,0) so full-duplex voice calls get post-processor echo suppression, NLP,
-        // noise suppression, and AGC instead of the v1.0.7+ default ASR beam.
+        if (!logged) {
+            log_xvf_audio(op_l, ra, asr_on);
+            logged = true;
+        }
+        // Keep the post-processed communication beam on the left even during a chime check.
         const uint8_t comms[2] = {8, 0};
         const uint8_t one[4] = {1, 0, 0, 0};
         const uint8_t zero[1] = {0};
         const bool wl = xvf_write(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_L, comms, 2);
-        const bool wr = xvf_write(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, comms, 2);
+        const bool wr = route_right(3);
         const bool we = xvf_write(RES_PP, CMD_PP_ECHOONOFF, one, 4);
         const bool wn = xvf_write(RES_PP, CMD_PP_NLATTENONOFF, one, 4);
         const bool ws = xvf_write(RES_AEC, CMD_SHF_BYPASS, zero, 1);
         uint8_t op_l2[2] = {};
         const int rl2 = xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_L, op_l2, 2);
-        ESP_LOGI(TAG, "XVF3800 aec set: wl=%d wr=%d we=%d wn=%d ws=%d -> L(%d)=(%u,%u)", wl, wr, we, wn, ws, rl2,
-                 op_l2[0], op_l2[1]);
-    }
-    return ESP_OK;
+        const bool left = wl && rl2 == 0 && memcmp(comms, op_l2, sizeof(comms)) == 0;
+        ESP_LOGI(TAG, "XVF3800 aec set: wl=%d wr=%d we=%d wn=%d ws=%d -> L(%d)=(%u,%u) R(3,0)=%d attempt=%d",
+                 wl, wr, we, wn, ws, rl2, op_l2[0], op_l2[1], wr, attempts);
+        if (left && wr && we && wn && ws) {
+            set_input_headroom();
+            // The two-digit modes add the XVF's near-end speech detector during double-talk.
+            // Keep both echo suppression stages enabled and the speaker gain independent of the mic.
+            constexpr int32_t mode = 12;
+            int32_t actual = -1;
+            if (xvf_write(RES_PP, CMD_PP_DTSENSITIVE, (const uint8_t*)&mode, sizeof(mode)) &&
+                xvf_read(RES_PP, CMD_PP_DTSENSITIVE, (uint8_t*)&actual, sizeof(actual)) == 0 && actual == mode) {
+                ESP_LOGI(TAG, "XVF3800 double-talk mode=%ld", (long)actual);
+            } else {
+                ESP_LOGW(TAG, "XVF3800 double-talk mode unavailable");
+            }
+            measure_residual();
+            s_audio_on = true;
+            return ESP_OK;
+        }
+    } while (esp_timer_get_time() < deadline);
+    ESP_LOGE(TAG, "XVF3800 audio setup failed after %d attempts: expected L=(8,0) R=(3,0) with AEC", attempts);
+    return ESP_FAIL;
 }
 
 esp_codec_dev_handle_t speaker() { return s_spk; }
 esp_codec_dev_handle_t mic() { return s_mic; }
 int mic_slots() { return 1; }
+const int16_t* mic_residual() {
+    if (!s_residual || s_res_count != 4 * I2S_FRAMES || s_mute || esp_timer_get_time() < s_res_ready_us) return nullptr;
+    return s_res16;
+}
+void set_acoustic_probe(AcousticProbe probe) {
+    if (probe) {
+        s_residual = false;
+        if (route_right(3)) s_probe = probe;
+        else ESP_LOGW(TAG, "XVF3800 acoustic probe route unavailable");
+    } else {
+        s_probe = nullptr;
+        measure_residual();
+    }
+}
 bool duplex() { return true; }
 void set_mic_gain(int) {}  // the XVF3800's gain control
 void set_mic_mute(bool on) {
@@ -471,6 +637,16 @@ void set_leds(const uint32_t* rgb, int count) {
         if (any_lit) s_logged_lit = true;
     }
     if (ok) {
+#ifdef THEPUK_TEST_CONSOLE
+        // Record transitions only after the controller accepted the LED write.
+        static bool green = false;
+        const uint32_t even = scaled[(LED_HOME + 1) % LED_COUNT];
+        const bool lit = ((even >> 8) & 255) > (even & 255) && ((even >> 8) & 255) > (even >> 16);
+        if (lit != green) {
+            green = lit;
+            ESP_LOGI(TAG, "XLled green=%d even=%06lx odd=%06lx", lit, (unsigned long)even, (unsigned long)scaled[LED_HOME]);
+        }
+#endif
         memcpy(s_last_leds, scaled, sizeof(s_last_leds));
         s_leds_valid = true;
     }

@@ -8,6 +8,9 @@
 #include <string>
 #include <vector>
 #include "board.h"
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+#include "respeaker_speech.h"
+#endif
 #include "echo.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -38,6 +41,15 @@ std::atomic<uint32_t> s_tail{0};  // played
 std::atomic<bool> s_flush{false};
 std::atomic<bool> s_active{false};
 std::atomic<bool> s_capture{false};
+std::atomic<int64_t> s_hold_until_us{0};
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+std::atomic<bool> s_reset_speech{false};
+std::atomic<bool> s_reduce_playback{false};
+std::atomic<float> s_pending_rms{0};
+std::mutex s_reference_mu;
+EXT_RAM_BSS_ATTR RespeakerSpeech::Reference s_reference;
+static_assert(SPK_CHUNK == RespeakerSpeech::speaker_samples);
+#endif
 std::atomic<float> s_mic_level{0};
 // The mic hears the puck's own chime: until then it's treated as silence (no wave on screen, nothing sent).
 std::atomic<int64_t> s_mic_mute_until_us{0};
@@ -67,11 +79,15 @@ audio::MicSink s_sink = nullptr;
 void* s_sink_ctx = nullptr;
 int s_volume = 70;
 
-float level_from_rms(const int16_t* pcm, size_t n) {
+float frame_rms(const int16_t* pcm, size_t n) {
     if (!n) return 0;
     double acc = 0;
     for (size_t i = 0; i < n; i++) acc += (double)pcm[i] * pcm[i];
-    double rms = std::sqrt(acc / n) / 32768.0;
+    return std::sqrt(acc / n);
+}
+
+float level_from_rms(float amplitude) {
+    const float rms = amplitude / 32768.0f;
     if (rms < 1e-5) return 0;
     float db = 20.0f * std::log10((float)rms);  // ~ -60 .. 0
     float l = (db + 52.0f) / 42.0f;
@@ -85,12 +101,16 @@ void smooth(std::atomic<float>& dst, float v) {
 }
 
 void speaker_task(void*) {
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+    RespeakerSpeech::Playback playback;
+#endif
     static int16_t buf[SPK_CHUNK];
     int waited = 0;
     bool started = false;
     while (true) {
         if (park_if_paused()) continue;
         if (s_flush.exchange(false)) {
+            s_hold_until_us = 0;
             s_tail.store(s_head.load());
             started = false;
         }
@@ -98,7 +118,10 @@ void speaker_task(void*) {
         uint32_t tail = s_tail.load();
         size_t avail = head - tail;
         size_t n = 0;
-        if (avail > 0) {
+        if (audio::playback_held()) {
+            // Keep the duplex clock and echo reference running with silence.
+            // Leave the tail and prebuffer alone, just as they were before the hold.
+        } else if (avail > 0) {
             if (!started && avail < SPK_CHUNK * PREBUFFER_CHUNKS && waited < PREBUFFER_CHUNKS) {
                 waited++;
             } else {
@@ -115,8 +138,15 @@ void speaker_task(void*) {
         }
         if (n < SPK_CHUNK) memset(buf + n, 0, (SPK_CHUNK - n) * sizeof(int16_t));
         s_active.store(n > 0 || (s_head.load() != s_tail.load()));
-        smooth(s_out_level, n ? level_from_rms(buf, n) : 0.0f);
+        smooth(s_out_level, level_from_rms(frame_rms(buf, n)));
         ext::on_speaker_frame(buf, SPK_CHUNK, n > 0);
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+        playback.apply(buf, s_reduce_playback.load() && s_capture.load() && audio::duplex());
+        {
+            std::lock_guard<std::mutex> lock(s_reference_mu);
+            s_reference.append(buf, n > 0);
+        }
+#endif
         if (board::speaker()) esp_codec_dev_write(board::speaker(), buf, sizeof(buf));
         else vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -207,6 +237,11 @@ void puck_mic(const int16_t* raw, int16_t* mic, int16_t* ref, bool chime, std::v
 }
 
 void mic_task(void*) {
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+    EXT_RAM_BSS_ATTR static RespeakerSpeech speech;
+    EXT_RAM_BSS_ATTR static RespeakerSpeech::Reference reference;
+    static_assert(MIC_CHUNK == RespeakerSpeech::samples);
+#endif
     const int slots = board::mic_slots();
     const size_t raw_bytes = MIC_CHUNK * (size_t)slots * sizeof(int16_t);
     // In PSRAM, like this task's stack: internal RAM is short (Wi-Fi, TLS and the display need what is left).
@@ -228,13 +263,44 @@ void mic_task(void*) {
         } else {
             if (chime) memset(raw, 0, raw_bytes);
             ext::on_mic_frame(raw, nullptr, MIC_CHUNK, 1.0f, s_active.load());
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+            if (s_reset_speech.exchange(false)) {
+                speech.reset();
+                s_reduce_playback = false;
+            }
+            if (chime || !s_capture.load() || !audio::duplex()) {
+                speech.reset();
+                s_reduce_playback = false;
+            } else {
+                {
+                    std::lock_guard<std::mutex> lock(s_reference_mu);
+                    reference = s_reference;
+                }
+#ifdef THEPUK_TEST_CONSOLE
+                const int64_t start = esp_timer_get_time();
+                const int match = speech.process(raw, reference, board::mic_residual());
+                if (match >= 0) ESP_LOGI(TAG, "XLmatch percent=%d us=%d", match, int(esp_timer_get_time() - start));
+#else
+                speech.process(raw, reference, board::mic_residual());
+#endif
+                // Hold the lower level across gaps in a reply to avoid pumping.
+                if (speech.strong_delayed_echo()) s_reduce_playback = true;
+            }
+#endif
             out.assign(raw, raw + MIC_CHUNK);
         }
         if (out.empty()) continue;  // the echo canceller is still filling a frame
         // The level is of what is captured: with the microphone off (muted, or the bot's turn without talk-over) it
         // falls to nothing, so no screen shows a voice that goes nowhere.
         const bool capture = s_capture.load();
-        smooth(s_mic_level, capture ? level_from_rms(out.data(), out.size()) : 0.0f);
+        float rms = capture ? frame_rms(out.data(), out.size()) : 0.0f;
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+        const auto* pending = capture ? speech.confirmed_frame() : nullptr;
+        const float pending_rms = pending ? frame_rms(pending, MIC_CHUNK) : 0.0f;
+        s_pending_rms = pending_rms;
+        rms = std::max(rms, pending_rms);
+#endif
+        smooth(s_mic_level, level_from_rms(rms));
         if (capture && s_sink) s_sink(out.data(), out.size(), s_sink_ctx);
     }
 }
@@ -277,6 +343,13 @@ void set_mic_sink(MicSink sink, void* ctx) {
 void set_capture(bool on) {
     if (on) resume();
     s_capture.store(on);
+    if (!on) s_hold_until_us = 0;
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+    if (!on) {
+        s_pending_rms = 0;
+        s_reset_speech = true;  // even a mute shorter than one mic read drops the pending voice
+    }
+#endif
     s_last_activity_us.store(esp_timer_get_time());
 }
 
@@ -298,9 +371,13 @@ void set_mic_gain(int db) {
 
 void set_talk_over(bool on) {
     if (s_talk_setting.exchange(on) == on) return;
+    if (!on) s_hold_until_us = 0;
     if (board::mic_slots() == 2) s_gain_dirty = true;  // the mic gain follows (lower with talk-over on: see DUCK_DB)
 }
 float mic_level() { return s_mic_level.load(); }
+#ifdef CONFIG_THEPUK_BOARD_RESPEAKER_XVF3800
+float pending_mic_rms() { return s_pending_rms.load(); }
+#endif
 
 size_t play(const int16_t* pcm, size_t samples, int timeout_ms) {
     if (!s_ring || !samples) return 0;
@@ -326,8 +403,18 @@ size_t play(const int16_t* pcm, size_t samples, int timeout_ms) {
     return done;
 }
 
+void hold_playback(int ms) {
+    s_hold_until_us = ms > 0 ? esp_timer_get_time() + int64_t(ms) * 1000 : 0;
+}
+
+bool playback_held() {
+    const int64_t until = s_hold_until_us.load();
+    return until && capturing() && duplex() && esp_timer_get_time() < until;
+}
+
 void flush() {
     if (s_paused.load()) {
+        s_hold_until_us = 0;
         s_tail.store(s_head.load());
         s_active.store(false);
         return;
