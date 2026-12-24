@@ -41,4 +41,15 @@ int main() {
     s.face = ui::Face::Speak;
     s.mic = pulse.update(0, 350);
     voices(true, false);
+
+    s = {};
+    s.setup_hold = 0.5f;
+    ring::frame(s, 500, leds, 12);
+    for (int i = 0; i < 12; ++i) assert(bool(leds[i]) == (i < 6));
+    s.setup_hold = -1;
+    s.notice = ring::Notice::Page;
+    ring::frame(s, 1000, leds, 12);
+    for (auto c : leds) assert((c & 255) > (c >> 16) && (c >> 16) > ((c >> 8) & 255));
+    ring::frame(s, 1500, leds, 12);
+    for (auto c : leds) assert(!c);
 }

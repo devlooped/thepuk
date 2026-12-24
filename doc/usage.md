@@ -121,7 +121,7 @@ nearest the button, and arcs start there and run clockwise.
 > - **Blue:** talking with the bot. Breathing: it listens. A dot running: it thinks. Moving with the voice: it speaks.
 > - **Red:** stop. Steady: the mic is off. Running out: hanging up. Two blinks: that didn't work.
 > - **Amber:** the network. A growing fan: joining Wi-Fi. A blinking dot: no Wi-Fi.
-> - **Violet:** the puk itself. Dotted and breathing: set me up. Two dots running: starting or updating, leave it plugged in.
+> - **Violet:** the puk itself. Dotted and breathing means it needs setup. The whole ring flashes when the setup page is ready. Two running dots mean it is starting or updating, so leave it plugged in.
 > - **Green:** your voice. Two blinks of the whole ring mean done.
 
 Count clockwise from the LED by the button as 1. The odd LEDs follow the bot in blue and the even ones
@@ -144,9 +144,10 @@ only green pulses while you keep speaking.
 | No Wi-Fi | The dot blinks amber, slowly | |
 | Wi-Fi joined, a sign-in linked | Two green blinks | |
 | **Starting** | Two violet dots, opposite, running | |
-| Set me up (no Wi-Fi saved, a question, the setup page open) | Every other LED, breathing violet | |
+| Set me up (no Wi-Fi saved, a question) | Every other LED, breathing violet | |
+| Setup page ready | The whole ring flashes violet once a second | |
 | Setup steps | The ring in as many segments as steps: done green, current breathing violet (amber if its network fails), to do dark | |
-| Holding for setup (5 s) | Violet arc grows from the dot, from 0.6 s | Tick when it gets there |
+| Holding for setup (2 s) | Violet arc grows from the dot, from 0.3 s | Tick when it gets there |
 | Updating | Two violet dots running; a violet arc instead when the progress is known | |
 | Assistant not set up, sign-in needed | The dot breathes violet | |
 | Stopped after a crash (safe mode) | The dot blinks red | |
@@ -160,8 +161,9 @@ The reSpeaker stays awake.
 
 | When | Press | Double press | Hold |
 |---|---|---|---|
-| Idle | Mic off, or back on | Calls the last agent used, or the bot shown | 5 s: setup |
-| In a call | Mic off, or back on | Hangs up | 1 s: hangs up |
+| Idle | Mic off, or back on | Calls the last agent used, or the bot shown | 2 s to open setup |
+| In a call | Mic off, or back on | Hangs up | 1 s to hang up, keep holding to 2 s for setup |
+| Setup page ready | Dismiss setup | | |
 
 Mic off lasts from one call to the next, until it is turned back on or the puk restarts.
 

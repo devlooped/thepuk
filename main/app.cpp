@@ -141,10 +141,11 @@ uint32_t s_doze_retry_at = 0, s_ignore_tap_until = 0;
 uint32_t s_boot_down_at = 0;
 bool s_boot_long = false;
 // The top button held in a conversation: 1 s hangs up (s_boot_hung), showing the ring and fill from 300 ms; outside a
-// conversation: 5 s opens setup, showing "Keep holding for setup" and the ring from 600 ms. Letting go once either
+// conversation: setup takes 5 s on the screen, 2 s on the LED ring. Letting go once either
 // shows cancels and does nothing else; a shorter press is board-specific (boot_press).
 constexpr uint32_t BOOT_HOLD_SHOWN_MS = 300, BOOT_HANG_MS = 1000;
-constexpr uint32_t BOOT_SETUP_SHOWN_MS = 600, BOOT_SETUP_MS = 5000;
+constexpr uint32_t BOOT_SETUP_SHOWN_MS = board::HAS_SCREEN ? 600 : 300;
+constexpr uint32_t BOOT_SETUP_MS = board::HAS_SCREEN ? 5000 : 2000;
 // The second press must begin within this window.
 constexpr uint32_t BOOT_DBLCLICK_MS = 350;
 bool s_boot_in_call = false, s_boot_hung = false;
@@ -1642,6 +1643,10 @@ void boot_press() {
         return;
     }
 
+    if (s_notice == Notice::Page) {
+        close_notice();
+        return;
+    }
     if (!second) arm_second_click();
     else if (s_phase != Phase::Idle) on_action(ui::Action::HangUp);
     else if (!keypad_up() && !call_last_agent() && s_shown >= 0 && s_shown < (int)s_home.size())
@@ -2717,7 +2722,7 @@ void tick() {
         if (!board::HAS_SCREEN) on_action(ui::Action::Mute);
     }
 
-    // A one-second hold hangs up. Keep holding for five seconds to open setup.
+    // A one-second hold hangs up. Keep holding to open setup.
     if (board::boot_button_down()) {
         if (!s_boot_down_at) {
             s_boot_down_at = now;
@@ -2734,10 +2739,11 @@ void tick() {
                 const float p = (float)(held - BOOT_HOLD_SHOWN_MS) / (BOOT_HANG_MS - BOOT_HOLD_SHOWN_MS);
                 with_ui([p] { ui::set_call_hold(p); });
             }
-        } else if (!s_boot_in_call && !s_boot_long && held >= BOOT_SETUP_SHOWN_MS && held < BOOT_SETUP_MS) {
+        } else if ((!s_boot_in_call || !board::HAS_SCREEN) && !s_boot_long && held >= BOOT_SETUP_SHOWN_MS && held < BOOT_SETUP_MS) {
             wake_screen();
             if (!keypad_up()) {
-                const float p = (float)(held - BOOT_SETUP_SHOWN_MS) / (BOOT_SETUP_MS - BOOT_SETUP_SHOWN_MS);
+                const uint32_t from = s_boot_in_call ? BOOT_HANG_MS : BOOT_SETUP_SHOWN_MS;
+                const float p = (float)(held - from) / (BOOT_SETUP_MS - from);
                 with_ui([p] { ui::set_boot_hold(p); });
             }
         }
@@ -2748,19 +2754,19 @@ void tick() {
             if (!board::HAS_SCREEN) sound(audio::Earcon::Tick);  // the ring's arc got there: let go
             wake_screen();
             if (keypad_up()) {
-                ESP_LOGI(TAG, "BOOT held 5 s: locked, no setup page");
+                ESP_LOGI(TAG, "BOOT held: locked, no setup page");
             } else if (guest()) {  // the owner's one way in on the puck, whatever the guests may change
-                ESP_LOGI(TAG, "BOOT held 5 s: the settings PIN, then the setup page");
+                ESP_LOGI(TAG, "BOOT held: the settings PIN, then the setup page");
                 open_sl_keypad(AfterPin::SetupQr);
             } else {
-                ESP_LOGI(TAG, "BOOT held 5 s: setup page");
+                ESP_LOGI(TAG, "BOOT held: setup page");
                 show_setup_page_qr();
             }
         }
     } else if (s_boot_down_at) {
         const uint32_t held = now - s_boot_down_at;
         if (s_boot_in_call) with_ui([] { ui::set_call_hold(-1); });
-        else with_ui([] { ui::set_boot_hold(-1); });
+        if (!s_boot_in_call || !board::HAS_SCREEN) with_ui([] { ui::set_boot_hold(-1); });
         const bool gave_up = s_boot_in_call ? held >= BOOT_HOLD_SHOWN_MS : held >= BOOT_SETUP_SHOWN_MS;
         if (gave_up && !s_boot_long && !s_boot_hung) {
             s_second_click_until = 0;

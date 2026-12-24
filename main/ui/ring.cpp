@@ -201,6 +201,10 @@ void frame(const State& s, uint32_t now, uint32_t* leds, int n) {
                         scale(VIOLET, TRACK));
         return run(leds, n, now, BUSY_TURN_MS, 2, VIOLET);
     }
+    if (s.notice == Notice::Page) {
+        if (now % 1000 < 500) fill(leds, n, scale(VIOLET, SETUP_HI));
+        return;
+    }
     if (in_conversation(s)) return conversation(s, now, leds, n);
     calm(s, now, leds, n);
     if (s.ended_at && now - s.ended_at < FADE_MS) {  // the conversation's ring fades to what shows now

@@ -13,7 +13,7 @@ namespace ring {
 
 // What a notice over everything is, for its look: none; one that asks something of the person, or a question
 // (dotted violet breathing: set me up); the puk busy with itself, a firmware update's (two violet dots running).
-enum class Notice : uint8_t { None, Setup, Busy, Question };
+enum class Notice : uint8_t { None, Setup, Busy, Question, Page };
 // The dot, when nothing else shows: ready (dim white), no Wi-Fi (blinking amber), the assistant not set up or a
 // sign-in needed (breathing violet), stopped after a crash (blinking red).
 enum class Dot : uint8_t { Ready, NoWifi, NeedsSetup, Fault };

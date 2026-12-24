@@ -3773,6 +3773,8 @@ void show_notice(const std::string& title, const std::string& body, const std::s
     s_notice_text = body;
     s_notice_reveal = reveal;
     s_notice_kind = over_lock ? ring::Notice::Busy : ring::Notice::Setup;  // a firmware update's asks nothing
+    if (!over_lock && (qr.rfind("https://", 0) == 0 || qr.rfind("http://", 0) == 0))
+        s_notice_kind = ring::Notice::Page;
     s_notice = lv_obj_create(lv_layer_top());
     if (!over_lock) lockscreen::raise();  // the screen lock stays over it: it waits until the PIN
     lv_obj_remove_style_all(s_notice);
