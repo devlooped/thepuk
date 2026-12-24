@@ -32,6 +32,7 @@ struct Event {
                     // app adopts, or cancels if it is still current and the app can't show it
         Interrupted,  // voice call with talk-over (audio::duplex()): the person talked over the bot. Its reply is
                       // dropped; stop the speaker. The turn carries on, listening to them (already heard)
+        SpeechDiscarded,  // no usable speech after all: listen again on this turn, without cancelling the call
     } type;
     uint32_t turn = 0;
     std::string text;

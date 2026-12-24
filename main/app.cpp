@@ -854,8 +854,7 @@ void reset_view() {
     });
 }
 
-// first: a new conversation (chime, fresh pill).
-void start_listen(bool first) {
+void show_listening(bool first) {
     s_phase = Phase::Listen;
     s_heard = false;
     s_listen_window = open_convo() || s_muted ? CONVO_QUIET_MS : first ? LISTEN_FIRST_MS : LISTEN_FOLLOWUP_MS;
@@ -873,6 +872,11 @@ void start_listen(bool first) {
         ui::set_user_text("", false);
         ui::pill_show(false);  // the word pill only shows while the bot speaks
     });
+}
+
+// first: a new conversation (chime, fresh pill).
+void start_listen(bool first) {
+    show_listening(first);
     // Whatever is still in the speaker belongs to a turn that is over (a call dropped mid-reply plays out its last
     // seconds): stop it, or the mic hears the puck itself and the bot answers its own words.
     audio::flush();
@@ -2164,6 +2168,14 @@ void on_link(botlink::Event* ev) {
             break;
         case botlink::Event::SpeechEnd:
             if (s_phase == Phase::Listen) to_think();
+            break;
+        case botlink::Event::SpeechDiscarded:
+            // The local detector may already have ended speech and closed capture.
+            if (s_phase == Phase::Listen || s_phase == Phase::Think) {
+                show_listening(false);
+                s_mic_open = !s_muted;
+                audio::set_capture(!s_muted);
+            }
             break;
         case botlink::Event::UserText:
             s_user_text = ev->text;  // kept for the turn, never shown: the screen is the bot's
