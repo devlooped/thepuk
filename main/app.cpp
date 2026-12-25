@@ -1617,16 +1617,16 @@ void call_shown() {
     }
 }
 
-// A screen wakes immediately. Only the screenless board defers its single click.
+// After waking the screen, a second press calls the last agent.
 void arm_second_click() {
     s_second_click_until = now_ms() + BOOT_DBLCLICK_MS;
     if (!s_second_click_until) s_second_click_until = 1;
 }
 
 void boot_press() {
-    const bool second = s_second_click_until != 0;
-    s_second_click_until = 0;
     if (board::HAS_SCREEN) {
+        const bool second = s_second_click_until != 0;
+        s_second_click_until = 0;
         if (s_dim == 2 && !s_rest_dim) {
             wake_screen();
             arm_second_click();
@@ -1647,12 +1647,8 @@ void boot_press() {
         return;
     }
 
-    if (s_notice == Notice::Page) {
-        close_notice();
-        return;
-    }
-    if (!second) arm_second_click();
-    else if (s_phase != Phase::Idle) on_action(ui::Action::HangUp);
+    if (s_phase != Phase::Idle) on_action(ui::Action::HangUp);
+    else if (s_notice == Notice::Page) close_notice();
     else if (!keypad_up() && !call_last_agent() && s_shown >= 0 && s_shown < (int)s_home.size())
         call_shown();  // first use, before there is a last agent
 }
@@ -2729,10 +2725,8 @@ void tick() {
             deep_sleep();
     }
 
-    if (s_second_click_until && !s_boot_down_at && (int32_t)(now - s_second_click_until) >= 0) {
+    if (board::HAS_SCREEN && s_second_click_until && !s_boot_down_at && (int32_t)(now - s_second_click_until) >= 0)
         s_second_click_until = 0;
-        if (!board::HAS_SCREEN) on_action(ui::Action::Mute);
-    }
 
     // A one-second hold hangs up. Keep holding to open setup.
     if (board::boot_button_down()) {

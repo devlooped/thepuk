@@ -117,7 +117,7 @@ Breathing: it waits for you; a dot running round: wait for it; an arc that grows
 and one that runs out: ending; two blinks: a result; steady: it stays so until you change it. "The dot" is the LED
 nearest the button, and arcs start there and run clockwise.
 
-> - **One dim dot:** ready. Press twice to talk.
+> - **One dim dot:** ready. Press once to talk and again to hang up.
 > - **Blue:** talking with the bot. Breathing: it listens. A dot running: it thinks. Moving with the voice: it speaks.
 > - **Red:** stop. Steady: the mic is off. Running out: hanging up. Two blinks: that didn't work.
 > - **Amber:** the network. A growing fan: joining Wi-Fi. A blinking dot: no Wi-Fi.
@@ -159,13 +159,11 @@ the chime that starts listening. The brightness setting dims the ring, and the d
 
 The reSpeaker stays awake.
 
-| When | Press | Double press | Hold |
-|---|---|---|---|
-| Idle | Mic off, or back on | Calls the last agent used, or the bot shown | 2 s to open setup |
-| In a call | Mic off, or back on | Hangs up | 1 s to hang up, keep holding to 2 s for setup |
-| Setup page ready | Dismiss setup | | |
-
-Mic off lasts from one call to the next, until it is turned back on or the puk restarts.
+| When | Press | Hold |
+|---|---|---|
+| Idle | Calls the last agent used, or the selected bot on first use | 2 s to open setup |
+| In a call | Hangs up | 1 s to hang up, keep holding to 2 s for setup |
+| Setup page ready | Dismiss setup | |
 
 ## Sleep and power
 

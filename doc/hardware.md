@@ -82,7 +82,7 @@ The UI runs as on the round screen, undrawn, and the puk never sleeps.
 | LEDs | A ring of 12 WS2812, written over I²C through the XVF3800 (`board::set_leds`); `board::LED_HOME` is the index of the one nearest the button |
 | Power | USB-C |
 
-Press once to toggle hardware mute, even while idle. Double-click to call the last agent or hang up an active call.
+Press once to call the last agent (the selected agent on first use). Press again to hang up. Neither press changes mute.
 The ring shows what the puk is doing in place of the screen: what each look means is in
 [usage.md](usage.md#without-a-screen).
 
