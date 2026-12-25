@@ -31,6 +31,8 @@ void on_settings_saved() {}
 void on_net_started(const net::Callbacks&) {}
 void on_wifi_down() {}
 void on_tick(uint32_t) {}
+VoiceState voice_control(VoiceAction) { return VoiceState::Off; }
+void on_local_audio(const int16_t*, size_t) {}
 void on_app_event(int) {}
 bool on_long_press() { return false; }
 void on_interrupted() {}

@@ -286,6 +286,7 @@ void mic_task(void*) {
                 // Hold the lower level across gaps in a reply to avoid pumping.
                 if (speech.strong_delayed_echo()) s_reduce_playback = true;
             }
+            ext::on_local_audio(raw, MIC_CHUNK);
 #endif
             out.assign(raw, raw + MIC_CHUNK);
         }

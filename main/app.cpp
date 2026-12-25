@@ -1623,6 +1623,11 @@ void arm_second_click() {
     if (!s_second_click_until) s_second_click_until = 1;
 }
 
+void call_default_agent() {
+    if (!call_last_agent() && s_shown >= 0 && s_shown < (int)s_home.size())
+        call_shown();  // first use, before there is a last agent
+}
+
 void boot_press() {
     if (board::HAS_SCREEN) {
         const bool second = s_second_click_until != 0;
@@ -1649,8 +1654,7 @@ void boot_press() {
 
     if (s_phase != Phase::Idle) on_action(ui::Action::HangUp);
     else if (s_notice == Notice::Page) close_notice();
-    else if (!keypad_up() && !call_last_agent() && s_shown >= 0 && s_shown < (int)s_home.size())
-        call_shown();  // first use, before there is a last agent
+    else if (!keypad_up()) call_default_agent();
 }
 
 void go_to_sleep() {
@@ -2542,7 +2546,23 @@ void tick() {
         net::update_radio_ps();
         board::boost_cpu(s_phase != Phase::Idle);
     }
-    if (s_phase == Phase::Idle && !call && !s_dozing) audio::idle_tick();
+    const bool idle = s_phase == Phase::Idle && !call && !s_dozing;
+    auto allowed = ext::VoiceAction::None;
+    if (!board::HAS_SCREEN && !s_standby && !s_muted && !s_boot_down_at && !board::boot_button_down() &&
+        s_notice == Notice::None && !keypad_up()) {
+        if (idle && !audio::playing() && !audio::capturing() && net::connected() && !s_home.empty())
+            allowed = ext::VoiceAction::Call;
+        else if (s_convo && s_phase != Phase::Idle && audio::capturing() && (!audio::playing() || audio::duplex()))
+            allowed = ext::VoiceAction::HangUp;
+    }
+    const auto voice = ext::voice_control(allowed);
+    if (voice == ext::VoiceState::Matched) {
+        if (allowed == ext::VoiceAction::Call) call_default_agent();
+        if (allowed == ext::VoiceAction::HangUp) on_action(ui::Action::HangUp);
+    } else if (idle) {
+        if (voice == ext::VoiceState::Listening) audio::resume();
+        else audio::idle_tick();
+    }
     if (call != call_shown) {
         call_shown = call;
         with_ui([call] { ui::set_call_open(call); });
