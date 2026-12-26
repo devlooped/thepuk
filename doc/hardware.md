@@ -77,7 +77,7 @@ The UI runs as on the round screen, undrawn, and the puk never sleeps.
 | | |
 |---|---|
 | SoC | ESP32-S3 (XIAO ESP32S3): 8 MB flash, 8 MB PSRAM, the same partition table |
-| Audio | The ESP clocks Seeed's XVF3800 I2S firmware at 16 kHz, 32-bit stereo. The left channel carries the processed voice. The right carries mic 0 after echo cancellation, before noise suppression. The local chime check temporarily switches it to mic 0 before cancellation. The board converts to and from the puk's 24 kHz. The AIC3104 DAC controls volume for the 3.5 mm jack and speaker header. |
+| Audio | The ESP clocks Seeed's XVF3800 I2S firmware at 16 kHz, 32-bit stereo. The left channel carries the processed voice. During calls the right carries mic 0 after echo cancellation, before noise suppression. An idle listener can select the speech-recognition beam on the right with `board::set_mic_asr`. The local chime check takes priority and temporarily switches it to mic 0 before cancellation. The board converts to and from the puk's 24 kHz. The AIC3104 DAC controls volume for the 3.5 mm jack and speaker header. |
 | Button | One, **mute** (the XVF3800's X1D09), read over I²C every 20 ms |
 | LEDs | A ring of 12 WS2812, written over I²C through the XVF3800 (`board::set_leds`); `board::LED_HOME` is the index of the one nearest the button |
 | Power | USB-C |
@@ -120,7 +120,8 @@ idf.py -B build-respeaker -D SDKCONFIG=build-respeaker/sdkconfig -D "SDKCONFIG_D
 | 44 | I²S data to the XVF3800 (the speaker, and the echo canceller's reference) |
 
 The XVF3800's control over I²C: write `{resource, command | 0x80, length + 1}`, then read `{status, bytes}`. The
-button is resource 36, command 6 (bit 0, low while pressed); its outputs are resource 20, command 0 to read (X0D11,
+button is the first of the three input bytes from resource 36, command 0 (X1D09, low while pressed).
+The outputs use resource 20, command 0 to read (X0D11,
 X0D30, X0D31, X0D33, X0D39) and 1 to write `{pin, value}`; X0D30 mutes the mics and lights the red LED, and survives
 the ESP's restarts. The ring is resource 20 too: X0D33 powers it, command 12 set to 5 hands its LEDs to the host, and
 command 19 (18 before the XVF3800's firmware 1.0.8) writes them, 4 bytes each (blue, green, red, 0). The ring keeps its

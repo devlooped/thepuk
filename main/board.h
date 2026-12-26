@@ -54,6 +54,10 @@ using AcousticProbe = void (*)(const int16_t*, size_t, int sample_rate);
 void set_acoustic_probe(AcousticProbe probe);
 // Mic task only, valid until its next read. Null during mute and the acoustic probe.
 const int16_t* mic_residual();
+// Select the native speech-recognition beam while idle. A probe takes priority.
+void set_mic_asr(bool enable);
+// Mic task only. 40 ms at 16 kHz, or null while unavailable or settling.
+const int16_t* mic_asr();
 #else
 inline void set_acoustic_probe(AcousticProbe) {}
 #endif

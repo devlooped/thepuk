@@ -58,8 +58,8 @@ constexpr uint8_t RES_PP = 17, CMD_PP_AGCMAXGAIN = 11, CMD_PP_ECHOONOFF = 23, CM
 constexpr uint8_t RES_AEC = 33, CMD_AEC_CONVERGED = 3, CMD_AEC_ASROUTONOFF = 35, CMD_SHF_BYPASS = 70;
 constexpr uint8_t RES_AUDIO_MGR = 35, CMD_AUDIO_MGR_MIC_GAIN = 0, CMD_AUDIO_MGR_OP_L = 15,
                   CMD_AUDIO_MGR_OP_R = 19, CMD_AUDIO_MGR_SYS_DELAY = 26;
-constexpr uint8_t RES_IO_CONFIG = 36, CMD_GPI_VALUE_ALL = 6;  // inputs: bit 0 is the mute button, low while pressed
-constexpr uint8_t CMD_MUTE_FUNCTION_ENABLE = 8;               // fw >= 1.0.9: 0 lets the host own mute
+constexpr uint8_t RES_IO_CONFIG = 36, CMD_GPI_READ = 0;  // individual inputs X1D09, X1D13, X1D34
+constexpr uint8_t CMD_MUTE_FUNCTION_ENABLE = 8;         // fw >= 1.0.9: 0 lets the host own mute
 constexpr uint8_t RES_DFU = 240, CMD_DFU_VERSION = 88;
 
 i2c_master_bus_handle_t s_i2c = nullptr;
@@ -122,9 +122,11 @@ bool xvf_set_mute(bool on) {
 void button_task(void*) {
     bool prev = false;
     for (int tick = 0;; tick++) {
-        uint8_t v[4];
-        if (xvf_read(RES_IO_CONFIG, CMD_GPI_VALUE_ALL, v, 4) == 0) {
-            const bool down = (v[0] & 1) == 0;
+        // With the chip's mute function off, firmware 1.0.9 can return a zero
+        // packed mask (command 6) even while the button input X1D09 is high.
+        uint8_t v[3];
+        if (xvf_read(RES_IO_CONFIG, CMD_GPI_READ, v, sizeof(v)) == 0 && v[0] <= 1) {
+            const bool down = v[0] == 0;
             if (down != prev) {
                 prev = down;
                 ESP_LOGI(TAG, "button %s (gpi=%02x)", down ? "down" : "up", v[0]);
@@ -181,28 +183,33 @@ int32_t s_i2s_out[2 * I2S_FRAMES];
 std::atomic<board::AcousticProbe> s_probe{nullptr};
 // Category 3 measures the chime locally, before cancellation.
 // Category 7 with ASROUTONOFF=0 measures mic 0 after cancellation, before suppression.
-std::atomic<bool> s_residual{false};
-int16_t s_res16[4 * I2S_FRAMES];
-size_t s_res_count = 0;
-std::atomic<int64_t> s_res_ready_us{0};
-bool route_right(uint8_t category) {
-    const uint8_t route[2] = {category, 0};
+// With ASROUTONOFF=1, (7,3) is the speech-recognition beam.
+enum class Right { Unavailable, Residual, Asr };
+std::atomic<Right> s_right{Right::Unavailable};
+std::mutex s_route_mu;
+bool s_want_asr = false;
+int16_t s_right16[4 * I2S_FRAMES];
+size_t s_right_count = 0;
+std::atomic<int64_t> s_right_ready_us{0};
+bool route_right(uint8_t category, uint8_t index = 0) {
+    const uint8_t route[2] = {category, index};
     uint8_t actual[2] = {};
     return xvf_write(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, route, 2) &&
            xvf_read(RES_AUDIO_MGR, CMD_AUDIO_MGR_OP_R, actual, 2) == 0 &&
            memcmp(route, actual, 2) == 0;
 }
 
-void measure_residual() {
-    const int32_t off = 0;
+void select_beam() {
+    s_right = Right::Unavailable;
+    const int32_t mode = s_want_asr ? 1 : 0;
     int32_t actual = -1;
-    const bool ok = xvf_write(RES_AEC, CMD_AEC_ASROUTONOFF, (const uint8_t*)&off, sizeof(off)) &&
+    const bool ok = xvf_write(RES_AEC, CMD_AEC_ASROUTONOFF, (const uint8_t*)&mode, sizeof(mode)) &&
                     xvf_read(RES_AEC, CMD_AEC_ASROUTONOFF, (uint8_t*)&actual, sizeof(actual)) == 0 &&
-                    actual == 0 && route_right(7);
-    // Discard I2S data queued while this slot was the local chime probe.
-    s_res_ready_us = esp_timer_get_time() + 200000;
-    s_residual = ok;
-    ESP_LOGI(TAG, "XVF3800 residual R(7,0)=%d asr=%ld", ok, (long)actual);
+                    actual == mode && route_right(7, s_want_asr ? 3 : 0);
+    // Drain queued I2S data from the previous route.
+    s_right_ready_us = esp_timer_get_time() + 200000;
+    if (ok) s_right = s_want_asr ? Right::Asr : Right::Residual;
+    else ESP_LOGW(TAG, "XVF3800 right channel unavailable (ASR=%ld)", (long)mode);
 }
 
 // Leave headroom for the local speaker at the input of the echo canceller. The output
@@ -263,7 +270,7 @@ int data_set_fmt(const audio_codec_data_if_t*, esp_codec_dev_type_t, esp_codec_d
 // The mic task's read: blocks on I2S, which paces it.
 int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
     int16_t* out = (int16_t*)data;
-    s_res_count = 0;
+    s_right_count = 0;
     const size_t want = size / sizeof(int16_t);
     size_t got = 0;
     while (got < want) {
@@ -282,7 +289,7 @@ int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
         // Compare the same 40 ms interval on both channels.
         static int samples = 0;
         static float before = 0, after = 0;
-        if (s_residual.load() && audio::capturing() && !s_mute.load()) {
+        if (s_right == Right::Residual && audio::capturing() && !s_mute.load()) {
             for (size_t i = 0; i < frames; ++i) {
                 const float residual = s_i2s_buf[2*i+1] >> 16;
                 const float clean = s_i2s_buf[2*i] >> 16;
@@ -301,8 +308,10 @@ int data_read(const audio_codec_data_if_t*, uint8_t* data, int size) {
             s_play_peak = 0;
         }
 #endif
-        if (s_residual && audio::capturing() && !s_mute && s_res_count + frames <= 4 * I2S_FRAMES) {
-            for (size_t i = 0; i < frames; ++i) s_res16[s_res_count++] = s_i2s_buf[2 * i + 1] >> 16;
+        const auto right = s_right.load();
+        if ((right == Right::Asr || (right == Right::Residual && audio::capturing())) &&
+            !s_mute && s_right_count + frames <= 4 * I2S_FRAMES) {
+            for (size_t i = 0; i < frames; ++i) s_right16[s_right_count++] = s_i2s_buf[2 * i + 1] >> 16;
         }
         probe_mic(frames);
         int16_t mono[I2S_FRAMES];
@@ -548,7 +557,7 @@ esp_err_t init_audio(int) {
             } else {
                 ESP_LOGW(TAG, "XVF3800 double-talk mode unavailable");
             }
-            measure_residual();
+            select_beam();
             s_audio_on = true;
             return ESP_OK;
         }
@@ -560,18 +569,28 @@ esp_err_t init_audio(int) {
 esp_codec_dev_handle_t speaker() { return s_spk; }
 esp_codec_dev_handle_t mic() { return s_mic; }
 int mic_slots() { return 1; }
-const int16_t* mic_residual() {
-    if (!s_residual || s_res_count != 4 * I2S_FRAMES || s_mute || esp_timer_get_time() < s_res_ready_us) return nullptr;
-    return s_res16;
+static const int16_t* right_frame(Right route) {
+    if (s_right != route || s_right_count != 4 * I2S_FRAMES || s_mute ||
+        esp_timer_get_time() < s_right_ready_us) return nullptr;
+    return s_right16;
+}
+const int16_t* mic_residual() { return right_frame(Right::Residual); }
+const int16_t* mic_asr() { return right_frame(Right::Asr); }
+void set_mic_asr(bool enable) {
+    std::lock_guard<std::mutex> lock(s_route_mu);
+    if (s_want_asr == enable) return;
+    s_want_asr = enable;
+    if (!s_probe) select_beam();
 }
 void set_acoustic_probe(AcousticProbe probe) {
+    std::lock_guard<std::mutex> lock(s_route_mu);
     if (probe) {
-        s_residual = false;
+        s_right = Right::Unavailable;
         if (route_right(3)) s_probe = probe;
         else ESP_LOGW(TAG, "XVF3800 acoustic probe route unavailable");
     } else {
         s_probe = nullptr;
-        measure_residual();
+        select_beam();
     }
 }
 bool duplex() { return true; }
