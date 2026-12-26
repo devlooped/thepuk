@@ -15,6 +15,9 @@ monitor open at the time. The code is [main/crash.h](../main/crash.h) and [main/
 
 ESP-IDF writes the dump during the panic. The dump leaves out most of RAM: it wouldn't fit, and RAM holds every token
 in use. If the dump still doesn't fit the partition, ESP-IDF writes nothing, and the record says `"dump": 0`.
+Brownouts also have no dump. The firmware checks the image checksum before reading the ELF and records the
+checksum as `dump_sha256` alongside the size. It checks both and the firmware's ELF hash again before returning
+dump bytes. For older records it uses the checksum saved separately in the `crash` namespace under `dump`.
 
 On the next start, `crash::init()` puts the rest together into the record:
 
@@ -53,7 +56,8 @@ to the previous firmware instead, and that crash doesn't count against the previ
 
 Nothing is sent anywhere. An extension gets `ext::on_crash_recorded()` after a crash, at start-up, and reads the
 record (`crash::record()`), the summaries (`crash::history()`) and the dump (`crash::dump_size()`,
-`crash::read_dump()`). Once it has sent them, `crash::mark_sent()` erases the dump and marks the record sent. It can
+`crash::read_dump()`). Once it has sent them, `crash::mark_sent()` erases the dump and marks the record sent.
+For a record sent alone, `crash::mark_sent(false)` leaves the dump partition untouched. The extension can
 add fields of its own to the record with `crash::annotate()` (an id of the device, say), so they travel with it
 however it's read, over USB too.
 

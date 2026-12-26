@@ -14,7 +14,7 @@ std::string history() { return "[]"; }
 bool unsent() { return false; }
 size_t dump_size() { return 0; }
 bool read_dump(size_t, void*, size_t) { return false; }
-void mark_sent() {}
+void mark_sent(bool) {}
 bool annotate(const char*, const std::string&) { return false; }
 std::string log_tail(size_t) { return std::string(); }
 }  // namespace crash
@@ -213,13 +213,52 @@ void nvs_put(const char* key, const std::string& v) {
     nvs_close(h);
 }
 
-// The dump's own checksum (its last 32 bytes), which tells a new dump from one a previous crash left.
-std::string dump_id() {
+struct Dump {
     size_t addr = 0, size = 0;
-    if (esp_core_dump_image_get(&addr, &size) != ESP_OK || size < 32) return std::string();
-    uint8_t sum[32];
-    if (esp_flash_read(nullptr, sum, addr + size - 32, sizeof sum) != ESP_OK) return std::string();
-    return hex(sum, sizeof sum);
+    std::string id;
+};
+
+// image_get checks only the size word. Check the format and checksum before asking IDF to walk the ELF.
+Dump checked_dump() {
+    Dump d;
+    uint8_t sum[32], head[28];  // IDF's 24-byte header followed by the ELF magic
+    if (esp_core_dump_image_get(&d.addr, &d.size) != ESP_OK || d.size < 24 + 52 + sizeof sum ||
+        esp_flash_read(nullptr, head, d.addr, sizeof head) != ESP_OK ||
+        head[4] != 3 || head[5] != 1 || memcmp(head + 24, "\x7f" "ELF", 4) != 0 ||
+        esp_core_dump_image_check() != ESP_OK ||
+        esp_flash_read(nullptr, sum, d.addr + d.size - sizeof sum, sizeof sum) != ESP_OK) return {};
+    d.id = hex(sum, sizeof sum);
+    return d;
+}
+
+// A rollback can leave the previous firmware reading a longer or shorter ELF hash.
+bool same_elf(const std::string& a, const std::string& b) {
+    const size_t n = std::min(a.size(), b.size());
+    return n >= 8 && a.compare(0, n, b, 0, n) == 0;
+}
+
+std::string summary_elf(const esp_core_dump_summary_t& s) {
+    const auto* p = reinterpret_cast<const char*>(s.app_elf_sha256);
+    return std::string(p, strnlen(p, sizeof s.app_elf_sha256));
+}
+
+Dump record_dump() {
+    cJSON* r = cJSON_Parse(crash::record().c_str());
+    const char* why = cJSON_GetStringValue(cJSON_GetObjectItem(r, "reason"));
+    const double size = cJSON_GetNumberValue(cJSON_GetObjectItem(r, "dump"));
+    const bool eligible = why && strcmp(why, "brownout") != 0 && size > 0;
+    const cJSON* checksum = cJSON_GetObjectItem(r, "dump_sha256");
+    // Earlier records kept the checksum only in the separate "dump" blob.
+    const std::string expected = checksum ? (cJSON_IsString(checksum) ? checksum->valuestring : "") : nvs_get("dump");
+    const char* hash = cJSON_GetStringValue(cJSON_GetObjectItem(r, "elf_sha256"));
+    const std::string elf = hash ? hash : "";
+    cJSON_Delete(r);
+    if (!eligible || expected.size() != 64) return {};
+    Dump d = checked_dump();
+    if (d.size != size || d.id != expected) return {};
+    esp_core_dump_summary_t s{};
+    if (esp_core_dump_get_summary(&s) != ESP_OK || !same_elf(elf, summary_elf(s))) return {};
+    return d;
 }
 
 // A firmware that waits to be confirmed: if it crashes, the bootloader goes back to the previous one.
@@ -247,15 +286,17 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
     }
 
     // The dump, if this crash wrote one (ESP-IDF writes nothing when it doesn't fit, and a brownout never does).
-    const std::string id = dump_id();
-    const bool fresh = !id.empty() && id != nvs_get("dump");
+    const Dump d = checked_dump();
+    const bool unseen = !d.id.empty() && d.id != nvs_get("dump");
+    if (unseen) nvs_put("dump", d.id);
+    const bool fresh = unseen && why != ESP_RST_BROWNOUT;
     esp_core_dump_summary_t* s = fresh ? (esp_core_dump_summary_t*)calloc(1, sizeof(esp_core_dump_summary_t)) : nullptr;
     std::string elf;
-    if (s && esp_core_dump_get_summary(s) == ESP_OK) {
-        nvs_put("dump", id);
-        size_t addr = 0, size = 0;
-        esp_core_dump_image_get(&addr, &size);
-        cJSON_AddNumberToObject(r, "dump", (double)size);
+    if (s && esp_core_dump_get_summary(s) == ESP_OK) elf = summary_elf(*s);
+    const bool matched = !elf.empty() && (!prev || same_elf(elf, hex(prev->elf, sizeof prev->elf)));
+    if (matched) {
+        cJSON_AddNumberToObject(r, "dump", (double)d.size);
+        cJSON_AddStringToObject(r, "dump_sha256", d.id.c_str());
         cJSON_AddStringToObject(r, "task", std::string(s->exc_task, strnlen(s->exc_task, sizeof s->exc_task)).c_str());
         char pc[12];
         snprintf(pc, sizeof pc, "0x%08lx", (unsigned long)s->exc_pc);
@@ -276,9 +317,8 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
             cJSON_AddItemToArray(bt, cJSON_CreateString(pc));
         }
         if (s->exc_bt_info.corrupted) cJSON_AddBoolToObject(r, "backtrace_corrupted", true);
-        // app_elf_sha256 holds the crashed firmware's ELF SHA-256 as text (a dump from before an update names its own).
-        elf.assign((const char*)s->app_elf_sha256, strnlen((const char*)s->app_elf_sha256, sizeof s->app_elf_sha256));
     } else {
+        elf.clear();
         cJSON_AddNumberToObject(r, "dump", 0);
     }
     free(s);
@@ -289,7 +329,7 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
 
     // The summary: the record without its log and backtrace, newest first, HISTORY kept.
     cJSON* sum = cJSON_Duplicate(r, true);
-    for (const char* k : {"log", "backtrace", "backtrace_corrupted", "sent", "heap_min", "psram_min", "vaddr"})
+    for (const char* k : {"log", "backtrace", "backtrace_corrupted", "sent", "heap_min", "psram_min", "vaddr", "dump_sha256"})
         cJSON_DeleteItemFromObject(sum, k);
     cJSON* hist = cJSON_Parse(nvs_get("hist").c_str());
     if (!cJSON_IsArray(hist)) {
@@ -304,7 +344,7 @@ void write_record(esp_reset_reason_t why, const Ctx* prev) {
     if (rec) nvs_put("last", rec);
     if (h) nvs_put("hist", h);
     ESP_LOGW(TAG, "restarted after a crash (%s, #%lu): %s", reason_name(why), (unsigned long)n,
-             fresh ? "its core dump is kept" : "no core dump");
+             matched ? "its core dump is kept" : "no core dump");
     cJSON_free(rec);
     cJSON_free(h);
     cJSON_Delete(r);
@@ -402,18 +442,17 @@ bool unsent() {
 }
 
 size_t dump_size() {
-    size_t addr = 0, size = 0;
-    return esp_core_dump_image_get(&addr, &size) == ESP_OK ? size : 0;
+    return record_dump().size;
 }
 
 bool read_dump(size_t offset, void* buf, size_t len) {
-    size_t addr = 0, size = 0;
-    if (esp_core_dump_image_get(&addr, &size) != ESP_OK || offset > size || len > size - offset) return false;
-    return esp_flash_read(nullptr, buf, addr + offset, len) == ESP_OK;
+    const Dump d = record_dump();
+    if (!d.size || offset > d.size || len > d.size - offset) return false;
+    return esp_flash_read(nullptr, buf, d.addr + offset, len) == ESP_OK;
 }
 
-void mark_sent() {
-    esp_core_dump_image_erase();
+void mark_sent(bool erase_dump) {
+    if (erase_dump) esp_core_dump_image_erase();
     cJSON* r = cJSON_Parse(record().c_str());
     if (!r) return;
     cJSON_ReplaceItemInObject(r, "sent", cJSON_CreateTrue());
@@ -426,7 +465,7 @@ void mark_sent() {
 
 bool annotate(const char* key, const std::string& value) {
     static const char* const OWN[] = {"n", "reason", "version", "uptime_s", "provider", "call", "heap_min", "psram_min",
-                                      "dump", "task", "pc", "cause", "vaddr", "backtrace", "backtrace_corrupted",
+                                      "dump", "dump_sha256", "task", "pc", "cause", "vaddr", "backtrace", "backtrace_corrupted",
                                       "panic", "elf_sha256", "log", "sent"};
     if (!key || !*key) return false;
     for (const char* k : OWN)

@@ -40,11 +40,11 @@ std::string record();
 std::string history();
 bool unsent();  // a record not yet sent
 
-// The core dump in the "coredump" partition (ELF, with a SHA-256 checksum): its size, 0 if there is none.
+// Only the verified core dump belonging to this record. Zero if absent, stale or damaged.
 size_t dump_size();
 bool read_dump(size_t offset, void* buf, size_t len);
-// The report was sent: the dump is erased and the record marked sent (the history stays).
-void mark_sent();
+// Mark the record sent. Pass false for a record sent alone to leave unrelated flash contents intact.
+void mark_sent(bool erase_dump = true);
 // Adds a field of the extension's own to the last crash's record, or replaces it ("" removes it): what it needs to
 // see in the record wherever it's read, such as an id of the device. Not a secret: the record is stored as is and
 // read back over USB. Keys the record has itself ("reason", "log" ...) are refused. False without a record.
