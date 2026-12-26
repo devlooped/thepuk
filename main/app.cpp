@@ -2546,11 +2546,12 @@ void tick() {
         net::update_radio_ps();
         board::boost_cpu(s_phase != Phase::Idle);
     }
-    const bool idle = s_phase == Phase::Idle && !call && !s_dozing;
+    bool run_idle_tick = s_phase == Phase::Idle && !call && !s_dozing;
+#ifdef THEPUK_LOCAL_CONTROL
     auto allowed = ext::VoiceAction::None;
     if (!board::HAS_SCREEN && !s_standby && !s_muted && !s_boot_down_at && !board::boot_button_down() &&
         s_notice == Notice::None && !keypad_up()) {
-        if (idle && !audio::playing() && !audio::capturing() && net::connected() && !s_home.empty())
+        if (run_idle_tick && !audio::playing() && !audio::capturing() && net::connected() && !s_home.empty())
             allowed = ext::VoiceAction::Call;
         else if (s_convo && s_phase != Phase::Idle && audio::capturing() && (!audio::playing() || audio::duplex()))
             allowed = ext::VoiceAction::HangUp;
@@ -2559,10 +2560,13 @@ void tick() {
     if (voice == ext::VoiceState::Matched) {
         if (allowed == ext::VoiceAction::Call) call_default_agent();
         if (allowed == ext::VoiceAction::HangUp) on_action(ui::Action::HangUp);
-    } else if (idle) {
-        if (voice == ext::VoiceState::Listening) audio::resume();
-        else audio::idle_tick();
+        run_idle_tick = false;
+    } else if (run_idle_tick && voice == ext::VoiceState::Listening) {
+        audio::resume();
+        run_idle_tick = false;
     }
+#endif
+    if (run_idle_tick) audio::idle_tick();
     if (call != call_shown) {
         call_shown = call;
         with_ui([call] { ui::set_call_open(call); });

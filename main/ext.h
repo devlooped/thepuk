@@ -42,6 +42,8 @@ void on_settings_saved();
 void on_net_started(const net::Callbacks& cb);
 void on_wifi_down();
 void on_tick(uint32_t now_ms);
+// Define THEPUK_LOCAL_CONTROL on the core and supply both hooks to opt in.
+#ifdef THEPUK_LOCAL_CONTROL
 // App task. An extension may listen locally for the indicated action. Disarm
 // discards pending matches. Listening keeps the mic awake without opening capture.
 enum class VoiceAction { None, Call, HangUp };
@@ -49,6 +51,7 @@ enum class VoiceState { Off, Listening, Matched };
 VoiceState voice_control(VoiceAction allowed);
 // Mic task, after echo suppression. Local use only, also while idle. Zero samples marks a chime gap.
 void on_local_audio(const int16_t* pcm, size_t samples);
+#endif
 void on_app_event(int code);
 bool on_long_press();  // true if handled by extension
 void on_interrupted();
